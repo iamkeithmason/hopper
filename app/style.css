@@ -7,6 +7,8 @@
   --space-2: 2px; --space-4: 4px; --space-6: 6px; --space-8: 8px; --space-10: 10px; --space-12: 12px; --space-14: 14px;
   --space-16: 16px; --space-20: 20px; --space-24: 24px; --space-32: 32px; --space-40: 40px;
   --clear-bar: 100px; --clear-bar-topics: 146px;
+  /* flipped phone feed: the newest notes sit closer to the bar, about 20px above it */
+  --clear-bar-flip: 76px; --clear-bar-topics-flip: 122px;
   /* Radius: small parts (thumbnails, tinted labels), controls and panels, cards, sheets. Anything pill-shaped or
      round takes --radius-full, so it stays a pill whatever its height. */
   --radius-sm: 8px; --radius-md: 12px; --radius-card: 14px; --radius-sheet: 18px; --radius-full: 999px;
@@ -479,6 +481,9 @@ button.chip { font: inherit; color: inherit; }
   .feed { align-items: flex-end; }
   .feed > .col { display: flex; flex-direction: column-reverse; }
   #pinned-wrap > .section-label:last-child { display: none; }
+  #status:empty { display: none; } /* an empty status line would otherwise hold the feed off the bar */
+  main { padding-bottom: calc(env(safe-area-inset-bottom) + var(--clear-bar-flip)); }
+  #home:has(.lb-topics:not([hidden])) main { padding-bottom: calc(env(safe-area-inset-bottom) + var(--clear-bar-topics-flip)); }
 }
 
 /* Skeleton cards (loading): grey placeholders the shape of cards, in the board's own columns, so the board appears at

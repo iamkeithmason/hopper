@@ -67,9 +67,9 @@ def main():
             spot = pg.evaluate(f"""(() => {{ const c = document.querySelector('#feed .card[data-id="{NEWEST}"]'), r = c.getBoundingClientRect(),
               bar = document.querySelector('#lbar').getBoundingClientRect(), cards = [...document.querySelectorAll('#feed .card')].map((x) => x.getBoundingClientRect());
               return {{ left: r.left <= Math.min(...cards.map((x) => x.left)) + 1, lowest: r.bottom >= Math.max(...cards.map((x) => x.bottom)) - 1,
-                gap: Math.round(bar.top - r.bottom) }}; }})()""")
+                gap: Math.round(bar.top - Math.max(...cards.map((x) => x.bottom))) }}; }})()""")
             check(spot["left"] and spot["lowest"], f"{w}x{h}: the newest note is bottom left ({spot})")
-            check(0 <= spot["gap"] <= 120, f"{w}x{h}: the newest note sits just above the bar ({spot['gap']}px gap)")
+            check(0 <= spot["gap"] <= 40, f"{w}x{h}: the newest note sits just above the bar ({spot['gap']}px gap)")
 
             # Scroll up step by step; each time more notes load above, what's on screen must stay put. Older batches
             # are slowed down, so the skeletons arrive first and the cards later, each a chance to jump.
