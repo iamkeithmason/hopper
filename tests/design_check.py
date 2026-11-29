@@ -5,8 +5,8 @@ Renders the real app against a fake API (as the other checks do) in headless Chr
 topics, an open note and the capture sheet. It reads the computed style of every visible element and sorts the
 values into families: type, icon, spacing, radius, colour, shadow and motion. A value passes when it equals a
 design token (a custom property resolved on the page; a shadow when each of its layers is a token's layer) or
-appears in the baseline. Source rules on style.css add what rendering can't see: every :hover sits inside @media (hover: hover), nothing scales from 0, and every
-transition names its duration with a token.
+appears in the baseline. Source rules on style.css add what rendering can't see: every :hover sits inside @media (hover: hover), nothing scales from 0, every
+transition names its duration with a token, and spacing stays on the soft grid (see grid_rules).
 
 The baseline holds the drift that existed when the check arrived (26 Nov 2026). It may only shrink:
   python3 tests/design_check.py               check; exit 0 clean, 1 new drift, 2 could not run
@@ -117,7 +117,7 @@ def is_token(f, val, tok):
 
 
 def source_rules(css):
-    """Rules on style.css text: hover only with a pointer, nothing from scale(0), durations as tokens."""
+    """Rules on style.css text: hover only with a pointer, nothing from scale(0), durations as tokens, spacing on the grid."""
     found, stack, i = [], [], 0
     for m in re.finditer(r"([^{}]*)\{|\}", re.sub(r"/\*.*?\*/", "", css, flags=re.S)):
         if m.group(0) == "}":
@@ -132,6 +132,45 @@ def source_rules(css):
         val = m.group(1).strip()
         if val != "none" and re.search(r"(?<![\w-])[\d.]+m?s\b", val):
             found.append(("source", f"raw duration: transition: {val}", "style.css"))
+    return found + grid_rules(css)
+
+
+# The soft grid: a spacing step is --space-N at N px, N even, and above 16 a multiple of 4. Any other token a margin,
+# padding or gap uses is built from steps and sizes (--space-*, --size-*, --lh-*, or another such token) with + - *
+# and unitless numbers, never a raw length: so "bar height plus a step" passes and "76px" fails.
+SPACE_PROPS = r"(?:margin|padding)(?:-(?:top|right|bottom|left|inline|block)(?:-(?:start|end))?)?|(?:row-|column-)?gap"
+BUILDING = re.compile(r"^--(space|size|lh)-")
+
+
+def grid_rules(css):
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    defs = {}
+    for m in re.finditer(r"(--[\w-]+)\s*:\s*([^;{}]+)", css):
+        defs.setdefault(m.group(1), m.group(2).strip())
+    found = []
+    for name, val in defs.items():
+        if name.startswith("--space-"):
+            n = name[len("--space-"):]
+            ok = n.isdigit() and val == f"{n}px" and int(n) % 2 == 0 and (int(n) <= 16 or int(n) % 4 == 0)
+            if not ok:
+                found.append(("source", f"off-grid step: {name}: {val}", "style.css"))
+    todo = set()
+    for m in re.finditer(rf"(?<![\w-])(?:{SPACE_PROPS})\s*:\s*([^;{{}}]+)", css):
+        todo |= set(re.findall(r"var\((--[\w-]+)", m.group(1)))
+    seen = set()
+    while todo:
+        name = todo.pop()
+        if name in seen or BUILDING.match(name):
+            continue
+        seen.add(name)
+        val = defs.get(name)
+        if val is None:
+            continue
+        refs = re.findall(r"var\((--[\w-]+)\)", val)
+        rest = re.sub(r"var\(--[\w-]+\)|env\([^)]*\)|calc|[()+\-*/\s]|(?<![\w.])\d+(?:\.\d+)?(?![\w.%])", "", val)
+        if rest:
+            found.append(("source", f"spacing token not built from steps: {name}: {val}", "style.css"))
+        todo |= set(refs)
     return found
 
 
@@ -198,14 +237,16 @@ def main():
 .planted-icon { width: 18px; height: 18px; }
 .planted:hover { color: red; }
 .planted { transition: transform 333ms linear; }
+.planted { --clear-planted: 77px; --space-15: 15px; padding-bottom: var(--clear-planted); margin-top: var(--space-15); }
 """
         bad = render(os.path.join(ROOT, "app"), planted)
         base = load()
         new = {k for k in bad if k[1] not in base["families"].get(k[0], []) and not admitted(base, k)}
-        want = {"colour": "rgb(18, 52, 86)", "spacing": "13px", "icon": "18x18", "source": "unguarded hover: .planted:hover", "type": "19px/23px", "radius": "5px", "shadow": "0px 2px 3px"}
+        want = {"colour": "rgb(18, 52, 86)", "spacing": "13px", "icon": "18x18", "source": "unguarded hover: .planted:hover", "type": "19px/23px", "radius": "5px", "shadow": "0px 2px 3px",
+                "grid": "spacing token not built from steps: --clear-planted", "grid step": "off-grid step: --space-15"}
         ok = True
         for f, needle in want.items():
-            hit = any(k[0] == f and needle in k[1] for k in new)
+            hit = any(k[0] == f.split()[0].replace("grid", "source") and needle in k[1] for k in new)
             print(("PASS " if hit else "FAIL ") + f"planted {f} drift is caught ({needle})")
             ok &= hit
         sys.exit(0 if ok else 1)
