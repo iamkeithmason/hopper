@@ -169,7 +169,9 @@ const norm = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[\u0300-\
   .replace(/^(the|a|an) /, "").replace(/[^a-z0-9 ]/g, "").replace(/\s+/g, " ").trim();
 async function openLibrary(title: string, author: string) {
   try {
-    const q = new URLSearchParams({ title, limit: "5", fields: "key,title,author_name,first_publish_year,publisher" });
+    // Open Library finds nothing for a title with its subtitle attached, so search on the main title.
+    const main = title.split(/[:;(]/)[0].trim() || title;
+    const q = new URLSearchParams({ title: main, limit: "5", fields: "key,title,author_name,first_publish_year,publisher" });
     if (author) q.set("author", author);
     const r = await fetch(`https://openlibrary.org/search.json?${q}`, { headers: { "user-agent": OL_UA }, signal: AbortSignal.timeout(8000) });
     if (!r.ok) return null;
