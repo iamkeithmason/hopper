@@ -119,6 +119,7 @@ def main():
             def shot(tag):
                 if SHOTS and name == "phone":
                     os.makedirs(SHOTS, exist_ok=True)
+                    pg.evaluate("() => { document.getElementById('toast').hidden = true; }")
                     pg.locator("#d-body section.book").screenshot(path=os.path.join(SHOTS, f"book-{tag}.png"))
             def calls():
                 return pg.evaluate("() => CALLS.filter((c) => c.action === 'book')")
