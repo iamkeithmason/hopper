@@ -26,6 +26,9 @@ import { decodeBase64 } from "jsr:@std/encoding@1/base64";
 // "remove_image" / "replace_image" { id, image_id, image? } change Keith's own pictures on a note (HOP-54).
 // Cards and "note" carry display_title where the title is missing or a file or site name (HOP-36).
 // "measure" { id, url? } measures a captured page's motion and type (HOP-55, 56, 57); desktop captures do it in the background.
+// Book pages (3 Dec 2026): "capture" takes book_page (Keith's Book page switch: medium 'book-page', stated); "note"
+// returns book (what hopper-book found, and the other notes from the same book) and each image's transcribed text;
+// "book" { id, answer: "yes" | "no" | "set" | "not_pages", candidate?, title?, author? } is Keith's answer to it.
 
 const URL_ = Deno.env.get("SUPABASE_URL")!;
 const ANON = Deno.env.get("SUPABASE_ANON_KEY")!;
@@ -623,11 +626,13 @@ async function embedAndFile(id: string, refile: boolean) {
     select n.id, n.title, n.body, n.why_saved, n.is_locked, n.deleted_at,
       (select coalesce(l.page_title, l.url) from hopper.note_links l where l.note_id = n.id limit 1) as link,
       (select l.page_text from hopper.note_links l where l.note_id = n.id and l.page_text is not null limit 1) as link_text,
-      (select string_agg(l.transcript_summary, ' | ') from hopper.note_links l where l.note_id = n.id and l.transcript_summary is not null) as video
+      (select string_agg(l.transcript_summary, ' | ') from hopper.note_links l where l.note_id = n.id and l.transcript_summary is not null) as video,
+      (select string_agg(left(a.text_in_image, 400), ' | ') from hopper.attachments a where a.note_id = n.id and a.image_role is null and a.text_in_image is not null) as pages
     from hopper.notes n where n.id = ${id}`;
   if (!n || n.is_locked || n.deleted_at) return [];
   const text = [n.title, n.why_saved, n.link ? `Link: ${n.link}` : null, n.link_text ? String(n.link_text).slice(0, 800) : null,
-    n.video ? `Video: ${String(n.video).slice(0, 600)}` : null, n.body ? String(n.body).slice(0, 1200) : null]
+    n.video ? `Video: ${String(n.video).slice(0, 600)}` : null, n.pages ? `Pages: ${String(n.pages).slice(0, 700)}` : null,
+    n.body ? String(n.body).slice(0, 1200) : null]
     .filter(Boolean).join("\n").slice(0, 1800);
   if (!text.trim()) return [];
   const vec = await embed(text);
@@ -761,6 +766,48 @@ function designFor(d: any) {
   };
 }
 
+// Book pages (3 Dec 2026): find or make the person and the work as the tagger does, and fill the book's facts where
+// empty. The same helper lives in hopper-book.
+async function workFor(tx: any, b: { title: string; author?: string; year?: string; publisher?: string; edition?: string; openlibrary_key?: string }) {
+  let person: any = null;
+  if (b.author) {
+    [person] = await tx`select id from hopper.people where lower(name) = lower(${b.author})
+                        or lower(${b.author}) = any(select lower(x) from unnest(aliases) x)`;
+    if (!person) [person] = await tx`insert into hopper.people (name) values (${b.author}) returning id`;
+  }
+  let [work] = await tx`select id from hopper.works where lower(title) = lower(${b.title})
+                        and (person_id is not distinct from ${person?.id ?? null} or ${person?.id ?? null}::uuid is null) limit 1`;
+  if (!work) [work] = await tx`insert into hopper.works (title, person_id) values (${b.title}, ${person?.id ?? null}) returning id`;
+  const year = Number.parseInt(String(b.year ?? ""), 10);
+  await tx`update hopper.works set kind = 'book', year = coalesce(year, ${Number.isFinite(year) ? year : null}),
+             publisher = coalesce(publisher, ${b.publisher || null}), edition = coalesce(edition, ${b.edition || null}),
+             openlibrary_key = coalesce(openlibrary_key, ${b.openlibrary_key || null})
+           where id = ${work.id}`;
+  return { work_id: work.id, person_id: person?.id ?? null };
+}
+
+// What the note view shows about a note's book: null unless the note is (or was) book pages. status is "reading"
+// while hopper-book hasn't finished, then identified, ask, unknown, confirmed or not-pages. others: the other notes
+// from the same book (linked by hopper-book or Keith), oldest first, so pages saved apart read as one book.
+async function bookFor(n: any) {
+  const br = n.book_read;
+  if (n.medium !== "book-page" && !br) return null;
+  const pick = (c: any) => c && { title: c.title, author: c.author || null, year: c.year || null, edition: c.edition || null,
+                                  publisher: c.publisher || null, confidence: c.confidence || null, basis: c.basis || null,
+                                  openlibrary_key: c.openlibrary_key || null };
+  const workId = br?.book?.work_id ?? null;
+  const others = workId ? await sql`
+      select o.id, o.title, o.summary, o.body, o.format, o.book_read->>'page' as page from hopper.note_works nw join hopper.notes o on o.id = nw.note_id
+      where nw.work_id = ${workId} and nw.note_id <> ${n.id} and nw.added_by in ('reader', 'keith')
+        and not o.is_locked and o.deleted_at is null
+      order by o.created_at limit 20` : [];
+  return {
+    status: br?.status ?? (n.medium === "book-page" ? "reading" : null),
+    book: pick(br?.book), candidates: (br?.candidates ?? []).map(pick), page: br?.page || null,
+    others: others.map((o: any) => ({ id: o.id, title: displayTitle(o.title, o.body, o.summary, o.format) ?? o.title, page: o.page || null })),
+  };
+}
+
 async function embed(text: string) {
   const v = await session.run(text, { mean_pool: true, normalize: true });
   return `[${Array.from(v as number[]).join(",")}]`;
@@ -848,6 +895,7 @@ Deno.serve(async (req: Request) => {
             from hopper.notes n
             where not n.is_locked and n.deleted_at is null
               and (n.title ~* ${word} or n.summary ~* ${word} or n.body ~* ${word}
+                   or exists (select 1 from hopper.attachments a where a.note_id = n.id and a.text_in_image ~* ${word})
                    or exists (select 1 from hopper.note_works nw join hopper.works w on w.id = nw.work_id where nw.note_id = n.id and w.title ~* ${word})
                    or exists (select 1 from hopper.note_people np join hopper.people p on p.id = np.person_id where np.note_id = n.id and p.name ~* ${word}))
             order by bonus desc limit 30),
@@ -882,9 +930,10 @@ Deno.serve(async (req: Request) => {
                                   kind, transcript_summary, (transcript is not null) as has_transcript, fetch_status
                                 from hopper.note_links where note_id = ${n.id} order by (layout_read is null), url`;
         const atts = await sql`select id, storage_path, caption, design_read, image_role, source_page_url, position_from_top_px_at_1440,
-                                 rendered_width_at_1440, caption_on_page
+                                 rendered_width_at_1440, caption_on_page, text_in_image, book_read
                                from hopper.attachments where note_id = ${n.id}
-                               order by source_page_url nulls first, position_from_top_px_at_1440 nulls first, id`;
+                               order by source_page_url nulls first, position_from_top_px_at_1440 nulls first,
+                                 coalesce(original_file, storage_path), id`;
         const urls = await signed(atts.map((a: any) => a.storage_path));
         const related = await sql`
           select n.*, 1 - (e2.embedding <=> e1.embedding) as score
@@ -910,7 +959,9 @@ Deno.serve(async (req: Request) => {
             // Each image says where it came from: a page's screenshot (first screens, whole page) or figure, or neither.
             images: atts.map((a: any) => ({ id: a.id, url: urls[a.storage_path] ?? null, caption: a.caption, design: designFor(a.design_read),
               role: a.image_role ?? null, page: a.source_page_url ?? null, top: a.position_from_top_px_at_1440 ?? null,
-              width_at_1440: a.rendered_width_at_1440 ?? null, caption_on_page: a.caption_on_page ?? null })),
+              width_at_1440: a.rendered_width_at_1440 ?? null, caption_on_page: a.caption_on_page ?? null,
+              text: a.text_in_image ?? null, page_label: a.book_read?.page_label || null, highlights: a.book_read?.highlights ?? [] })),
+            book: await bookFor(n),
           },
           related: await cards(related),
         });
@@ -1077,6 +1128,8 @@ Deno.serve(async (req: Request) => {
           values (${source}, ${title}, ${text}, ${why}, ${lock}, ${lock ? "user" : null}, ${lock ? "Locked at capture" : null},
                   ${(images.length || imageUrls.length) && !url && !text ? "image" : null}, ${route}, ${device})
           returning id, created_at`;
+        // Keith's Book page switch: the medium is stated, so the tagger's guess never replaces it.
+        if (b.book_page === true) await sql`update hopper.notes set medium = 'book-page', medium_inferred = false where id = ${n.id}`;
         // Screenshots first, so the first screen is the note's picture on the board.
         let shotResult: any = null;
         if (wantShot) {
@@ -1146,6 +1199,63 @@ Deno.serve(async (req: Request) => {
         const [{ t }] = await sql`select title as t from hopper.notes where id = ${n.id}`;
         return json({ saved: { ...n, title: t }, filed, images: stored, image_urls_kept: fetched, screenshot: shotResult,
                       transcript: transcriptKept || undefined });
+      }
+      case "book": {
+        const [n] = await sql`select id, is_locked, deleted_at, medium, book_read from hopper.notes where id = ${b.id}`;
+        if (!n || n.is_locked) return json({ error: "not available" }, 404);
+        if (n.deleted_at) return IN_BIN();
+        const br: any = n.book_read ?? { v: 1, status: "unknown", candidates: [], rejected: [] };
+        const candidates: any[] = Array.isArray(br.candidates) ? br.candidates : [];
+        const shown = br.book ?? candidates[0] ?? null;
+        const answer = String(b.answer ?? "");
+        const note = (action: string, value: string | null) => sql`insert into hopper.corrections (note_id, facet, action, old_value, new_value)
+                                                                    values (${n.id}, 'book', ${action}, ${shown?.title ?? null}::text, ${value}::text)`;
+        if (answer === "yes" || answer === "set") {
+          const pick = answer === "set"
+            ? { title: String(b.title ?? "").trim().slice(0, 300), author: String(b.author ?? "").trim().slice(0, 200), year: "", edition: "",
+                confidence: "high", basis: "Given by Keith" }
+            : (Number.isInteger(b.candidate) ? candidates[b.candidate] : shown);
+          if (!pick?.title) return json({ error: answer === "set" ? "Give the book's title" : "no book to confirm" }, 400);
+          await sql.begin(async (tx: any) => {
+            const { work_id, person_id } = await workFor(tx, pick);
+            await tx`delete from hopper.note_works where note_id = ${n.id} and added_by in ('reader', 'keith') and work_id <> ${work_id}`;
+            await tx`insert into hopper.note_works (note_id, work_id, confidence, confirmed, added_by) values (${n.id}, ${work_id}, 'high', true, 'keith')
+                     on conflict (note_id, work_id) do update set confirmed = true, confidence = 'high', added_by = 'keith'`;
+            if (person_id) await tx`insert into hopper.note_people (note_id, person_id, role, confidence, confirmed)
+                                    values (${n.id}, ${person_id}, 'author', 'high', true)
+                                    on conflict (note_id, person_id, role) do update set confirmed = true, confidence = 'high'`;
+            await tx`update hopper.notes set book_read = ${sql.json({ ...br, status: "confirmed", book: { ...pick, work_id } })} where id = ${n.id}`;
+          });
+          await note(answer === "set" ? "add" : "confirm", pick.title);
+          // A typed book gets its facts from Open Library in the background.
+          if (answer === "set") { try { await sql`select hopper.call_fn('hopper-book', ${sql.json({ enrich: n.id })})`; } catch (_) { /* facts can wait */ } }
+        } else if (answer === "no") {
+          if (!shown) return json({ error: "no book to reject" }, 400);
+          const rejected = [...new Set([...(br.rejected ?? []), shown.title])];
+          const left = candidates.filter((c) => c.title !== shown.title);
+          await sql.begin(async (tx: any) => {
+            if (shown.work_id) await tx`delete from hopper.note_works where note_id = ${n.id} and work_id = ${shown.work_id}`;
+            else await tx`delete from hopper.note_works nw using hopper.works w
+                          where nw.work_id = w.id and nw.note_id = ${n.id} and lower(w.title) = lower(${shown.title})`;
+            await tx`update hopper.notes set book_read = ${sql.json({ ...br, status: left.length ? "ask" : "unknown", book: null, candidates: left, rejected })}
+                     where id = ${n.id}`;
+          });
+          await note("remove", null);
+        } else if (answer === "not_pages") {
+          await sql.begin(async (tx: any) => {
+            await tx`update hopper.notes set medium = 'image', medium_inferred = false,
+                       book_read = ${sql.json({ ...br, status: "not-pages" })} where id = ${n.id}`;
+            await tx`delete from hopper.note_works where note_id = ${n.id} and added_by = 'reader' and not confirmed`;
+          });
+          await note("not_pages", null);
+        } else if (answer === "is_pages") {
+          // The other way round: Keith marks a saved note as book pages; hopper-book reads it on its next run.
+          await sql`update hopper.notes set medium = 'book-page', medium_inferred = false,
+                      book_read = case when book_read->>'status' = 'not-pages' then null else book_read end where id = ${n.id}`;
+          await note("is_pages", null);
+        } else return json({ error: "bad answer" }, 400);
+        const [fresh] = await sql`select id, medium, book_read from hopper.notes where id = ${n.id}`;
+        return json({ ok: true, book: await bookFor(fresh) });
       }
       case "screenshot": {
         // Add (or retake) page screenshots on an existing note: its own link, or { url } for another page of the same

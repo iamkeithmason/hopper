@@ -1,7 +1,10 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.4";
 
-// Hopper tagging function, version 5.
+// Hopper tagging function, version 6.
+// v6 (3 Dec 2026): book_page flags notes whose pictures are pages of a book kept for their words; the note's medium
+// becomes 'book-page' (inferred) and hopper-book transcribes it when settings.auto_book is on. Re-tagging only
+// replaces the tagger's own work guesses (note_works.added_by 'ai'), never hopper-book's or Keith's.
 // v5 (18 Nov): keeps project tags filed by closeness (added_by rule) or added by Keith. The model breaks ties:
 // a faint Nearby project it also names becomes firm; its own projects are added only when nothing filed the note.
 // "Useful for, not made for" rule; prompt v5; { ids: [...] } mode for app notes; notes read through notes_for_ai.
@@ -23,7 +26,7 @@ import postgres from "npm:postgres@3.4.4";
 // Guarded by a hashed invoke token. The API key comes from the HOPPER_API secret.
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false, max: 3 });
-const PROMPT_VERSION = 5;
+const PROMPT_VERSION = 6;
 const IMAGE_BUCKET = "hopper-images";
 const MODELS = ["claude-haiku-5-5", "claude-sonnet-5-5"];
 const API = "https://api.anthropic.com/v1";
@@ -49,8 +52,9 @@ const TOOL = {
       period: { type: "string", description: "Period of the person or work, e.g. '2nd century'. Empty if none." },
       summary: { type: "string", description: "One plain line, under 20 words. For a sensitive note, describe the kind of content without repeating any secret." },
       confidence: { type: "string", enum: ["high", "medium", "low"] },
+      book_page: { type: "boolean", description: "True if the note's images are mainly pages of a book kept for what they say (see BOOK PAGES)." },
     },
-    required: ["sensitive", "format", "topics", "people", "works", "projects", "period", "summary", "confidence"],
+    required: ["sensitive", "format", "topics", "people", "works", "projects", "period", "summary", "confidence", "book_page"],
   },
 };
 
@@ -81,6 +85,8 @@ ${projects.map((p) => `- ${p.name}: ${p.description} Tells: ${p.tells}`).join("\
 PAGE TEXT: for a bookmark, text fetched from the linked page may follow the note. Use it to judge format, topic, person and work, but the owner saved the link, not the page: a bookmark stays a bookmark. A person who wrote the linked article counts as its author.
 
 IMAGES: attached images belong to the note. Read them as part of it.
+
+BOOK PAGES: set book_page to true when the note's images are mainly pages of a book or similar printed text, photographed, scanned or screenshotted (an e-reader or PDF too), and kept for what the words say: a passage, an argument, rules to use. False for covers, a page kept for its layout or typography, posters, screenshots of websites, apps or conversations, handwriting, and notes with no images.
 
 SENSITIVE: true for passwords, passphrases, keys, PINs, alarm or safe codes, account or identity numbers, health details about the owner or their family, personal finance (debts, salary, balances), legal or employment disputes, and private matters about named people. Not sensitive: ordinary work notes, shopping, prices of goods, booking a routine appointment, writing or quotes that merely mention health or money as a subject, and articles about security.
 
@@ -175,7 +181,8 @@ async function saveTags(noteId: string, t: any, model: string) {
 
     await tx`delete from hopper.note_topics where note_id = ${noteId} and confirmed = false`;
     await tx`delete from hopper.note_people where note_id = ${noteId} and confirmed = false`;
-    await tx`delete from hopper.note_works where note_id = ${noteId} and confirmed = false`;
+    // Only the tagger's own work guesses are replaced; books hopper-book found or Keith gave stay.
+    await tx`delete from hopper.note_works where note_id = ${noteId} and confirmed = false and added_by = 'ai'`;
     // Only the model's own unconfirmed project guesses are replaced; tags filed by closeness or added by Keith stay.
     await tx`delete from hopper.note_projects where note_id = ${noteId} and confirmed = false and added_by = 'ai'`;
 
@@ -198,6 +205,12 @@ async function saveTags(noteId: string, t: any, model: string) {
                summary = ${t.summary || null}, confidence = ${conf(t.confidence)},
                tagged_at = now(), tagger_model = ${`${model} p${PROMPT_VERSION}`}
              where id = ${noteId}`;
+    // Book pages: a guess replaces no medium or an inferred image, never a medium someone stated.
+    if (t.book_page === true) {
+      await tx`update hopper.notes set medium = 'book-page', medium_inferred = true
+               where id = ${noteId} and (medium is null or (medium_inferred and medium = 'image'))
+                 and exists (select 1 from hopper.attachments a where a.note_id = ${noteId} and a.image_role is null)`;
+    }
 
     const unknown: string[] = [];
     for (const name of (t.topics ?? []).slice(0, 3)) {
@@ -416,6 +429,15 @@ Deno.serve(async (req: Request) => {
       return { id: n.id, keep_file: n.keep_file, ...r };
     }));
     const embedded = body.write === true ? await embedAndFileMissing(results.map((r: any) => r.id), token) : 0;
+    // Book pages are transcribed straight away when the switch is on (the sweep catches any this misses).
+    if (body.write === true) {
+      const books = (await sql`select n.id from hopper.notes_for_ai n where n.id = any(${results.map((r: any) => r.id)}::uuid[])
+                                 and n.medium = 'book-page'
+                                 and coalesce((select value from hopper.settings where key = 'auto_book'), 'off') = 'on'`).map((r: any) => r.id);
+      if (books.length) {
+        try { await sql`select hopper.call_fn('hopper-book', ${sql.json({ ids: books.slice(0, 3), write: true })})`; } catch (_) { /* the sweep picks it up */ }
+      }
+    }
     return json({ model, prompt_version: PROMPT_VERSION, tagged: results.length, embedded, results });
   } catch (e) {
     return json({ error: String(e).slice(0, 300) }, 500);

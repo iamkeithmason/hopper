@@ -25,6 +25,10 @@
 -- trigger, hopper.sets_waiting(), and design_sweep also runs when a set read is waiting.
 -- 20261128150000_hopper_medium_borrow: notes.medium, medium_inferred, borrow and borrow_inferred (the reference model),
 -- notes_for_ai carries them, and the note_links_infer_medium and attachments_infer_medium triggers.
+-- 20261203180000_hopper_book_pages: medium 'book-page', notes.book_read, attachments.book_read (the page's words go in
+-- the existing text_in_image), book facts on works, note_works.added_by, locking clears what hopper-book wrote, book
+-- pages skip the design sweep, hopper.books_waiting(), settings.auto_book and hopper.book_sweep() with the
+-- hopper-book-sweep cron job (5, 15, 25... past each hour).
 --
 -- Extensions used (in schema extensions): vector, pg_net, pg_cron.
 -- Grants: every table and view here has access revoked from public, anon and authenticated.
@@ -67,11 +71,12 @@ create table hopper.notes (
   medium_inferred boolean not null default false,
   borrow text[] not null default '{}'::text[], -- what Keith wants to learn from it (layout, type, palette...)
   borrow_inferred boolean not null default false,
+  book_read jsonb,                        -- book pages: { status, book, candidates, rejected, page } (hopper-book, Keith's answers)
   constraint notes_pkey primary key (id),
   constraint notes_keep_file_key unique (keep_file),
   constraint notes_confidence_check check (confidence in ('high','medium','low')),
   constraint notes_format_check check (format in ('quote','note','bookmark','list','image','scratch','reference','component')),
-  constraint notes_medium_check check (medium in ('web-page','app-screen','print-page','image','video')),
+  constraint notes_medium_check check (medium in ('web-page','app-screen','print-page','book-page','image','video')),
   constraint notes_borrow_check check (borrow <@ array['layout','type','palette','component','voice','motion','illustration','identity','documentation','mockup']::text[]),
   constraint notes_lock_source_check check (lock_source in ('user','pattern','classifier','review')),
   constraint notes_source_check check (source in ('keep-import','app','assistant','blog'))
@@ -87,7 +92,7 @@ create table hopper.attachments (
   width integer,
   height integer,
   caption text,
-  text_in_image text,
+  text_in_image text,                     -- book pages: the page's words, transcribed by hopper-book
   design_read jsonb,
   image_role text,                        -- first-screen-1440, first-screen-390, full-page, figure, motion-strip or page-tile
   source_page_url text,                   -- the page the image was captured from
@@ -98,6 +103,7 @@ create table hopper.attachments (
   captured_on date,
   moves text[] not null default '{}'::text[],  -- visual moves from hopper.moves, set by hopper-design
   content_sha256 text,                    -- sha256 of the stored bytes: the same picture is kept once per note
+  book_read jsonb,                        -- book pages: page label, running head, chapter, highlights, clues (hopper-book)
   constraint attachments_pkey primary key (id),
   constraint attachments_image_role_check check (image_role in ('first-screen-1440','first-screen-390','full-page','figure','motion-strip','page-tile')),
   constraint attachments_note_id_original_file_key unique (note_id, original_file)
@@ -169,6 +175,11 @@ create table hopper.works (
   id uuid not null default gen_random_uuid() primary key,
   title text not null,
   person_id uuid references hopper.people(id) on delete set null,
+  kind text check (kind in ('book')),
+  year integer,
+  publisher text,
+  edition text,
+  openlibrary_key text,
   constraint works_title_person_id_key unique (title, person_id)
 );
 
@@ -202,6 +213,7 @@ create table hopper.note_works (
   work_id uuid not null references hopper.works(id) on delete cascade,
   confidence text check (confidence in ('high','medium','low')),
   confirmed boolean not null default false,
+  added_by text not null default 'ai' check (added_by in ('ai','reader','keith')), -- tagger, hopper-book or Keith
   primary key (note_id, work_id)
 );
 
@@ -333,13 +345,19 @@ create or replace view hopper.notes_for_ai as
 -- trigger note_links_infer_medium after insert on hopper.note_links -> hopper.medium_from_link()
 -- trigger attachments_infer_medium after insert on hopper.attachments -> hopper.medium_from_image()
 
--- HOP-61: locking a note drops its video summaries, as it drops the note's own summary and embedding.
+-- Book pages waiting for hopper-book, and the sweep (bodies in 20261203180000_hopper_book_pages).
+-- function hopper.books_waiting() returns setof uuid; function hopper.book_sweep() returns bigint (off unless settings.auto_book = 'on')
+
+-- HOP-61 and book pages: locking a note drops its video summaries and what hopper-book wrote, as it drops the note's own summary and embedding.
 create or replace function hopper.clear_ai_on_lock() returns trigger
   language plpgsql set search_path to ''
 as $$
 begin
   if new.is_locked and not old.is_locked then
     update hopper.note_links set transcript_summary = null, transcript_model = null where note_id = new.id;
+    update hopper.attachments set text_in_image = null, book_read = null where note_id = new.id and book_read is not null;
+    update hopper.notes set book_read = null where id = new.id and book_read is not null;
+    delete from hopper.note_works where note_id = new.id and added_by = 'reader' and not confirmed;
   end if;
   return new;
 end

@@ -400,6 +400,23 @@ button.chip { font: inherit; color: inherit; }
 .from-page .v-summary p { margin: var(--space-4) 0 0; }
 .from-page .v-summary ul { margin: var(--space-8) 0 0; padding-left: 1.2em; }
 .from-page .v-summary li { margin: var(--space-4) 0; }
+/* Book pages (3 Dec 2026): the book, then each page's words in the reading face, Keith's highlights marked like a
+   why-saved line, then other notes from the same book. */
+.book .bk-title { margin: 0; font-size: var(--fs-reading); line-height: var(--lh-reading); overflow-wrap: anywhere; }
+.book .bk-title cite { font-style: italic; font-weight: 600; }
+.book .bk-line .muted { margin: var(--space-4) 0 0; font-size: var(--fs-label); line-height: var(--lh-label); }
+.book .bk-form { display: grid; gap: var(--space-8); margin: var(--space-8) 0 0; }
+.book .bk-form .p-act { justify-self: start; }
+.book .bk-page { margin: var(--space-24) 0 0; }
+.book .bk-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-12); }
+.book .bk-head .dn-label { margin: 0; }
+.book .bk-text { font-family: Georgia, "Times New Roman", serif; font-size: var(--fs-reading); line-height: var(--lh-reading); margin: var(--space-8) 0 0; overflow-wrap: anywhere; }
+.book .bk-marks { margin: var(--space-8) 0 var(--space-16); }
+.book .bk-marks blockquote { border-left: 3px solid var(--accent); padding: var(--space-4) var(--space-12); margin: var(--space-4) 0; color: var(--mid); }
+.book .bk-others { margin: var(--space-24) 0 0; }
+.book .bk-others ul { margin: 0; padding-left: 1.2em; }
+.book .bk-others li { margin: var(--space-4) 0; }
+.book .bk-others a { color: var(--ink); }
 /* HOP-31: the images read as a set */
 .set-read ul { margin: 0 0 var(--space-10); padding-left: var(--space-16); font-size: var(--fs-label); line-height: var(--lh-label); }
 .set-read li { margin: var(--space-2) 0; }

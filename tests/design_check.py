@@ -35,7 +35,11 @@ STUB = STUB.replace(
     '[1, 2, 3, 4, 5, 6].map((i) => fakeCard(i, i == 2 ? { color: "YELLOW" } : i == 3 ? { format: "quote", excerpt: "A quoted line" } : i == 5 ? { locked: true } : {}))'
 ).replace(
     'tags: [], images: [], links: []',
-    'tags: [{ name: "Lore", kind: "topic" }, { name: "Alpha", kind: "project" }], why_saved: "Because", images: [], links: [{ url: "https://example.com/a", title: "Example" }]')
+    'tags: [{ name: "Lore", kind: "topic" }, { name: "Alpha", kind: "project" }], why_saved: "Because", links: [{ url: "https://example.com/a", title: "Example" }], '
+    # Book pages (3 Dec 2026): a page with its words and a highlight, and a book Hopper is asking about.
+    'images: [{ id: "p1", url: "data:image/gif;base64,R0lGODlhAQABAAAAACw=", text: "First paragraph.\\n\\nSecond paragraph.", page_label: "12", highlights: ["First"] }], '
+    'book: { status: "ask", book: null, page: "12", candidates: [{ title: "Walden", author: "Thoreau", year: "1854", confidence: "medium", basis: "The passage." }], '
+    'others: [{ id: "o1", title: "Walden, Economy", page: "3" }] }')
 
 # Read in the page: every visible element's values per family, plus every custom property resolved as a token.
 READ = r"""() => {
