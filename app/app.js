@@ -867,6 +867,91 @@ function capturedPages(n) {
   }).filter(Boolean);
 }
 
+// ---------- book pages ----------
+// What hopper-book found: the book (or a question about it), then each page's words with the reader's highlights and
+// a Copy button, then other notes from the same book. A book Hopper is unsure of is asked, never stated.
+function bookPages(n) {
+  const b = n.book;
+  if (!b || b.status === "not-pages" || n.locked) return null;
+  const live = !n.deleted_at;
+  const pages = ownImages(n).filter((i) => i.text);
+  return el("section", { class: "from-page book" },
+    el("div", { class: "divider" }, "From the book"),
+    bookLine(n, b, live),
+    ...pages.map((i, k) => bookPage(i, k, pages.length)),
+    b.others?.length ? el("div", { class: "bk-others" },
+      el("p", { class: "dn-label" }, `More from this book (${b.others.length})`),
+      el("ul", {}, b.others.map((o) => el("li", {},
+        el("a", { href: `/n/${o.id}`, onclick: (e) => { e.preventDefault(); openNote(o.id); } }, o.title || "Untitled"),
+        o.page ? el("span", { class: "muted" }, ` · p. ${o.page}`) : null)))) : null,
+    live && ["identified", "confirmed", "ask", "unknown"].includes(b.status)
+      ? el("div", { class: "p-unread" }, bookButton(n, "Not book pages", { answer: "not_pages" }, "Marked as not book pages")) : null);
+}
+function bookTitle(c) {
+  const by = [c.author, c.year].filter(Boolean).join(", ");
+  return [el("cite", {}, c.title), by ? ` by ${by}` : null, c.edition ? el("span", { class: "muted" }, ` (${c.edition})`) : null].filter(Boolean);
+}
+function bookLine(n, b, live) {
+  if (b.status === "reading") return el("p", { class: "muted" }, "Reading these pages. The words and the book appear here in a few minutes.");
+  const page = b.page ? el("span", { class: "muted" }, ` · p. ${b.page}`) : null;
+  if (b.status === "confirmed" || b.status === "identified") {
+    return el("div", { class: "bk-line" },
+      el("p", { class: "bk-title" }, ...bookTitle(b.book), page),
+      b.status === "identified" && b.book.basis ? el("p", { class: "muted" }, b.book.basis) : null,
+      live && b.status === "identified" ? el("div", { class: "p-unread" },
+        bookButton(n, "Not this book", { answer: "no" }, "Noted"), bookButton(n, "Yes, that's it", { answer: "yes" }, "Book confirmed")) : null);
+  }
+  const c = b.candidates?.[0];
+  if (b.status === "ask" && c) {
+    return el("div", { class: "bk-line bk-ask" },
+      el("p", { class: "bk-title" }, "Is this ", ...bookTitle(c), "?", page),
+      c.basis ? el("p", { class: "muted" }, `Hopper isn't sure: ${c.basis.replace(/^./, (x) => x.toLowerCase())}`) : null,
+      live ? el("div", { class: "p-unread" }, bookButton(n, "Yes", { answer: "yes", candidate: 0 }, "Book confirmed"),
+        bookButton(n, "Not this", { answer: "no" }, "Noted")) : null,
+      live ? bookForm(n, "Or type the book") : null);
+  }
+  return el("div", { class: "bk-line bk-ask" },
+    el("p", { class: "bk-title" }, "Which book is this?", page),
+    el("p", { class: "muted" }, "Hopper couldn't tell from the pages."),
+    live ? bookForm(n, null) : null);
+}
+// A quiet text button that sends Keith's answer and reopens the note.
+function bookButton(n, label, answer, done) {
+  const b = el("button", { type: "button", class: "p-act" }, label);
+  b.addEventListener("click", async () => {
+    b.disabled = true;
+    try { await api({ action: "book", id: n.id, ...answer }); toast(done); return openNote(n.id, false); }
+    catch (err) { toast(err.message); b.disabled = false; }
+  });
+  return b;
+}
+function bookForm(n, summary) {
+  const title = el("input", { type: "text", class: "bk-in", placeholder: "Title", "aria-label": "Book title", autocomplete: "off" });
+  const author = el("input", { type: "text", class: "bk-in", placeholder: "Author", "aria-label": "Author", autocomplete: "off" });
+  const save = el("button", { type: "submit", class: "p-act" }, "Save book");
+  const form = el("form", { class: "bk-form" }, title, author, save);
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!title.value.trim()) { title.focus(); return; }
+    save.disabled = true;
+    try { await api({ action: "book", id: n.id, answer: "set", title: title.value, author: author.value }); toast("Book saved"); return openNote(n.id, false); }
+    catch (err) { toast(err.message); save.disabled = false; }
+  });
+  return summary ? el("details", { class: "dn-more" }, el("summary", {}, summary), form) : form;
+}
+function bookPage(i, k, count) {
+  const label = i.page_label ? (/^\d/.test(i.page_label) ? `Page ${i.page_label}` : i.page_label) : count > 1 ? `Image ${k + 1}` : "The page";
+  const copy = el("button", { type: "button", class: "p-act" }, "Copy");
+  copy.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(i.text); toast("Copied"); } catch { toast("Couldn't copy"); }
+  });
+  return el("div", { class: "bk-page" },
+    el("div", { class: "bk-head" }, el("p", { class: "dn-label" }, label), copy),
+    i.highlights?.length ? el("div", { class: "bk-marks" }, el("p", { class: "dn-label" }, "You marked"),
+      i.highlights.map((h) => el("blockquote", {}, h))) : null,
+    ...String(i.text).split(/\n\s*\n/).map((para) => el("p", { class: "bk-text" }, para.trim())));
+}
+
 // HOP-61: what a saved video says, from its transcript (hopper-transcript's summary: a paragraph, then "- " points).
 function videoSummary(l) {
   if (!l?.transcript_summary) return null;
@@ -1034,6 +1119,8 @@ async function openNote(id, push = true, from = null) {
       n.why_saved ? el("p", { class: "why-line" }, n.why_saved) : null,
       hasList ? el("ul", { class: "list-items" }, n.list_items.map((i) => el("li", {}, i.checked ? "☑ " : "☐ ", i.text))) : null,
       (!hasList || n.body) ? bodyBox : null,
+      // Book pages: the book and each page's words, after Keith's own note.
+      bookPages(n),
       // Captured pages after Keith's own note: each is long, and his title, tags and why-saved line come first.
       ...capturedPages(n),
       otherImages(n),
@@ -1365,6 +1452,7 @@ function openCapture(s = null, saved = null) {
   $("c-file").closest("label").hidden = !!saved;
   $("capture-save").textContent = saved ? "Save note" : "Save";
   $("c-lock").checked = false;
+  $("c-book").checked = false;
   renderCapturePreview();
   $("capture").hidden = false;
   requestAnimationFrame(() => { autosize($("c-title")); autosize($("c-note")); $("c-note").focus(); });
@@ -1383,6 +1471,8 @@ function renderCapturePreview() {
     hasText ? el("div", { class: "p-text" }, el("div", { class: "p-title" }, s.title || host || (thumbs.length ? "Shared image" : "Shared text")), el("div", { class: "p-sub", title: s.url || "" }, s.url ? shortUrl(s.url, 80) : s.text)) : null,
   ].filter(Boolean));
   pv.hidden = !thumbs.length && !hasText;
+  // Book page switch: only for pictures (the tagger spots most book pages; this is for the ones it misses).
+  $("c-book").closest("label").hidden = !thumbs.length;
 }
 function addCaptureImages(files) {
   const imgs = [...files].filter((f) => f && f.type.startsWith("image/"));
@@ -1420,7 +1510,7 @@ $("capture-form").addEventListener("submit", async (e) => {
   const payload = { action: "capture", title: $("c-title").value, url: s?.url || "", lock: $("c-lock").checked,
     text: shared ? (s.text || "") : typed, note: shared ? typed : "",
     // HOP-43: how the note came in, and whether the screen takes touch (iPads report themselves as Macs).
-    route: s ? "share" : "new", touch: navigator.maxTouchPoints > 1 };
+    route: s ? "share" : "new", touch: navigator.maxTouchPoints > 1, book_page: $("c-book").checked && pics.length > 0 };
   if (!payload.title.trim() && !payload.text.trim() && !payload.url && !payload.note.trim() && !pics.length) { toast("Nothing to save yet"); return; }
   $("capture-save").disabled = true;
   if (pics.length) {
@@ -1440,13 +1530,15 @@ $("capture-form").addEventListener("submit", async (e) => {
 async function addNoteToSaved() {
   const saved = state.saved;
   const why = $("c-note").value.trim(), title = $("c-title").value.trim(), lock = $("c-lock").checked;
+  const book = $("c-book").checked && state.capImages.length > 0;
   const fields = {};
   if (why) fields.why_saved = why;
   if (title !== (saved.title || "").trim()) fields.title = title;
-  if (!Object.keys(fields).length && !lock) { closeCapture(); return; }
+  if (!Object.keys(fields).length && !lock && !book) { closeCapture(); return; }
   $("capture-save").disabled = true;
   try {
     if (Object.keys(fields).length) await api({ action: "update", id: saved.id, ...fields });
+    if (book) await api({ action: "book", id: saved.id, answer: "is_pages" });
     if (lock) await api({ action: "lock", id: saved.id, lock: true });
     closeCapture();
     toast(lock ? (why ? "Note added and locked" : "Locked") : why ? "Note added" : "Saved");

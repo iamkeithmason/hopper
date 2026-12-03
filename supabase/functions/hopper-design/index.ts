@@ -3,6 +3,8 @@ import postgres from "npm:postgres@3.4.4";
 import { decodeBase64, encodeBase64 } from "jsr:@std/encoding@1/base64";
 import { measure, imageSize } from "./palette.ts";
 
+// Book pages (notes with medium 'book-page', 3 Dec 2026) get no design read: they were kept for their words, and
+// hopper-book transcribes them instead. Named attachments are still read when asked.
 // Kinds "palette", "diagram" and "map" added 28 Nov 2026 (stress test: these were being filed as "other").
 // Hopper design teardown (HOP-20), version 4: pages are read as pages. A page captured as screenshots (first screens at
 // 1440 and 390, the whole page) gets ONE page read, stored on its link (note_links.layout_read): what the first screen
@@ -609,6 +611,7 @@ Deno.serve(async (req: Request) => {
                 and s.image_role in ('first-screen-1440', 'first-screen-390', 'full-page')) as has_pages
       from hopper.attachments a join hopper.notes_for_ai n on n.id = a.note_id
       where a.storage_path is not null and n.tagged_at is not null and ${sql.unsafe(PER_IMAGE)}
+        and (n.medium is distinct from 'book-page' or ${only}::uuid[] is not null)
         and (${ids}::uuid[] is null or a.note_id = any(${ids}::uuid[]))
         and (${only}::uuid[] is null or a.id = any(${only}::uuid[]))
         and (${redo}::boolean or a.design_read is null
@@ -650,6 +653,7 @@ Deno.serve(async (req: Request) => {
 
     const [{ left }] = await sql`select count(*)::int as left from hopper.attachments a join hopper.notes_for_ai n on n.id = a.note_id
                                  where a.storage_path is not null and n.tagged_at is not null and ${sql.unsafe(PER_IMAGE)}
+                                   and n.medium is distinct from 'book-page'
                                    and (a.design_read is null or (${stale}::boolean and (a.design_read->>'is_reference')::boolean
                                         and coalesce((a.design_read->>'v')::int, 0) < ${READ_VERSION}))`;
     const pagesLeft = (await pendingPages(null, false, 1000)).length;
