@@ -165,7 +165,7 @@ async function readPage(a: any, key: string) {
 
 // Open Library: does the book exist, and what are its facts? Titles match when one starts with the other once
 // subtitles and punctuation are set aside, and the author's surname appears among the authors when one is given.
-const norm = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").split(/[:;(]/)[0]
+const norm = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").split(/[:;(]/)[0]
   .replace(/^(the|a|an) /, "").replace(/[^a-z0-9 ]/g, "").replace(/\s+/g, " ").trim();
 async function openLibrary(title: string, author: string) {
   try {
@@ -335,11 +335,20 @@ Deno.serve(async (req: Request) => {
                                    where note_id = ${noteId} and image_role is null and storage_path is not null and book_read is null`;
       if (left > 0 || !write) { if (left > 0) break; continue; }
       const id: any = await identify(noteId, key);
-      if (id.error) { results.push({ note_id: noteId, identify_error: id.error }); continue; }
+      if (id.error) {
+        // The pages are kept; the note asks Keith which book rather than paying for the same failure every sweep.
+        await sql`update hopper.notes set book_read = ${sql.json({ v: READ_VERSION, status: "unknown", candidates: [], rejected: [],
+                    error: String(id.error).slice(0, 200), read_at: new Date().toISOString() })}
+                  where id = ${noteId} and book_read is null and not is_locked`;
+        results.push({ note_id: noteId, identify_error: id.error });
+        continue;
+      }
       if (id.status === "not-pages") {
-        // Not book pages after all (a cover, a photo): the medium goes back to an inferred image, if it was inferred.
-        await sql`update hopper.notes set medium = 'image', book_read = ${sql.json({ v: READ_VERSION, status: "not-pages", read_at: new Date().toISOString() })}
-                  where id = ${noteId} and medium_inferred and not is_locked`;
+        // Not book pages after all (a cover, a photo). Recorded either way, so the sweep moves on; the medium goes back
+        // to an image only when it was Hopper's guess, never when Keith said book pages.
+        await sql`update hopper.notes set book_read = ${sql.json({ v: READ_VERSION, status: "not-pages", read_at: new Date().toISOString() })},
+                    medium = case when medium_inferred then 'image' else medium end
+                  where id = ${noteId} and not is_locked`;
         results.push({ note_id: noteId, status: "not-pages" });
         continue;
       }
