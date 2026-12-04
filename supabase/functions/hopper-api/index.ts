@@ -95,10 +95,10 @@ async function signed(paths: string[]) {
 // Erase binned notes for good, with their image files. Only touches notes already in the Bin.
 async function erase(ids: string[]) {
   if (!ids.length) return 0;
-  const atts = await sql`select a.storage_path from hopper.attachments a join hopper.notes n on n.id = a.note_id
+  const atts = await sql`select a.storage_path, a.video_path from hopper.attachments a join hopper.notes n on n.id = a.note_id
                          where a.note_id = any(${sql.array(ids)}::uuid[]) and n.deleted_at is not null`;
   const gone = await sql`delete from hopper.notes where id = any(${sql.array(ids)}::uuid[]) and deleted_at is not null returning id`;
-  const paths = atts.map((a: any) => a.storage_path).filter(Boolean);
+  const paths = atts.flatMap((a: any) => [a.storage_path, a.video_path]).filter(Boolean);
   for (let i = 0; i < paths.length; i += 100) await storage.remove(paths.slice(i, i + 100));
   return gone.length;
 }
@@ -190,9 +190,11 @@ async function keepPicture(noteId: string, p: Picture) {
 
 // X (Twitter) posts: the page's preview carries only the first picture, so a post with several images lost the rest.
 // X's own embed service (the one embedded posts on other sites use; free, no sign-in) gives the post's text and every
-// photo. Videos and GIFs keep their preview on the link as before; only photos become the note's images (four at most).
+// photo. Each photo becomes one of the note's images (four at most, in the post's order). A video or GIF becomes an
+// image too, its poster frame, and the clip itself is kept beside it (attachments.video_path) so it plays in Hopper.
 const X_STATUS = /^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/[^/]+\/status(?:es)?\/(\d+)/i;
-type XPost = { text?: string; author?: string; photos: string[] };
+type XClip = { poster: string; src: string; ms: number | null; gif: boolean };
+type XPost = { text?: string; author?: string; photos: string[]; clips: XClip[] };
 async function xPost(url: string): Promise<XPost | null> {
   const id = url.match(X_STATUS)?.[1];
   if (!id) return null;
@@ -203,22 +205,68 @@ async function xPost(url: string): Promise<XPost | null> {
     if (!r.ok) { await r.body?.cancel(); return null; }
     const j = await r.json();
     const media: any[] = Array.isArray(j.mediaDetails) ? j.mediaDetails : [];
-    const photos = media.filter((m) => m?.type === "photo" && typeof m.media_url_https === "string")
-      .map((m) => xPhoto(m.media_url_https)).filter((u): u is string => Boolean(u)).slice(0, 4);
+    const photos: string[] = [], clips: XClip[] = [];
+    for (const m of media) {
+      if (photos.length >= 4) break;
+      const pic = typeof m?.media_url_https === "string" ? xPhoto(m.media_url_https) : null;
+      if (!pic) continue;
+      if (m.type === "video" || m.type === "animated_gif") {
+        const ms = Number(m.video_info?.duration_millis) || null;
+        const src = xClip(m.video_info?.variants, ms);
+        if (src) clips.push({ poster: pic, src, ms, gif: m.type === "animated_gif" });
+      }
+      photos.push(pic);
+    }
     if (!photos.length && Array.isArray(j.photos)) {
       for (const ph of j.photos.slice(0, 4)) { const u = typeof ph?.url === "string" ? xPhoto(ph.url) : null; if (u) photos.push(u); }
     }
     const text = typeof j.text === "string" ? decode(j.text.replace(/\s*https:\/\/t\.co\/\w+$/, "")) : undefined;
     const author = j.user?.name && j.user?.screen_name ? `${j.user.name} (@${j.user.screen_name})` : undefined;
-    return { text: text || undefined, author, photos };
+    return { text: text || undefined, author, photos, clips };
   } catch (_) { return null; }
 }
 // pbs.twimg.com/media/ABC.jpg becomes pbs.twimg.com/media/ABC?format=jpg&name=large (up to 2048 px, the size X shows).
+// Video poster frames (amplify_video_thumb, ext_tw_video_thumb, tweet_video_thumb) are sized the same way.
 function xPhoto(u: string): string | null {
-  const m = u.match(/^https:\/\/pbs\.twimg\.com\/media\/([\w-]+)(?:\.(jpg|jpeg|png|webp))?/i);
+  const m = u.match(/^https:\/\/pbs\.twimg\.com\/((?:media|(?:amplify_video|ext_tw_video|tweet_video)_thumb)\/[\w/-]+?)(?:\.(jpg|jpeg|png|webp))?(?:\?|$)/i);
   if (!m) return null;
-  const fmt = (m[2] ?? new URL(u).searchParams.get("format") ?? "jpg").toLowerCase().replace("jpeg", "jpg");
-  return `https://pbs.twimg.com/media/${m[1]}?format=${fmt}&name=large`;
+  let fmt = m[2] ?? "jpg";
+  try { fmt = m[2] ?? new URL(u).searchParams.get("format") ?? "jpg"; } catch (_) { /* keep jpg */ }
+  return `https://pbs.twimg.com/${m[1]}?format=${fmt.toLowerCase().replace("jpeg", "jpg")}&name=large`;
+}
+// The clip Hopper keeps: the sharpest MP4 at or under 720p (about 2.2 Mbit/s, roughly 5 MB for 20 seconds), or a
+// smaller one when that would pass CLIP_MAX. GIFs come as one silent MP4 with no bitrate. Null when none fits.
+const CLIP_MAX = 25_000_000, CLIP_RATE = 2_500_000;
+function xClip(variants: any, ms: number | null): string | null {
+  const mp4 = (Array.isArray(variants) ? variants : [])
+    .filter((v: any) => v?.content_type === "video/mp4" && typeof v.url === "string" && /^https:\/\/video\.twimg\.com\//.test(v.url))
+    .map((v: any) => ({ url: v.url as string, rate: Number(v.bitrate) || 0 }))
+    .filter((v) => v.rate <= CLIP_RATE && (!ms || (v.rate * ms) / 8000 <= CLIP_MAX))
+    .sort((a, b) => b.rate - a.rate);
+  return mp4[0]?.url ?? null;
+}
+// Store each clip beside its poster frame (already one of the note's images). Best-effort, one at a time: a clip that
+// won't download, is bigger than CLIP_MAX, or whose poster isn't on the note is skipped, and the poster stands alone.
+async function keepClips(noteId: string, clips: XClip[]) {
+  let added = 0;
+  for (const c of clips) {
+    const [a] = await sql`select id, storage_path from hopper.attachments
+                          where note_id = ${noteId} and original_file = ${c.poster} and video_path is null`;
+    if (!a?.storage_path) continue;
+    try {
+      const r = await fetch(c.src, { signal: AbortSignal.timeout(30000), headers: { "user-agent": UA } });
+      const len = Number(r.headers.get("content-length")) || 0;
+      if (!r.ok || len > CLIP_MAX || !/^video\/mp4/.test(r.headers.get("content-type") ?? "video/mp4")) { await r.body?.cancel(); continue; }
+      const bytes = new Uint8Array(await r.arrayBuffer());
+      if (!bytes.length || bytes.length > CLIP_MAX) continue;
+      const path = a.storage_path.replace(/\.\w+$/, "") + ".mp4";
+      const { error } = await storage.upload(path, bytes, { contentType: "video/mp4", upsert: true });
+      if (error) continue;
+      await sql`update hopper.attachments set video_path = ${path}, video_ms = ${c.ms}, video_loops = ${c.gif} where id = ${a.id}`;
+      added++;
+    } catch (_) { /* the poster stands alone */ }
+  }
+  return added;
 }
 
 // Keep a post's pictures as the note's images, in the post's order. Skipped when the note has images that came from
@@ -372,9 +420,12 @@ async function linkify(id: string, anySite = false): Promise<{ ok: boolean; link
       format = case when ${Boolean(fromBody || fromWhy)}::boolean then coalesce(format, 'bookmark') else format end
     where id = ${id}`;
   // An X post's photos, all of them, become the note's images (the tagger and the design read look again).
-  if (x?.photos.length && await keepPictures(id, x.photos, url) > 0) {
-    await sql`update hopper.notes set tagged_at = null where id = ${id} and not is_locked`;
-    return { ok: m.ok, linkId: link.id, url };
+  if (x?.photos.length) {
+    const added = await keepPictures(id, x.photos, url);
+    // Clips are kept even when the posters were already there (posts saved before videos were kept).
+    const clips = x.clips.length ? await keepClips(id, x.clips) : 0;
+    if (added > 0) await sql`update hopper.notes set tagged_at = null where id = ${id} and not is_locked`;
+    if (added > 0 || clips > 0) return { ok: m.ok, linkId: link.id, url };
   }
   // A picture behind the link becomes the note's own image. Best-effort: the bookmark stands either way.
   let pic: Picture | null = m.picture ?? null;
@@ -1001,11 +1052,11 @@ Deno.serve(async (req: Request) => {
                                   kind, transcript_summary, (transcript is not null) as has_transcript, fetch_status
                                 from hopper.note_links where note_id = ${n.id} order by (layout_read is null), url`;
         const atts = await sql`select id, storage_path, caption, design_read, image_role, source_page_url, position_from_top_px_at_1440,
-                                 rendered_width_at_1440, caption_on_page, text_in_image, book_read
+                                 rendered_width_at_1440, caption_on_page, text_in_image, book_read, video_path, video_ms, video_loops
                                from hopper.attachments where note_id = ${n.id}
                                order by source_page_url nulls first, position_from_top_px_at_1440 nulls first,
                                  coalesce(original_file, storage_path), id`;
-        const urls = await signed(atts.map((a: any) => a.storage_path));
+        const urls = await signed(atts.flatMap((a: any) => [a.storage_path, a.video_path]));
         const related = await sql`
           select n.*, 1 - (e2.embedding <=> e1.embedding) as score
           from hopper.note_embeddings e1 join hopper.note_embeddings e2 on e2.note_id <> e1.note_id
@@ -1031,7 +1082,9 @@ Deno.serve(async (req: Request) => {
             images: atts.map((a: any) => ({ id: a.id, url: urls[a.storage_path] ?? null, caption: a.caption, design: designFor(a.design_read),
               role: a.image_role ?? null, page: a.source_page_url ?? null, top: a.position_from_top_px_at_1440 ?? null,
               width_at_1440: a.rendered_width_at_1440 ?? null, caption_on_page: a.caption_on_page ?? null,
-              text: a.text_in_image ?? null, page_label: a.book_read?.page_label || null, highlights: a.book_read?.highlights ?? [] })),
+              text: a.text_in_image ?? null, page_label: a.book_read?.page_label || null, highlights: a.book_read?.highlights ?? [],
+              // A clip from a post: the image is its poster frame, and the clip plays in its place.
+              video: a.video_path ? { url: urls[a.video_path] ?? null, ms: a.video_ms ?? null, loops: !!a.video_loops } : null })),
             book: await bookFor(n),
           },
           related: await cards(related),
@@ -1430,7 +1483,7 @@ Deno.serve(async (req: Request) => {
         const [n] = await sql`select id, is_locked, deleted_at from hopper.notes where id = ${b.id}`;
         if (!n || n.is_locked) return json({ error: "not available" }, 404);
         if (n.deleted_at) return IN_BIN();
-        const [old] = await sql`select id, storage_path from hopper.attachments
+        const [old] = await sql`select id, storage_path, video_path from hopper.attachments
                                 where id = ${b.image_id ?? null} and note_id = ${n.id} and image_role is null`;
         if (!old) return json({ error: "that image isn't on this note" }, 404);
         if (b.action === "replace_image") {
@@ -1451,6 +1504,7 @@ Deno.serve(async (req: Request) => {
         // The file goes too, unless another row still points at it.
         const [{ c }] = await sql`select count(*)::int as c from hopper.attachments where storage_path = ${old.storage_path}`;
         if (old.storage_path && c === 0) await storage.remove([old.storage_path]);
+        if (old.video_path) await storage.remove([old.video_path]);
         await sql`update hopper.notes set tagged_at = null where id = ${n.id} and not is_locked`;
         return json({ ok: true });
       }

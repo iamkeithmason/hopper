@@ -703,11 +703,21 @@ function imageBlock(n) {
   const room = editable && ownImages(n).length < MAX_IMAGES && !hasPages(n);
   if (!imgs.length) return null;
   return el("div", { class: "d-images" },
-    imgs.map((i) => el("figure", { class: "d-img" }, el("img", { src: i.url, alt: i.caption || "" }), editable ? imageActions(n, i) : null)),
+    imgs.map((i) => el("figure", { class: "d-img" }, i.video?.url ? clip(i) : el("img", { src: i.url, alt: i.caption || "" }), editable ? imageActions(n, i) : null)),
     room && imgs.length ? el("div", { class: "img-acts" }, pickButton("Add image", true, async (pics) => {
       await api({ action: "add_images", id: n.id, images: await Promise.all(pics.slice(0, MAX_IMAGES - ownImages(n).length).map(shrink)) });
       return pics.length > 1 ? "Images added" : "Image added";
     })) : null);
+}
+// A video or GIF kept from a post plays where its poster frame would sit. Videos wait for a tap (nothing downloads
+// until then); GIFs loop silently as they do on the post, and stay still under reduced motion.
+function clip(i) {
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const v = el("video", { src: i.video.url, poster: i.url, playsinline: true, preload: "none",
+    "aria-label": i.caption || (i.video.loops ? "GIF" : "Video") });
+  if (i.video.loops) { v.muted = true; v.loop = true; v.autoplay = !still; if (still) v.controls = true; }
+  else v.controls = true;
+  return v;
 }
 function imageActions(n, i) {
   if (!i.id || i.role || i.page) return null;
