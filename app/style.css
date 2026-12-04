@@ -21,6 +21,10 @@
      --shadow-pop lifts menus and pop-ups. */
   --ring: 0 0 0 1px var(--line); --shadow-low: 0 3px 10px rgba(0,0,0,.08); --shadow-float: 0 6px 18px rgba(0,0,0,.12); --shadow-pop: 0 8px 28px rgba(0,0,0,.22);
   /* Colour that isn't a surface: destructive text, the dim behind a sheet, the dark wash behind text on a picture. */
+  /* Book covers for stacks (HOP-85): eight cloths a stack's cover is dyed in, chosen by a hash of the book, and the
+     paper its title is printed on. Dark ink on the paper passes AA; the cloths only carry a pattern, never text. */
+  --cloth-0: #6e2a2a; --cloth-1: #2f4a3a; --cloth-2: #23344f; --cloth-3: #8a5d14; --cloth-4: #4b2d48; --cloth-5: #1f4d4f; --cloth-6: #8f4322; --cloth-7: #3d4246;
+  --cover-paper: #efe9dc; --cover-ink: #1c1b19; --cover-mid: #575653;
   --danger: #c4462f; --stage: #161514; --scrim: rgba(0,0,0,.4); --scrim-ink: rgba(20,19,17,.7); --on-scrim: #fff;
   /* Motion (design guardrails): press feedback. See the press rules after the base styles. */
   /* Type (design guardrails, 26 Nov 2026): six sizes on a 1.125 step from the 15px body, each paired with its line
@@ -627,3 +631,48 @@ button.chip { font: inherit; color: inherit; }
 .s-view > video { left: 50%; top: 50%; translate: -50% -50%; max-width: calc(100% - 2 * var(--space-32)); max-height: calc(100% - 2 * var(--space-32)); }
 .s-view > iframe { position: absolute; left: 50%; top: 50%; translate: -50% -50%; border: 0; aspect-ratio: 16 / 9; box-shadow: var(--shadow-pop);
   width: min(100cqw - 2 * var(--space-32), (100cqh - 2 * var(--space-32)) * 16 / 9); }
+
+/* ---------- stacks (HOP-85) ----------
+   In the Stacked view a book is one card: a cover with page edges behind it (two edges when it holds several notes,
+   one when it is one note of pages), and its count under it. The cover is paper with a band of the book's cloth and
+   pattern on top, and the title in dark ink at Display size (Title once it runs past 20 letters). */
+.card.stack { --under: calc(var(--space-10) + var(--lh-label)); background: transparent; box-shadow: none; overflow: visible; min-height: 0; padding: 0 var(--space-6) 0 0; } /* --under: the count below the cover */
+.card.stack::before, .card.stack::after { content: ""; position: absolute; border-radius: var(--radius-card); background: var(--card); box-shadow: var(--ring); }
+.card.stack::before { top: var(--space-6); left: var(--space-6); right: 0; bottom: calc(var(--under) - var(--space-6)); }
+.card.stack::after { top: var(--space-4); left: var(--space-4); right: var(--space-2); bottom: calc(var(--under) - var(--space-4)); }
+.card.stack.one::before { display: none; }
+.card.stack .stack-meta { position: relative; margin: var(--space-10) 0 0; font-size: var(--fs-label); line-height: var(--lh-label); font-weight: 500; color: var(--mid); }
+.cover { position: relative; z-index: 1; aspect-ratio: 2 / 3; border-radius: var(--radius-card); overflow: hidden; box-shadow: var(--shadow); display: flex; flex-direction: column; background: var(--cover-paper); color: var(--cover-ink); }
+.cover .band { height: 34%; flex: none; background-color: var(--k); }
+.cover .txt { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: var(--space-12) var(--space-14) var(--space-14); }
+.cover .t { font-size: var(--fs-display); line-height: var(--lh-display); font-weight: 700; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.cover .t.long { font-size: var(--fs-title); line-height: var(--lh-title); }
+.cover .a { margin-top: auto; font-size: var(--fs-caption); line-height: var(--lh-caption); font-weight: 600; text-transform: uppercase; letter-spacing: var(--caps); color: var(--cover-mid); }
+.cover.small { width: 40px; flex: none; border-radius: var(--radius-sm); box-shadow: var(--ring); }
+.cover.small .band { height: 40%; }
+.cover.small .txt { display: none; }
+.cover.cl-0 { --k: var(--cloth-0); }
+.cover.cl-1 { --k: var(--cloth-1); }
+.cover.cl-2 { --k: var(--cloth-2); }
+.cover.cl-3 { --k: var(--cloth-3); }
+.cover.cl-4 { --k: var(--cloth-4); }
+.cover.cl-5 { --k: var(--cloth-5); }
+.cover.cl-6 { --k: var(--cloth-6); }
+.cover.cl-7 { --k: var(--cloth-7); }
+.cover .band.pat-0 { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12'%3E%3Cpath d='M0 12L12 0' stroke='rgba%28244%2C239%2C228%2C.38%29' stroke-width='3'/%3E%3C/svg%3E"); }
+.cover .band.pat-1 { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24'%3E%3Ccircle cx='6' cy='6' r='2.4' fill='rgba%28244%2C239%2C228%2C.38%29'/%3E%3Ccircle cx='18' cy='18' r='2.4' fill='rgba%28244%2C239%2C228%2C.38%29'/%3E%3C/svg%3E"); }
+.cover .band.pat-2 { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24'%3E%3Cpath d='M0 16L12 6L24 16' fill='none' stroke='rgba%28244%2C239%2C228%2C.38%29' stroke-width='2.5'/%3E%3C/svg%3E"); }
+.cover .band.pat-3 { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Cpath d='M0 8H16M8 0V16' stroke='rgba%28244%2C239%2C228%2C.38%29' stroke-width='1.5'/%3E%3C/svg%3E"); }
+.cover .band.pat-4 { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24'%3E%3Cpath d='M0 12Q6 4 12 12T24 12' fill='none' stroke='rgba%28244%2C239%2C228%2C.38%29' stroke-width='2.5'/%3E%3C/svg%3E"); }
+.cover .band.pat-5 { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24'%3E%3Cpath d='M12 3L21 12L12 21L3 12Z' fill='none' stroke='rgba%28244%2C239%2C228%2C.38%29' stroke-width='2'/%3E%3C/svg%3E"); }
+/* An open stack: its small cover, title and count in the banner over its notes. */
+#view-title { display: flex; align-items: center; gap: var(--space-12); min-width: 0; }
+.vt-stack { display: flex; flex-direction: column; min-width: 0; }
+.vt-stack > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vt-meta { font-size: var(--fs-label); line-height: var(--lh-label); font-weight: 500; color: var(--mid); }
+/* The Free / Stacked switch: at the end of the project row on a computer, in the navigation sheet on a phone. */
+.seg { display: inline-flex; background: var(--chip); border-radius: var(--radius-full); padding: var(--space-2); }
+.seg button, .pills .seg button { padding: var(--space-4) var(--space-12); border: 0; border-radius: var(--radius-full); color: var(--mid); font-size: var(--fs-label); line-height: var(--lh-label); font-weight: 500; }
+.seg button.on, .pills .seg button.on { background: var(--card); color: var(--ink); box-shadow: var(--shadow-low); }
+.pills .pills-end { margin-left: auto; position: sticky; right: 0; padding-left: var(--space-16); background: var(--bg); display: flex; align-items: center; }
+.ns-seg { padding: var(--space-4) var(--space-12) var(--space-8); }

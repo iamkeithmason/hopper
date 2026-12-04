@@ -64,8 +64,8 @@ def main():
         pg = b.new_page(viewport={"width": 1440, "height": 900})
         errors = []; pg.on("pageerror", lambda e: errors.append(str(e)))
         pg.goto(url); pg.wait_for_timeout(800)
-        pills = pg.evaluate("() => [...document.querySelectorAll('#pills button')].map((b) => b.textContent.trim())")
-        check(pills[-1] == "+ New project", f"+ New project ends the pill row ({pills})")
+        pills = pg.evaluate("() => [...document.querySelectorAll('#pills > button')].map((b) => b.textContent.trim())")
+        check(pills[-1] == "+ New project", f"+ New project ends the pill row of projects; only the Free / Stacked switch follows it ({pills})")
 
         pg.click("#pills button:has-text('New project')"); pg.wait_for_timeout(200)
         check(pg.is_visible("#new-project"), "the new-project sheet opens")

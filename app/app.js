@@ -12,7 +12,8 @@ const sb = createClient(SUPABASE_URL, PUBLISHABLE_KEY, {
 });
 
 const $ = (id) => document.getElementById(id);
-const state = { projects: [], project: null, topic: null, topics: [], q: "", archived: false, bin: false, binOffset: 0, oldest: null, loading: false, done: false, share: null, note: null, tagOptions: null };
+const state = { projects: [], project: null, topic: null, topics: [], q: "", archived: false, bin: false, binOffset: 0, oldest: null, loading: false, done: false, share: null, note: null, tagOptions: null,
+  stacked: (() => { try { return localStorage.getItem("hopper-stacked") === "1"; } catch { return false; } })(), stack: null };
 
 // ---------- helpers ----------
 function el(tag, attrs = {}, ...kids) {
@@ -189,7 +190,7 @@ function renderPills() {
     return b;
   };
   nav.append(pill("All", null), ...state.projects.map(projectPill), el("button", { onclick: openProjects }, "All projects →"),
-    el("button", { onclick: openNewProject }, "+ New project"));
+    el("button", { onclick: openNewProject }, "+ New project"), el("span", { class: "pills-end" }, stackSwitch()));
   renderBar();
 }
 
@@ -314,8 +315,14 @@ $("np-cancel").addEventListener("click", () => { if (state.newProject) { setView
 function setView(view) {
   state.archived = view === "archived";
   state.bin = view === "bin";
+  if (view !== "stack") state.stack = null;
   $("view-banner").hidden = !view;
-  $("view-title").textContent = view === "archived" ? "Archived" : view === "bin" ? "Bin" : "";
+  const s = view === "stack" ? state.stack : null;
+  $("view-title").replaceChildren(...[
+    s ? coverFor(s, true) : null,
+    s ? el("span", { class: "vt-stack" }, el("span", {}, s.title), el("span", { class: "vt-meta" }, [s.author, stackMeta(s)].filter(Boolean).join(" · ")))
+      : (view === "archived" ? "Archived" : view === "bin" ? "Bin" : ""),
+  ].filter(Boolean));
   $("view-empty").hidden = view !== "bin";
   $("pills").hidden = !!view; $("subpills").hidden = !!view || !state.project;
 }
@@ -329,6 +336,41 @@ $("view-empty").addEventListener("click", async () => {
   try { const { erased } = await api({ action: "empty_bin", all: true }); toast(`Erased ${erased} note${erased === 1 ? "" : "s"}`); resetFeed(); }
   catch (e) { toast(e.message); }
 });
+
+// ---------- stacks (HOP-85) ----------
+// The feed's Stacked view gathers notes that share a book into one card with a cover drawn from the book: its colour
+// and pattern come from a hash of the stack's key, so a book always looks the same, and its title is set in Hopper's
+// own type, never generated. Free view (the default) is today's feed; the choice is kept on this device.
+const hashOf = (str) => { let h = 2166136261; for (const c of str) h = Math.imul(h ^ c.codePointAt(0), 16777619); return h >>> 0; };
+// Covers carry the title without its subtitle ("Twilight of the Godlings", not "...: The Shadowy Beginnings...").
+const coverTitle = (t) => String(t || "").split(/:\s|(?<=[?!])\s/)[0];
+const stackMeta = (s) => s.notes > 1 ? `${s.notes} notes` : s.pages ? `${s.pages} page${s.pages === 1 ? "" : "s"}` : "1 note";
+function coverFor(s, small = false) {
+  const h = hashOf(s.key), t = coverTitle(s.title);
+  return el("div", { class: `cover cl-${h % 8}${small ? " small" : ""}`, "aria-hidden": "true" },
+    el("div", { class: `band pat-${(h >>> 8) % 6}` }),
+    el("div", { class: "txt" }, el("div", { class: t.length > 20 ? "t long" : "t" }, t), s.author && !small ? el("div", { class: "a" }, s.author) : null));
+}
+function stackCard(s) {
+  // A stack that is one note (a book's pages, saved together) opens that note; the gallery shows its pages.
+  return el("div", { class: `card stack${s.notes > 1 ? "" : " one"}`, "data-stack": s.key, title: [s.title, s.author].filter(Boolean).join(" · "),
+    onclick: (e) => s.note_id ? openNote(s.note_id, true, e.currentTarget) : openStack(s) },
+    coverFor(s), el("p", { class: "stack-meta" }, stackMeta(s)));
+}
+function openStack(s) {
+  state.stack = s; state.q = ""; $("q").value = "";
+  setView("stack"); resetFeed();
+}
+function setStacked(on) {
+  state.stacked = on;
+  try { localStorage.setItem("hopper-stacked", on ? "1" : "0"); } catch { /* private mode: this visit only */ }
+  renderPills(); resetFeed();
+}
+function stackSwitch(pick = (on) => { if (state.stacked !== on) setStacked(on); }) {
+  return el("span", { class: "seg", role: "group", "aria-label": "Feed view" },
+    ...[["Free", false], ["Stacked", true]].map(([label, on]) => el("button", { type: "button", class: state.stacked === on ? "on" : "",
+      "aria-pressed": String(state.stacked === on), onclick: () => pick(on) }, label)));
+}
 
 // ---------- feed ----------
 function card(n) {
@@ -444,7 +486,7 @@ addEventListener("resize", () => {
 
 async function loadPinned() {
   const wrap = $("pinned-wrap");
-  if (state.q || state.archived || state.bin) { wrap.hidden = true; return; }
+  if (state.q || state.archived || state.bin || state.stack) { wrap.hidden = true; return; }
   try {
     const { notes } = await api({ action: "feed", pinned: true, project_id: state.project, topic: state.topic, limit: 40 });
     const cards = notes.map(card);
@@ -505,6 +547,9 @@ async function loadMore() {
         $("status").textContent = !total ? "The Bin is empty."
           : `${total} note${total === 1 ? "" : "s"} in the Bin. Notes are erased ${bin_days} days after you delete them.`;
       }
+    } else if (state.stack) {
+      const { notes } = await api({ action: "stack", key: state.stack.key });
+      if (await placeSized($("feed"), notes.map(card), gen)) state.done = true;
     } else if (state.q) {
       const { notes } = await api({ action: "search", q: state.q, device: device() });
       if (await placeSized($("feed"), notes.map(card), gen)) {
@@ -512,8 +557,12 @@ async function loadMore() {
         state.done = true;
       }
     } else {
-      const { notes } = await api({ action: "feed", project_id: state.project, topic: state.topic, before: state.oldest, archived: state.archived, pinned: state.archived ? undefined : false, limit: 40 });
-      if (await placeSized($("feed"), notes.map(card), gen)) {
+      const stacked = state.stacked && !state.archived;
+      const { notes, stacks = [] } = await api({ action: "feed", project_id: state.project, topic: state.topic, before: state.oldest, archived: state.archived, pinned: state.archived ? undefined : false, stacked, limit: 40 });
+      // Stacks take the place of their newest note, by date among the cards.
+      const items = [...notes.map((n) => ({ at: n.created_at, make: () => card(n) })), ...stacks.map((s) => ({ at: s.newest, make: () => stackCard(s) }))]
+        .sort((a, b) => new Date(b.at) - new Date(a.at)).map((x) => x.make());
+      if (await placeSized($("feed"), items, gen)) {
         if (notes.length) state.oldest = notes[notes.length - 1].created_at;
         if (notes.length < 40) state.done = true;
         if (state.archived && !hasCards($("feed"))) $("status").textContent = "Nothing archived.";
@@ -1876,7 +1925,8 @@ function renderBar() {
       onclick: () => { track("topic", { project_id: state.project, topic: name }); state.topic = name; pickTopic(); } }, label);
     row.replaceChildren(chip("All topics", null), ...state.topics.map((t) => chip(t.name, t.name)));
   }
-  $("lb-where").textContent = state.bin ? "Bin" : state.archived ? "Archived" : p ? p.name + (state.topic ? ` · ${state.topic}` : "") : "All notes";
+  $("lb-where").textContent = state.stack ? coverTitle(state.stack.title) : state.bin ? "Bin" : state.archived ? "Archived"
+    : (p ? p.name + (state.topic ? ` · ${state.topic}` : "") : "All notes") + (state.stacked && !state.q ? " · Stacked" : "");
   $("lb-hint").textContent = state.q ? `· “${state.q}”` : "· Search, projects…";
 }
 function openNav() { track("sheet"); $("ns-q").value = ""; renderNav(); $("nav-sheet").hidden = false; }
@@ -1896,6 +1946,13 @@ function renderNav() {
     ["Archived", "archive", () => { closeNav(); openView("archived"); }, state.archived],
   ].filter(([l]) => match(l));
   if (views.length) kids.push(group("Views"), ...views.map(([l, i, fn, on]) => row(l, i, on, fn)));
+  // Picking a view from Archived, the Bin or an open stack goes back to the feed in that view.
+  if (!fl) kids.push(group("Feed"), el("div", { class: "ns-seg" }, stackSwitch((on) => {
+    closeNav();
+    const away = !normal || state.stack;
+    if (away) setView(null);
+    if (state.stacked !== on) setStacked(on); else if (away) { renderPills(); resetFeed(); }
+  })));
   const projectRow = (p) => {
     const b = row(p.name, p.pinned ? "pinned" : "folder", normal && state.project === p.id, () => {
       if (b.held || justPinned()) { b.held = false; return; } // a long-press pinned it (HOP-13)
