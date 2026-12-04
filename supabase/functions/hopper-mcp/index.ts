@@ -21,6 +21,8 @@ import { encodeBase64 } from "jsr:@std/encoding@1/base64";
 // summary unless detail is full.
 // Version 12 (3 Dec 2026): book pages. Medium book-page; get_note gives the book (with how sure Hopper is, and other
 // notes from the same book) and the pages' transcribed words (pages_text, in parts); search_notes matches those words.
+// Version 13 (HOP-64, 4 Dec 2026): search_notes takes since, to list or search only notes saved on or after a date (the
+// weekly digest reads the week's saves this way), and returns each note's why-saved line.
 // Lets Claude search Hopper and use its design reference library from any MCP client, and save new
 // references for Keith (save_to_hopper). Saving only ever adds: a new note, or a page's screenshots and link on an
 // existing note. Beyond that, set_note_projects changes which projects a note is filed in; no tool edits a note's
@@ -157,15 +159,16 @@ const TOOLS = [
   {
     name: "search_notes",
     title: "Search notes",
-    description: "Search everything Keith has saved in Hopper (notes, bookmarks, quotes, images) by meaning and keyword (title, why-saved line, tagged works and people, summary, body), leaving out hits far below the best one, or, with a project, medium or borrow and no query, list the newest notes that match. Returns titles, one-line summaries, format, medium and borrow, date, projects and links. A note with no usable title (none, or a file or site name) also has display_title, worked out from its first line or summary; the stored title is unchanged.",
+    description: "Search everything Keith has saved in Hopper (notes, bookmarks, quotes, images) by meaning and keyword (title, why-saved line, tagged works and people, summary, body), leaving out hits far below the best one, or, with a project, medium, borrow or since and no query, list the newest notes that match (since alone lists everything saved from that date, e.g. the past week's saves). Returns titles, one-line summaries, why-saved lines, format, medium and borrow, date, projects and links. A note with no usable title (none, or a file or site name) also has display_title, worked out from its first line or summary; the stored title is unchanged.",
     inputSchema: {
       type: "object",
       properties: {
-        query: { type: "string", description: "What to look for. Leave out with a project to browse that project's newest notes." },
+        query: { type: "string", description: "What to look for. Leave out with a project, medium, borrow or since to list the newest notes that match." },
+        since: { type: "string", description: "Only notes saved on or after this date (YYYY-MM-DD, London time) or ISO date-time." },
         project: { type: "string", description: "Only notes in this project (see list_projects; case and accents don't matter)." },
         medium: { type: "string", description: `Only notes that are this medium: ${Object.keys(MEDIA).join(", ")}.` },
         borrow: { type: "array", items: { type: "string" }, description: `Only notes kept to learn all of these: ${Object.keys(BORROWS).join(", ")}.` },
-        limit: { type: "integer", description: "How many to return, 1 to 30 (default 10)." },
+        limit: { type: "integer", description: "How many to return, 1 to 30 (default 10); up to 60 with since." },
       },
     },
     annotations: { readOnlyHint: true },
@@ -618,9 +621,25 @@ const earn = (s: any, w: number) => sql`(case when ${s} >= ${KW_MIN_SHARE}::floa
 // Drops hits far below the top one (rows come best first).
 const relCut = (rows: any[]) => rows.length && rows[0].score != null ? rows.filter((r) => r.score >= rows[0].score - REL_GAP) : rows;
 
+// Midnight in London on a YYYY-MM-DD date, as a Date (GMT or BST, whichever applies that day).
+function londonMidnight(ymd: string): Date | null {
+  const utc = new Date(`${ymd}T00:00:00Z`);
+  if (isNaN(utc.getTime())) return null;
+  const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", hour: "2-digit", hourCycle: "h23" }).format(utc));
+  return new Date(utc.getTime() - hour * 3600_000);
+}
+
 async function searchNotes(a: any) {
   const q = String(a.query ?? "").trim();
-  const limit = clamp(a.limit, 1, 30, 10);
+  // HOP-64: since, a date (taken as London midnight) or a date-time.
+  let since: string | null = null;
+  if (a.since != null && String(a.since).trim()) {
+    const raw = String(a.since).trim();
+    const d = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? londonMidnight(raw) : new Date(raw);
+    if (!d || isNaN(d.getTime())) return [text(`Couldn't read since: ${raw}. Use a date such as 2026-12-01.`)];
+    since = d.toISOString();
+  }
+  const limit = clamp(a.limit, 1, since ? 60 : 30, 10);
   let pid: string | null = null;
   if (a.project) {
     const r = await projectNamed(String(a.project));
@@ -630,12 +649,12 @@ async function searchNotes(a: any) {
   const m = modelArgs(a);
   if ("error" in m) return [text(m.error)];
   const modelled = Boolean(m.medium || m.borrow.length);
-  if (!q && !pid && !modelled) return [text("Give a query, or a project, medium or borrow to browse.")];
+  if (!q && !pid && !modelled && !since) return [text("Give a query, or a project, medium, borrow or since to browse.")];
   let rows;
   if (!q) {
     // Browse: the newest notes in the project, medium and borrow given.
     rows = await sql`
-      select n.id, n.title, n.summary, n.format, n.created_at, left(n.body, 300) as head,
+      select n.id, n.title, n.summary, n.why_saved, n.format, n.created_at, left(n.body, 300) as head,
         n.medium, n.medium_inferred, n.borrow, n.borrow_inferred,
         (select array_agg(p.name) from hopper.note_projects np join hopper.projects p on p.id = np.project_id where np.note_id = n.id) as projects,
         (select l.url from hopper.note_links l where l.note_id = n.id limit 1) as link
@@ -644,6 +663,7 @@ async function searchNotes(a: any) {
         and (${pid}::uuid is null or exists (select 1 from hopper.note_projects np where np.note_id = n.id and np.project_id = ${pid}::uuid))
         and (${m.medium}::text is null or n.medium = ${m.medium}::text)
         and (cardinality(${m.borrow}::text[]) = 0 or n.borrow @> ${m.borrow}::text[])
+        and (${since}::timestamptz is null or n.created_at >= ${since}::timestamptz)
       order by n.created_at desc limit ${limit}`;
   } else {
     const vec = await embed(q);
@@ -685,7 +705,7 @@ async function searchNotes(a: any) {
       hits as (
         select c.note_id, coalesce(1 - (e.embedding <=> ${vec}::extensions.vector), 0) as sem, coalesce(k.bonus, 0) as bonus
         from cand c left join hopper.note_embeddings e on e.note_id = c.note_id left join kw k on k.note_id = c.note_id)
-      select n.id, n.title, n.summary, n.format, n.created_at, left(n.body, 300) as head, h.sem + h.bonus as score,
+      select n.id, n.title, n.summary, n.why_saved, n.format, n.created_at, left(n.body, 300) as head, h.sem + h.bonus as score,
         n.medium, n.medium_inferred, n.borrow, n.borrow_inferred,
         (select array_agg(p.name) from hopper.note_projects np join hopper.projects p on p.id = np.project_id where np.note_id = n.id) as projects,
         (select l.url from hopper.note_links l where l.note_id = n.id limit 1) as link
@@ -693,13 +713,15 @@ async function searchNotes(a: any) {
       where not n.archived and (h.bonus >= ${KW_RESCUE} or h.sem >= ${SEM_FLOOR})
         and (${m.medium}::text is null or n.medium = ${m.medium}::text)
         and (cardinality(${m.borrow}::text[]) = 0 or n.borrow @> ${m.borrow}::text[])
+        and (${since}::timestamptz is null or n.created_at >= ${since}::timestamptz)
       order by h.sem + h.bonus desc limit ${limit}`;
     rows = relCut(rows);
   }
   if (!rows.length) return [text(pid || modelled ? "Nothing matched with those filters." : "Nothing matched.")];
   return [text(rows.map((r: any) => ({
     id: r.id, title: r.title || undefined, display_title: displayTitle(r.title, r.head, r.summary, r.format) ?? undefined,
-    summary: r.summary || undefined, format: r.format, ...model(r), saved: day(r.created_at), projects: r.projects ?? undefined, link: r.link || undefined,
+    summary: r.summary || undefined, why_saved: r.why_saved || undefined, format: r.format, ...model(r), saved: day(r.created_at),
+    projects: r.projects ?? undefined, link: r.link || undefined,
     score: r.score == null ? undefined : Math.round(r.score * 1000) / 1000,
   })))];
 }
@@ -1132,7 +1154,7 @@ async function handle(msg: any) {
       return ok({
         protocolVersion: typeof params?.protocolVersion === "string" ? params.protocolVersion : PROTOCOL,
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: "hopper", title: "Hopper", version: "1.18.0" },
+        serverInfo: { name: "hopper", title: "Hopper", version: "1.19.0" },
         instructions: INSTRUCTIONS,
       });
     case "ping":
