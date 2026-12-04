@@ -2,7 +2,7 @@
 
 Renders the real app against a fake API (as the other checks do) in headless Chrome, at 390px (phone, touch) and
 1440px, light and dark, with reduced motion on, through the feed, the phone's navigation sheet, a project with
-topics, an open note and the capture sheet. It reads the computed style of every visible element and sorts the
+topics, an open note, the capture sheet and the new-project sheet. It reads the computed style of every visible element and sorts the
 values into families: type, icon, spacing, radius, colour, shadow and motion. A value passes when it equals a
 design token (a custom property resolved on the page; a shadow when each of its layers is a token's layer) or
 appears in the baseline. Source rules on style.css add what rendering can't see: every :hover sits inside @media (hover: hover), nothing scales from 0, every
@@ -39,7 +39,11 @@ STUB = STUB.replace(
     # Book pages (3 Dec 2026): a page with its words and a highlight, and a book Hopper is asking about.
     'images: [{ id: "p1", url: "data:image/gif;base64,R0lGODlhAQABAAAAACw=", text: "First paragraph.\\n\\nSecond paragraph.", page_label: "12", highlights: ["First"] }], '
     'book: { status: "ask", book: null, page: "12", candidates: [{ title: "Walden", author: "Thoreau", year: "1854", confidence: "medium", basis: "The passage." }], '
-    'others: [{ id: "o1", title: "Walden, Economy", page: "3" }] }')
+    'others: [{ id: "o1", title: "Walden, Economy", page: "3" }] }'
+).replace(
+    # A new project (HOP-84) and the notes Hopper suggests for it.
+    'if (b.action === "projects")',
+    'if (b.action === "create_project") r = { project: { id: "n", name: b.name }, suggestions: [{ id: "s1", title: "Kiln notes", summary: "Firing temperatures" }, { id: "s2", title: "Glaze test", summary: null }] };\n  else if (b.action === "projects")', 1)
 
 # Read in the page: every visible element's values per family, plus every custom property resolved as a token.
 READ = r"""() => {
@@ -222,6 +226,12 @@ def render(app_dir, extra_css=""):
                 pg.click(".card >> nth=0"); pg.wait_for_timeout(500); read("open note")
                 pg.click("#d-back" if phone else "#detail-close"); pg.wait_for_timeout(300)
                 pg.click("#lb-new" if phone else "#new-btn"); pg.wait_for_timeout(400); read("capture sheet")
+                pg.click("#capture-cancel"); pg.wait_for_timeout(300)
+                if phone: pg.tap("#lb-open"); pg.wait_for_timeout(300); pg.tap("#ns-list .ns-row:has-text('New project')")
+                else: pg.click("#pills button:has-text('New project')")
+                pg.wait_for_timeout(300); read("new project sheet")
+                pg.fill("#np-name", "Pottery"); pg.fill("#np-desc", "Glazes and kilns"); pg.click("#np-go"); pg.wait_for_timeout(400)
+                pg.locator("#np-list input").first.check(); read("new project suggestions")
                 if errors:
                     raise RuntimeError(f"page errors at {scheme} {W}px: {errors}")
                 ctx.close()

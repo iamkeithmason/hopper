@@ -7,7 +7,7 @@ import { decodeBase64 } from "jsr:@std/encoding@1/base64";
 // Every request must carry a Supabase Auth access token for the owner's email (hopper.settings 'owner_email').
 // Locked notes never return their body, summary or tags: only id, title, date and the lock.
 // "pin_project" { project_id, pinned } pins a project pill to the front of the row (HOP-13).
-// POST body: { action: "projects" | "topics" | "feed" | "search" | "note" | "capture" | "bin" | "restore" | "empty_bin" | "event", ... }
+// POST body: { action: "projects" | "create_project" | "topics" | "feed" | "search" | "note" | "capture" | "bin" | "restore" | "empty_bin" | "event", ... }
 // "capture" also takes, from the invoke token only, projects: exact project names to file the note in (hopper-mcp).
 // "capture" records its route (HOP-43): route "share" or "new" from the app, "extension" (with the browser's user_agent)
 // from hopper-clip, "mcp" for source "assistant"; capture_device comes from the user agent.
@@ -934,6 +934,9 @@ async function bookFor(n: any) {
   };
 }
 
+// Folds a name for duplicate checks: case, accents, spaces, hyphens and underscores don't count.
+const fold = (s: unknown) => String(s ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[\s_-]+/g, " ").trim();
+
 async function embed(text: string) {
   const v = await session.run(text, { mean_pool: true, normalize: true });
   return `[${Array.from(v as number[]).join(",")}]`;
@@ -951,10 +954,36 @@ Deno.serve(async (req: Request) => {
         // Pinned projects first, in the order they were pinned (HOP-13); then by most recent note.
         const rows = await sql`
           select p.id, p.name, count(n.id)::int as notes, max(n.created_at) as last_activity, p.pinned_at is not null as pinned
-          from hopper.projects p join hopper.note_projects np on np.project_id = p.id
-          join hopper.notes n on n.id = np.note_id and not n.archived and n.deleted_at is null
-          group by p.id, p.name, p.pinned_at order by p.pinned_at nulls last, max(n.created_at) desc`;
+          from hopper.projects p left join hopper.note_projects np on np.project_id = p.id
+          left join hopper.notes n on n.id = np.note_id and not n.archived and n.deleted_at is null
+          group by p.id, p.name, p.pinned_at order by p.pinned_at nulls last, max(n.created_at) desc nulls last`;
         return json({ projects: rows });
+      }
+      case "create_project": {
+        // HOP-84: a new project from the app, then the existing notes closest to it by meaning, for Keith to pick
+        // from. Suggestions read through notes_for_ai, so locked and binned notes never appear.
+        const name = String(b.name ?? "").replace(/\s+/g, " ").trim();
+        const description = String(b.description ?? "").replace(/\s+/g, " ").trim();
+        if (!name || name.length > 40) return json({ error: "Give the project a name of up to 40 characters." }, 400);
+        if (!description || description.length > 200) return json({ error: "Add a one-line description (up to 200 characters): Hopper files notes by it." }, 400);
+        const all = await sql`select name from hopper.projects`;
+        const clash = all.find((x: any) => fold(x.name) === fold(name));
+        if (clash) return json({ error: `There's already a project called ${clash.name}.` }, 409);
+        const [p] = await sql`insert into hopper.projects (name, description) values (${name}, ${description}) returning id, name, description`;
+        const vec = await embed(`${name}. ${description}`);
+        const rows = await sql`
+          select n.id, n.title, n.summary, n.format, left(n.body, 300) as head,
+            1 - (e.embedding <=> ${vec}::extensions.vector) as score
+          from hopper.note_embeddings e join hopper.notes_for_ai n on n.id = e.note_id
+          where not n.archived
+          order by e.embedding <=> ${vec}::extensions.vector limit 12`;
+        // Same rule as the MCP's create_project: close in meaning, and not far behind the closest.
+        const close = rows.filter((r: any) => r.score >= 0.8);
+        const top = close[0]?.score ?? 0;
+        const suggestions = close.filter((r: any) => r.score >= top - 0.1).map((r: any) => ({
+          id: r.id, title: displayTitle(r.title, r.head, r.summary, r.format) ?? r.title ?? "Untitled", summary: r.summary ?? null,
+        }));
+        return json({ project: p, suggestions });
       }
       case "pin_project": {
         // Pin or unpin a project pill. Pinning again keeps the original place in the pinned order.

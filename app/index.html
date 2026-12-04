@@ -103,6 +103,25 @@
   </div>
 </section>
 
+<!-- HOP-84: a new project, then the notes that look like they belong in it -->
+<section id="new-project" class="overlay" hidden>
+  <form id="np-form" class="sheet capture">
+    <div class="sheet-head"><h2 id="np-head">New project</h2><button type="button" class="icon-btn close" data-close="new-project" aria-label="Close">✕</button></div>
+    <div id="np-fields" class="capture">
+      <input id="np-name" class="quiet title" maxlength="40" placeholder="Name" autocomplete="off" required>
+      <textarea id="np-desc" class="quiet body" rows="2" maxlength="200" placeholder="What belongs here, in a line. Hopper files new notes by it." required></textarea>
+    </div>
+    <div id="np-picks" hidden>
+      <p id="np-intro" class="muted"></p>
+      <div id="np-list" class="tag-list"></div>
+    </div>
+    <div class="actions">
+      <button type="button" id="np-cancel" data-close="new-project">Cancel</button>
+      <button type="submit" class="primary" id="np-go">Create</button>
+    </div>
+  </form>
+</section>
+
 <!-- Phone navigation sheet: grows upward from the search field, likeliest choices nearest the thumb -->
 <section id="nav-sheet" class="overlay" hidden>
   <div class="sheet nav-sheet">
