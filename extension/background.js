@@ -105,6 +105,27 @@ async function youtubeTranscript(tabId, url) {
   }
 }
 
+// HOP-66: the page's text as Keith sees it, signed in, so login-walled pages (X, Substack, LinkedIn) keep their words.
+// Takes the first <article> when it holds real text (a post, an essay), else <main>, else the whole body. Skipped on
+// YouTube, where the transcript does this job. Best-effort: "" when the page won't run the script.
+async function pageText(tabId, url) {
+  if (tabId == null || VIDEO_PAGE.test(url || "") || !/^https?:/.test(url || "")) return "";
+  try {
+    const [r] = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: () => {
+        const text = (el) => (el?.innerText || "").replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n\n").trim();
+        const article = text(document.querySelector("article"));
+        const best = article.length >= 200 ? article : text(document.querySelector("main, [role=main]")) || text(document.body);
+        return best.slice(0, 100000);
+      },
+    });
+    return typeof r?.result === "string" ? r.result : "";
+  } catch (_) {
+    return "";
+  }
+}
+
 // Saves an image by its address. If the site won't hand the image over, saves the image's address as a link.
 async function saveImage({ src, pageUrl, title, note }) {
   try {
@@ -134,10 +155,12 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   const title = tab?.title || undefined;
   const pageUrl = info.pageUrl || tab?.url;
   try {
-    if (info.menuItemId === "page") await call({ action: "capture", title, url: pageUrl, transcript: (await youtubeTranscript(tab?.id, pageUrl)) || undefined });
+    if (info.menuItemId === "page") await call({ action: "capture", title, url: pageUrl, transcript: (await youtubeTranscript(tab?.id, pageUrl)) || undefined,
+      page_text: (await pageText(tab?.id, pageUrl)) || undefined });
     else if (info.menuItemId === "shot") {
       const images = [await screenshot(tab.windowId)];
-      await call({ action: "capture", title, url: pageUrl, images, transcript: (await youtubeTranscript(tab?.id, pageUrl)) || undefined });
+      await call({ action: "capture", title, url: pageUrl, images, transcript: (await youtubeTranscript(tab?.id, pageUrl)) || undefined,
+        page_text: (await pageText(tab?.id, pageUrl)) || undefined });
     }
     else if (info.menuItemId === "image") await saveImage({ src: info.srcUrl, pageUrl, title });
     else if (info.menuItemId === "selection") await call({ action: "capture", title, url: pageUrl, text: info.selectionText });
@@ -155,8 +178,9 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (msg.type === "savePage") {
       const images = msg.screenshot ? [await screenshot(msg.windowId)] : undefined;
       const transcript = await youtubeTranscript(msg.tabId, msg.url);
+      const page_text = await pageText(msg.tabId, msg.url);
       return call({ action: "capture", title: msg.title, url: msg.url, text: msg.text || undefined, note: msg.note || undefined, lock: !!msg.lock, images,
-        transcript: transcript || undefined });
+        transcript: transcript || undefined, page_text: page_text || undefined });
     }
     if (msg.type === "saveImage") {
       const r = await saveImage({ src: msg.src, pageUrl: msg.pageUrl, title: msg.title });

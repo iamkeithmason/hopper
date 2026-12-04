@@ -18,6 +18,8 @@ import { decodeBase64 } from "jsr:@std/encoding@1/base64";
 // "hash_images" (invoke token only) fills content_sha256 for images stored before byte dedupe, 25 a call.
 // "capture" also takes transcript (and transcript_language) for a video url, read off the page by the extension (HOP-61);
 // hopper-transcript summarises it in the background. "note" returns each link's transcript_summary.
+// "capture" from the extension also takes page_text (HOP-66): the page's text as Keith's browser shows it, signed in,
+// kept on the link when it is longer than what Hopper's own signed-out fetch got.
 // "note" also returns the note's aesthetic tags and, for images judged design references, their design read.
 // Bin: "delete" moves a note to the Bin (deleted_at); the nightly hopper-bin job erases it after BIN_DAYS.
 // Binned notes are hidden from the feed, search, related notes, projects and the AI, and can't be edited until restored.
@@ -39,6 +41,7 @@ const storage = createClient(URL_, SERVICE).storage.from("hopper-images");
 const session = new Supabase.ai.Session("gte-small");
 const BIN_DAYS = 7;
 const TRANSCRIPT_MAX = 400_000; // characters of a video transcript kept (HOP-61); about five hours of speech
+const PAGE_TEXT_MAX = 100_000; // characters of a page's text the extension may send (HOP-66)
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -406,7 +409,8 @@ async function linkify(id: string, anySite = false): Promise<{ ok: boolean; link
   }
   await sql`update hopper.note_links set
       page_title = coalesce(${m.title ?? null}::text, page_title),
-      page_text = coalesce(${m.text ?? null}::text, page_text),
+      -- HOP-66: the longer text wins, so a refetch signed out never replaces what the extension read signed in.
+      page_text = case when length(coalesce(${m.text ?? null}::text, '')) >= length(coalesce(page_text, '')) then coalesce(${m.text ?? null}::text, page_text) else page_text end,
       thumbnail_url = coalesce(${m.image ?? null}::text, thumbnail_url),
       kind = coalesce(${m.kind ?? null}::text, kind), provider = coalesce(${m.provider ?? null}::text, provider),
       media_id = coalesce(${m.media_id ?? null}::text, media_id),
@@ -1292,6 +1296,15 @@ Deno.serve(async (req: Request) => {
           // HOP-50: a page that refused the fetch gets a real browser, after the reply (a screenshot capture already has one).
           if (read && !read.ok && !wantShot && !lock) background(rescue(n.id, read.linkId, read.url));
         } catch (_) { /* the note is saved either way */ }
+        // HOP-66: the page's text as Keith's browser rendered it, signed in. Login-walled pages (X, Substack, LinkedIn)
+        // give Hopper's own fetch only a title or a sign-in wall; keep the extension's text when it is the longer.
+        const seen = service && route === "extension" && url && typeof b.page_text === "string"
+          ? b.page_text.replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n\n").trim().slice(0, PAGE_TEXT_MAX) : "";
+        if (seen.length >= 200) {
+          await sql`update hopper.note_links set page_text = ${seen},
+                      fetch_status = case when fetch_status in ('blocked', 'error', 'timeout', 'private') then 'ok' else fetch_status end
+                    where note_id = ${n.id} and url = ${url} and length(coalesce(page_text, '')) < ${seen.length}`;
+        }
         // HOP-61: the extension reads a video's transcript off the page; keep it on the link and summarise it in the background.
         const transcript = url && typeof b.transcript === "string" ? b.transcript.trim().slice(0, TRANSCRIPT_MAX) : "";
         let transcriptKept = false;
