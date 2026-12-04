@@ -251,10 +251,20 @@ async function identify(noteId: string, key: string) {
   const owner = [n.title && `Title: ${n.title}`, n.why_saved && `Why saved: ${String(n.why_saved).slice(0, 500)}`,
     n.body && `Text: ${String(n.body).slice(0, 800)}`].filter(Boolean).join("\n");
   const tagged = (works as any[]).filter((w) => w.added_by === "ai").map((w) => w.title);
+  // Stacks (4 Dec 2026): Keith's books so far, those Hopper read or he named on other notes. New pages from one of them
+  // are saved as a note of their own and join the book's stack, so the model is told which books he is reading.
+  const known = await sql`select distinct on (lower(w.title)) w.title, coalesce(p.name, '') as author
+                          from hopper.note_works nw join hopper.works w on w.id = nw.work_id left join hopper.people p on p.id = w.person_id
+                          join hopper.notes o on o.id = nw.note_id
+                          where nw.added_by in ('reader', 'keith') and w.kind = 'book' and nw.note_id <> ${noteId}
+                            and o.deleted_at is null and not o.is_locked
+                          order by lower(w.title), o.created_at desc limit 30`;
   const content = [{ type: "text", text: [
     parts.join("\n\n"),
     owner && `<owner_note>\n${owner}\n</owner_note>`,
     tagged.length && `A quick tagger guessed: ${tagged.join("; ")} (weak evidence).`,
+    known.length && `Books the owner has saved pages from before (offer one only if these pages fit it, and give its title exactly as here): ${
+      (known as any[]).map((k) => k.author ? `${k.title} by ${k.author}` : k.title).join("; ")}.`,
     rejected.length && `Rejected by the owner, never offer: ${rejected.join("; ")}`,
     "Call record_book for these pages.",
   ].filter(Boolean).join("\n\n") }];
@@ -265,9 +275,14 @@ async function identify(noteId: string, key: string) {
     .map((c: any) => ({ title: clean(c.title, 300), author: clean(c.author, 200), year: clean(c.year, 10), edition: clean(c.edition, 200),
                         confidence: ["high", "medium", "low"].includes(c.confidence) ? c.confidence : "low", basis: clean(c.basis, 300) }))
     .filter((c: any) => c.title && !rej.has(norm(c.title))).slice(0, 3);
-  // Open Library checks the first candidate; a high-confidence book it knows is taken as identified.
+  // Open Library checks the first candidate; a high-confidence book it knows is taken as identified. A book Keith has
+  // already saved pages from needs no Open Library check, and medium confidence is enough to join it.
   let book: any = null;
-  if (candidates[0]) {
+  const same = candidates[0] && (known as any[]).find((k) => norm(k.title) === norm(candidates[0].title));
+  if (same && candidates[0].confidence !== "low") {
+    candidates[0] = { ...candidates[0], title: same.title, author: same.author || candidates[0].author };
+    book = candidates[0];
+  } else if (candidates[0]) {
     const ol = await openLibrary(candidates[0].title, candidates[0].author);
     if (ol) candidates[0] = { ...candidates[0], openlibrary_key: ol.openlibrary_key, publisher: ol.publisher,
                              year: candidates[0].year || (ol.year ? String(ol.year) : "") };
