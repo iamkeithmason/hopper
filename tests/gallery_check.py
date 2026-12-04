@@ -9,13 +9,21 @@ everywhere but over the picture. Runs the real app against a fake API in headles
 Run:  python3 tests/gallery_check.py      (needs: pip install playwright, and Chrome or Chromium)
       GALLERY_SHOTS=dir saves screenshots.
 """
-import functools, http.server, json, os, re, shutil, sys, tempfile, threading
+import functools, http.server, json, os, re, shutil, struct, sys, tempfile, threading, zlib
 
 from playwright.sync_api import sync_playwright
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SHOTS = os.environ.get("GALLERY_SHOTS")
 PIC = "/pic.png"  # the app icon, 512 x 512
+BIG = "/big.png"  # a picture far larger than the stage, 2400 x 1600
+
+
+def big_png(path, w=2400, h=1600):
+    rows = b"".join(b"\x00" + bytes((200, 120, 60)) * w for _ in range(h))
+    chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+    open(path, "wb").write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+                           + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b""))
 
 
 def img(i, swatches=True):
@@ -36,10 +44,10 @@ NOTES = {
           "links": [{"url": "https://example.com", "page_title": "Example", "page_read": {"summary": "A page."}}]},
     V: {**BASE, "id": V, "title": "Fantasy as a Christian genre", "images": [], "format": "bookmark",
           "links": [{"url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "page_title": "Fantasy as a Christian genre", "kind": "video",
-                     "thumbnail_url": f"{PIC}?yt"}]},
+                     "thumbnail_url": BIG}]},
 }
 FEED = [{"id": G, "title": "Keileth (@keilethh) on X", "image": OWN, "media": {"kind": "set", "count": 3}, "created_at": "2026-12-04T08:00:00Z"},
-        {"id": V, "title": "Fantasy as a Christian genre", "image": f"{PIC}?yt", "media": {"kind": "video"}, "created_at": "2026-12-04T07:00:00Z"},
+        {"id": V, "title": "Fantasy as a Christian genre", "image": BIG, "media": {"kind": "video"}, "created_at": "2026-12-04T07:00:00Z"},
         {"id": T, "title": "A text note", "excerpt": "Words only.", "created_at": "2026-12-04T06:00:00Z"}]
 REL = [{"id": f"r{i}", "title": f"Related {i}", "image": OWN if i == 0 else f"{PIC}?r{i}", "created_at": "2026-12-01T08:00:00Z"} for i in range(5)]
 LOOK = [{"id": f"l{i}", "title": f"Same look {i}", "image": f"{PIC}?l{i}", "created_at": "2026-12-01T08:00:00Z"} for i in range(3)]
@@ -75,6 +83,7 @@ def main():
     tmp = tempfile.mkdtemp()
     shutil.copytree(os.path.join(ROOT, "app"), tmp, dirs_exist_ok=True)
     shutil.copy(os.path.join(ROOT, "app", "icon-512.png"), os.path.join(tmp, "pic.png"))
+    big_png(os.path.join(tmp, "big.png"))
     os.makedirs(os.path.join(tmp, "object/sign/hopper-images/app/g"))
     shutil.copy(os.path.join(ROOT, "app", "icon-512.png"), os.path.join(tmp, "object/sign/hopper-images/app/g/0.png"))
     js = open(os.path.join(tmp, "app.js")).read()
@@ -183,9 +192,17 @@ def main():
         boxes = "['s-view', 'd-more-link', 'detail-close'].map((i) => { const r = document.getElementById(i).getBoundingClientRect(); return [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)]; })"
         ctx = b.new_context(viewport={"width": 1440, "height": 900}); pg = ctx.new_page(); errors = []; pg.on("pageerror", lambda e: errors.append(str(e)))
         pg.goto(url); pg.wait_for_timeout(900); pg.evaluate("window.NOTE_DELAY = 800")
-        for nid, what in ((G, "a note with pictures"), (V, "a video note")):
-            pg.click(f"#feed .card[data-id='{nid}']"); pg.wait_for_timeout(350)
+        # The video note twice: the second time its still is already in the browser's memory, as when Keith saw it huge.
+        for nid, what in ((V, "a video note"), (G, "a note with pictures"), (V, "a video note, opened again")):
+            pg.click(f"#feed .card[data-id='{nid}']"); pg.wait_for_timeout(60)
             loading = (pg.is_visible("#d-stage"), pg.evaluate(boxes))
+            # The loading picture (the card's own, already in the browser's memory) is fitted to the stage from the
+            # first frame, never shown at full size in a corner (Keith, 4 Dec: a video's still came up huge).
+            if True:
+                off = pg.evaluate("""(() => { const v = document.getElementById('s-view').getBoundingClientRect(), i = document.getElementById('s-img');
+                  const r = i.getBoundingClientRect(); return getComputedStyle(i).visibility !== 'visible' ? 'hidden'
+                  : [Math.round(r.x + r.width / 2 - v.x - v.width / 2), Math.round(r.y + r.height / 2 - v.y - v.height / 2)]; })()""")
+                check(off == [0, 0], f"tap: {what}: the loading picture sits fitted in the middle of the stage (off by {off})")
             pg.wait_for_timeout(1100)
             loaded = (pg.is_visible("#d-stage"), pg.evaluate(boxes))
             check(loading[0] and loaded[0], f"tap: {what} loads as a spread and stays one")

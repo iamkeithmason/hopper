@@ -1200,7 +1200,10 @@ function stageShow(i) {
   img.hidden = !!video || !im.url;
   // The same file under a fresh signature is left alone, so the loading view's picture doesn't blink.
   const same = (u) => (u || "").split("?")[0];
-  if (video) view.prepend(video); else if (im.url && same(img.src) !== same(im.url)) { img.removeAttribute("width"); img.removeAttribute("height"); img.src = im.url; }
+  if (video) view.prepend(video); else if (im.url && same(img.src) !== same(im.url)) {
+    // A new picture stays hidden until it is fitted, so it never flashes at full size or at the last one's place.
+    img.style.visibility = "hidden"; img.removeAttribute("width"); img.removeAttribute("height"); img.src = im.url;
+  }
   $("s-zoom").hidden = !!video;
   $("s-count").textContent = `${gal.i + 1} of ${n}`; $("s-count").hidden = n < 2;
   $("s-prev").hidden = $("s-next").hidden = n < 2;
@@ -1235,6 +1238,7 @@ function zoomApply(glide) {
   z.x = w <= r.width ? (r.width - w) / 2 : Math.min(0, Math.max(r.width - w, z.x));
   z.y = h <= r.height ? (r.height - h) / 2 : Math.min(0, Math.max(r.height - h, z.y));
   img.classList.toggle("glide", !!glide);
+  img.style.visibility = "";
   img.style.transform = `translate(${z.x}px, ${z.y}px) scale(${z.s})`;
   $("s-view").classList.toggle("zoomed", zoomed());
   $("s-pct").textContent = `${Math.round(z.s * 100)}%`;
@@ -1245,7 +1249,10 @@ function zoomApply(glide) {
 }
 function zoomFit(glide) {
   const img = $("s-img"), r = $("s-view").getBoundingClientRect(), pad = 32;
-  if (!img.naturalWidth || !r.width) return;
+  if (!img.naturalWidth) return;
+  // The stage can still be hidden when the loading view sets its picture (the note view shows a moment later):
+  // the picture stays hidden and is fitted on the next frame, so it never shows at full size first (Keith, 4 Dec).
+  if (!r.width) { img.style.visibility = "hidden"; if (!zoomFit.waiting) zoomFit.waiting = requestAnimationFrame(() => { zoomFit.waiting = 0; zoomFit(glide); }); return; }
   gal.z = { s: 0, x: 0, y: 0, fit: Math.min((r.width - 2 * pad) / img.naturalWidth, (r.height - 2 * pad) / img.naturalHeight, 1) };
   gal.z.s = gal.z.fit; zoomApply(glide);
 }
