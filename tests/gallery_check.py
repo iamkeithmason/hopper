@@ -2,8 +2,10 @@
 stage to the left (thumbnails, arrows and keys step through them; a click zooms to the spot and back; a trackpad pinch
 zooms; Z holds a loupe; F hides the note) and the note in a panel to the right. Notes like it wait on a board under the
 spread ("More like this", its heading peeking), which Same look re-sorts by look through hopper-api's same_look. A
-text note, a note with captured pages and every note on a phone keep the one-column view. Runs the real app against a
-fake API in headless Chrome, like post_video_check.py.
+text note, a note with captured pages and every note on a phone keep the one-column view; a YouTube link with no
+pictures plays on the stage. From Keith's first look (4 Dec): one dark stage for every picture, no layout shift between
+the loading view and the note (a spread's loading view is already a spread), and in loupe mode the pointer shows
+everywhere but over the picture. Runs the real app against a fake API in headless Chrome, like post_video_check.py.
 Run:  python3 tests/gallery_check.py      (needs: pip install playwright, and Chrome or Chromium)
       GALLERY_SHOTS=dir saves screenshots.
 """
@@ -25,13 +27,21 @@ BASE = {"locked": False, "body": "Shadcncraft branding is done.", "format": "boo
         "tags": [{"kind": "topic", "name": "branding"}], "why_saved": "One orange, one black.",
         "links": [{"url": "https://x.com/keilethh/status/1", "page_title": "Keileth on X", "kind": "article"}]}
 G, T, P = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333"
+V = "44444444-4444-4444-8444-444444444444"
+OWN = "/object/sign/hopper-images/app/g/0.png?token=t"  # a stored picture, as hopper-api signs it
 NOTES = {
     G: {**BASE, "id": G, "title": "Keileth (@keilethh) on X", "images": [img(1), img(2), img(3, swatches=False)]},
     T: {**BASE, "id": T, "title": "A text note", "images": [], "links": []},
     P: {**BASE, "id": P, "title": "A captured page", "images": [{**img(4), "role": "first-screen-1440", "page": "https://example.com"}],
           "links": [{"url": "https://example.com", "page_title": "Example", "page_read": {"summary": "A page."}}]},
+    V: {**BASE, "id": V, "title": "Fantasy as a Christian genre", "images": [], "format": "bookmark",
+          "links": [{"url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "page_title": "Fantasy as a Christian genre", "kind": "video",
+                     "thumbnail_url": f"{PIC}?yt"}]},
 }
-REL = [{"id": f"r{i}", "title": f"Related {i}", "image": f"{PIC}?r{i}", "created_at": "2026-12-01T08:00:00Z"} for i in range(5)]
+FEED = [{"id": G, "title": "Keileth (@keilethh) on X", "image": OWN, "media": {"kind": "set", "count": 3}, "created_at": "2026-12-04T08:00:00Z"},
+        {"id": V, "title": "Fantasy as a Christian genre", "image": f"{PIC}?yt", "media": {"kind": "video"}, "created_at": "2026-12-04T07:00:00Z"},
+        {"id": T, "title": "A text note", "excerpt": "Words only.", "created_at": "2026-12-04T06:00:00Z"}]
+REL = [{"id": f"r{i}", "title": f"Related {i}", "image": OWN if i == 0 else f"{PIC}?r{i}", "created_at": "2026-12-01T08:00:00Z"} for i in range(5)]
 LOOK = [{"id": f"l{i}", "title": f"Same look {i}", "image": f"{PIC}?l{i}", "created_at": "2026-12-01T08:00:00Z"} for i in range(3)]
 
 STUB = """
@@ -43,8 +53,9 @@ window.CALLS = [];
 window.fetch = async (url, o) => {
   const b = JSON.parse(o.body); let r = {}; CALLS.push(b);
   if (b.action === "projects") r = { projects: [] };
-  else if (b.action === "feed") r = { notes: [] };
-  else if (b.action === "note") r = { note: NOTES[b.id], related: b.id === "11111111-1111-4111-8111-111111111111" ? REL : [] };
+  else if (b.action === "feed") r = { notes: b.pinned ? [] : FEED };
+  else if (b.action === "note") { await new Promise((ok) => setTimeout(ok, window.NOTE_DELAY || 0));
+    r = { note: NOTES[b.id] || { ...NOTES["11111111-1111-4111-8111-111111111111"], id: b.id }, related: b.id === "11111111-1111-4111-8111-111111111111" ? REL : [] }; }
   else if (b.action === "same_look") r = { notes: LOOK };
   else if (b.action === "update") r = { note: { edited_at: "2026-12-04T10:00:00Z" } };
   return new Response(JSON.stringify(r), { status: 200 });
@@ -64,8 +75,10 @@ def main():
     tmp = tempfile.mkdtemp()
     shutil.copytree(os.path.join(ROOT, "app"), tmp, dirs_exist_ok=True)
     shutil.copy(os.path.join(ROOT, "app", "icon-512.png"), os.path.join(tmp, "pic.png"))
+    os.makedirs(os.path.join(tmp, "object/sign/hopper-images/app/g"))
+    shutil.copy(os.path.join(ROOT, "app", "icon-512.png"), os.path.join(tmp, "object/sign/hopper-images/app/g/0.png"))
     js = open(os.path.join(tmp, "app.js")).read()
-    stub = f"const NOTES = {json.dumps(NOTES)}, REL = {json.dumps(REL)}, LOOK = {json.dumps(LOOK)};\n" + STUB
+    stub = f"const NOTES = {json.dumps(NOTES)}, REL = {json.dumps(REL)}, LOOK = {json.dumps(LOOK)}, FEED = {json.dumps(FEED)};\n" + STUB
     js, n = re.subn(r'^import \{ createClient \} from .*$', lambda _: stub, js, count=1, flags=re.M)
     assert n == 1, "couldn't find the Supabase import in app.js to replace"
     open(os.path.join(tmp, "app.js"), "w").write(js)
@@ -86,7 +99,7 @@ def main():
     def open_note(b, nid, w, h=900):
         ctx = b.new_context(viewport={"width": w, "height": h})
         pg = ctx.new_page(); errors = []; pg.on("pageerror", lambda e: errors.append(str(e)))
-        pg.add_init_script(f"history.replaceState(null, '', '/n/{nid}')")
+        pg.add_init_script(f"if (window === top) history.replaceState(null, '', '/n/{nid}')")
         pg.goto(url); pg.wait_for_timeout(900)
         return ctx, pg, errors
 
@@ -102,11 +115,13 @@ def main():
         check(pg.locator("#d-body .d-images").count() == 0, "1440: the pictures aren't repeated in the panel")
         check(pg.locator("#s-thumbs button").count() == 3, "1440: one thumbnail a picture")
         check(pg.inner_text("#s-count") == "1 of 3", "1440: the count says 1 of 3")
-        check(pg.evaluate("getComputedStyle(document.getElementById('d-stage')).getPropertyValue('--stage-tint').trim()") == "#e9592c",
-              "1440: the stage takes the picture's main colour")
+        ground = "getComputedStyle(document.getElementById('d-stage')).backgroundColor"
+        dark = pg.evaluate(ground)
+        check(dark == "rgb(22, 21, 20)", f"1440: the stage is the one dark ground ({dark})")
         check(pg.locator("#s-swatches button").count() == 2 and pg.is_visible("#s-same"), "1440: swatches and Same look show for a measured picture")
         shot(pg, "spread")
         pg.click("#s-next"); check(pg.inner_text("#s-count") == "2 of 3", "1440: the arrow shows the next picture")
+        check(pg.evaluate(ground) == dark, "1440: the ground stays the same on the next picture")
         pg.keyboard.press("ArrowRight"); check(pg.inner_text("#s-count") == "3 of 3", "1440: the right arrow key steps on")
         check(not pg.is_visible("#s-same"), "1440: no Same look for a picture without a measured palette")
         pg.click("#s-thumbs button >> nth=0"); check(pg.inner_text("#s-count") == "1 of 3", "1440: a thumbnail jumps to its picture")
@@ -124,6 +139,12 @@ def main():
         pg.keyboard.press("0"); pg.wait_for_timeout(400)
         pg.keyboard.down("z"); pg.mouse.move(v["x"] + v["width"] / 2 + 5, v["y"] + v["height"] / 2 + 5)
         check(pg.is_visible("#s-loupe"), "1440: holding Z shows the loupe over the picture")
+        check(pg.evaluate("getComputedStyle(document.getElementById('s-view')).cursor") == "none", "1440: over the picture the loupe stands in for the pointer")
+        pg.hover("#s-pct")
+        check(not pg.is_visible("#s-loupe") and pg.evaluate("getComputedStyle(document.getElementById('s-pct')).cursor") != "none",
+              "1440: in loupe mode the pointer shows over the zoom controls")
+        z = pg.locator("#s-view").bounding_box(); pg.mouse.move(z["x"] + 6, z["y"] + 6)
+        check(pg.evaluate("getComputedStyle(document.getElementById('s-view')).cursor") != "none", "1440: and over the dark round the picture")
         pg.keyboard.up("z"); check(not pg.is_visible("#s-loupe"), "1440: letting go of Z hides it")
         pg.keyboard.press("f"); pg.wait_for_timeout(200)
         check(not pg.is_visible("#d-body .quiet.title"), "1440: F hides the note")
@@ -147,6 +168,37 @@ def main():
         check(pg.locator("#d-related").bounding_box()["y"] < 200 and pg.locator("#dr-board .card").count() == 3, "1440: Same look on the picture jumps to the board, sorted by look")
         check(pg.evaluate(wide) <= 0, f"1440: the page doesn't widen ({pg.evaluate(wide)}px)")
         check(not errors, f"1440: no page errors {errors[:1]}")
+        ctx.close()
+
+        # A YouTube link with no pictures: the player on the stage, once.
+        ctx, pg, errors = open_note(b, V, 1440)
+        check(pg.is_visible("#d-stage") and pg.locator("#s-view iframe").count() == 1, "1440: a video link plays on the stage")
+        check(pg.locator("#d-body iframe").count() == 0, "1440: the player isn't repeated in the panel")
+        check(pg.evaluate(ground) == dark, "1440: the video's stage is the same dark ground")
+        shot(pg, "video")
+        check(not errors, f"1440: video note: no page errors {errors[:1]}")
+        ctx.close()
+
+        # Tapping a card: the loading view already has the final layout, so nothing moves when the note arrives.
+        boxes = "['s-view', 'd-more-link', 'detail-close'].map((i) => { const r = document.getElementById(i).getBoundingClientRect(); return [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)]; })"
+        ctx = b.new_context(viewport={"width": 1440, "height": 900}); pg = ctx.new_page(); errors = []; pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.goto(url); pg.wait_for_timeout(900); pg.evaluate("window.NOTE_DELAY = 800")
+        for nid, what in ((G, "a note with pictures"), (V, "a video note")):
+            pg.click(f"#feed .card[data-id='{nid}']"); pg.wait_for_timeout(350)
+            loading = (pg.is_visible("#d-stage"), pg.evaluate(boxes))
+            pg.wait_for_timeout(1100)
+            loaded = (pg.is_visible("#d-stage"), pg.evaluate(boxes))
+            check(loading[0] and loaded[0], f"tap: {what} loads as a spread and stays one")
+            check(loading[1] == loaded[1], f"tap: {what}: the stage and panel don't move as it loads {loading[1]} {loaded[1]}")
+            pg.click("#detail-close"); pg.wait_for_timeout(600)
+        pg.click(f"#feed .card[data-id='{T}']"); pg.wait_for_timeout(350)
+        check(not pg.is_visible("#d-stage"), "tap: a text note loads in one column")
+        pg.wait_for_timeout(1100); pg.click("#detail-close"); pg.wait_for_timeout(600)
+        # A card from More like this, inside an open spread: the spread stays while the next note loads.
+        pg.click(f"#feed .card[data-id='{G}']"); pg.wait_for_timeout(1300)
+        pg.click("#d-more-link"); pg.wait_for_timeout(600); pg.click("#dr-board .card >> nth=0"); pg.wait_for_timeout(300)
+        check(pg.is_visible("#d-stage") and pg.locator("#d-body .d-images").count() == 0, "tap: a related card's note loads as a spread, not one column")
+        check(not errors, f"tap: no page errors {errors[:1]}")
         ctx.close()
 
         # Notes that keep the one-column view.
