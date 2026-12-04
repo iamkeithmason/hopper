@@ -137,8 +137,8 @@ const TOOLS = [
         images: { type: "boolean", description: "Include the images (default true, up to 4)." },
         page: { type: "string", description: "Only images captured from this page (part of its address, e.g. 'unmind-insights')." },
         from_px: { type: "number", description: "With role full-page or page-tile: only tiles from this many px down the page at 1440, to read further down a tall page (4 images a call)." },
-        role: { type: "string", enum: ["first-screen-1440", "first-screen-390", "full-page", "page-tile", "figure", "motion-strip", "motion", "type"], description: "Only images in this role. full-page on a page with tiles gives the tiles instead: the page at native width, one tile per section, top to bottom, each with its position (pass from_px to go further down); a page without tiles gives its scaled whole-page shot. Captions say when Hopper declined a consent banner or hid an overlay before the shot. A motion-strip is three frames of a moving part of the page (the first screen, a video, the page as it loads, or its first scroll reveal), left to right. role=motion gives each captured page's measured motion (durations, easing, delays, travel, staggers, load or scroll, what reduced motion keeps, the motion library) with its motion strips. role=type gives each page's measured text treatments (family, size, weight, line height, tracking, with the roles they are used for: h1, h2, p, nav a, uppercase labels) and icon sizes with their boxes, at 1440 and 390, and no images: a short summary per page unless detail is full. Each treatment (full) carries its lowest contrast against what is behind it (WCAG AA needs 4.5:1, or 3:1 for large text) and how many uses fall below; facts per width give the heading outline with order breaks (h2 to h4), calls to action in the first screen, and on the phone tap targets under 44 px; the summary keeps the contrast summary and these facts." },
-        detail: { type: "string", enum: ["summary", "full"], description: "For role=type only. summary (default) gives each page's families, body size, size scale with ratios to the body, one treatment per role and icon sizes, in a few hundred tokens. full gives every treatment with its colour, sample text and position." },
+        role: { type: "string", enum: ["first-screen-1440", "first-screen-390", "full-page", "page-tile", "figure", "motion-strip", "motion", "type", "text"], description: "Only images in this role. full-page on a page with tiles gives the tiles instead: the page at native width, one tile per section, top to bottom, each with its position (pass from_px to go further down); a page without tiles gives its scaled whole-page shot. Captions say when Hopper declined a consent banner or hid an overlay before the shot. A motion-strip is three frames of a moving part of the page (the first screen, a video, the page as it loads, or its first scroll reveal), left to right. role=motion gives each captured page's measured motion (durations, easing, delays, travel, staggers, load or scroll, what reduced motion keeps, the motion library) with its motion strips. role=type gives each page's measured text treatments (family, size, weight, line height, tracking, with the roles they are used for: h1, h2, p, nav a, uppercase labels) and icon sizes with their boxes, at 1440 and 390, and no images: a short summary per page unless detail is full. Each treatment (full) carries its lowest contrast against what is behind it (WCAG AA needs 4.5:1, or 3:1 for large text) and how many uses fall below; facts per width give the heading outline with order breaks (h2 to h4), calls to action in the first screen, and on the phone tap targets under 44 px; the summary keeps the contrast summary and these facts. role=text gives each captured page's words and outline, read at 1440: navigation labels in order, sections with their block type (hero, cards, form, faq, quotes, media, text), primary and secondary calls to action in the first screen, footer groups, links off the site, and plain counts on the voice (sentence length, reading grade, we / you / I, the verbs that start the buttons); the summary lists headings and buttons, and detail full gives every text block with its role (h1 to h6, p, li, button, label, helper, error, quote, caption)." },
+        detail: { type: "string", enum: ["summary", "full"], description: "For role=type and role=text. summary (default) gives each page's families, body size, size scale with ratios to the body, one treatment per role and icon sizes, in a few hundred tokens. full gives every treatment with its colour, sample text and position." },
       },
       required: ["id"],
     },
@@ -482,7 +482,7 @@ async function getReference(a: any) {
                        from hopper.notes_for_ai where id = ${id}`;
   if (!n) return [text("No such note, or it is locked.")];
   const page = a.page ? `%${String(a.page).replace(/[%_\\]/g, "")}%` : null;
-  const measured = a.role === "motion" || a.role === "type" ? String(a.role) : null;
+  const measured = a.role === "motion" || a.role === "type" || a.role === "text" ? String(a.role) : null;
   let role = measured === "motion" ? "motion-strip" : measured ? null : a.role ? String(a.role) : null;
   // #79: a tall page reads best as its tiles at native width; the scaled whole page stays for pages without them.
   if (role === "full-page") {
@@ -496,8 +496,19 @@ async function getReference(a: any) {
     const rows = await sql`select l.url, l.page_title, l.captured_on, ${measured === "motion" ? sql`l.motion` : sql`l.type_scale`} as m
                            from hopper.note_links l where l.note_id = ${id}
                              and (${page}::text is null or l.url ilike ${page}::text) order by l.captured_on nulls last, l.url`;
+    if (measured === "text") {
+      // HOP-68: the page's words with their roles, and its outline (type_scale.at_1440.copy).
+      const full = a.detail === "full";
+      const pages = rows.filter((r: any) => r.m?.at_1440?.copy?.v).map((r: any) => ({ url: r.url, page_title: r.page_title || undefined,
+        captured_on: r.captured_on ? day(r.captured_on) : undefined, ...pageText(r.m.at_1440.copy, full) }));
+      if (!pages.length) return [text("This note has no page text yet. It is read when a page is captured or measured (hopper-api measure), from 4 Dec 2026 on.")];
+      return [text({ id: n.id, title: n.title || undefined, detail: full ? "full" : "summary", pages,
+        ...(full ? {} : { more: 'Call again with detail: "full" for every text block with its role.' }) })];
+    }
+    // The page's words (HOP-68) live beside the type but come only with role=text.
+    const strip = (m: any) => measured === "type" && m?.at_1440?.copy ? { ...m, at_1440: { ...m.at_1440, copy: undefined } } : m;
     const pages = rows.filter((r: any) => r.m).map((r: any) => ({ url: r.url, page_title: r.page_title || undefined,
-      captured_on: r.captured_on ? day(r.captured_on) : undefined, [measured === "motion" ? "motion" : "type"]: r.m }));
+      captured_on: r.captured_on ? day(r.captured_on) : undefined, [measured === "motion" ? "motion" : "type"]: strip(r.m) }));
     if (!pages.length) return [text(`This note has no ${measured} measurements yet. They are taken when a page is captured with page_screenshot.`)];
     if (measured === "type") {
       // HOP-83: a short summary per page by default (about 300 tokens); detail: "full" gives every treatment.
@@ -534,6 +545,42 @@ async function getReference(a: any) {
   })];
   if (a.images !== false) out.push(...await imageBlocks(atts.slice(0, 4)));
   return out;
+}
+
+// HOP-68: a page's words and outline, with plain counts on its voice. No model reads it: these are counts, and how the
+// page sounds is for whoever reads the blocks.
+function pageText(c: any, full: boolean) {
+  const blocks: any[] = c.blocks ?? [];
+  const prose = blocks.filter((b) => ["p", "li", "quote", "caption", "h1", "h2", "h3"].includes(b.role)).map((b) => String(b.text)).join(" ");
+  const sentences = prose.split(/(?<=[.!?])\s+/).map((x) => x.trim()).filter((x) => /[\p{L}]/u.test(x));
+  const wordList = prose.match(/[\p{L}][\p{L}'’-]*/gu) ?? [];
+  const syll = (w: string) => Math.max(1, (w.toLowerCase().replace(/(?:[^laeiouy]es|ed|[^laeiouy]e)$/, "").replace(/^y/, "").match(/[aeiouy]{1,2}/g) ?? []).length);
+  const syllables = wordList.reduce((n, w) => n + syll(w), 0);
+  const count = (re: RegExp) => (prose.match(re) ?? []).length;
+  const buttons = blocks.filter((b) => b.role === "button").map((b) => String(b.text));
+  const verbs = new Map<string, number>();
+  for (const t of [...buttons, ...(c.ctas?.primary ?? []), ...(c.ctas?.secondary ?? [])]) {
+    const v = String(t).split(/\s+/)[0]?.replace(/[^\p{L}'’-]/gu, "").toLowerCase();
+    if (v) verbs.set(v, (verbs.get(v) ?? 0) + 1);
+  }
+  const grade = sentences.length && wordList.length
+    ? Math.round((0.39 * (wordList.length / sentences.length) + 11.8 * (syllables / wordList.length) - 15.59) * 10) / 10 : null;
+  const voice = {
+    words: wordList.length, sentences: sentences.length,
+    words_per_sentence: sentences.length ? Math.round((wordList.length / sentences.length) * 10) / 10 : null,
+    reading_grade: grade, // Flesch-Kincaid: about the US school grade that reads it comfortably
+    person: { we: count(/\b(we|our|us|we're|we've)\b/gi), you: count(/\b(you|your|you're|yours)\b/gi), i: count(/\b(I|my|me|I'm|I've)\b/g) },
+    questions: count(/\?/g), exclamations: count(/!/g),
+    button_verbs: [...verbs.entries()].sort((p, q) => q[1] - p[1]).slice(0, 10).map(([v, k]) => k > 1 ? `${v} (${k})` : v),
+  };
+  const outline = {
+    nav: (c.navs ?? []).map((v: any) => `${v.where}: ${v.labels.join(" | ")}`),
+    sections: (c.sections ?? []).map((x: any) => `${x.kind}${x.heading ? `: ${x.heading}` : ""} (${x.words} words)`),
+    ctas_first_screen: c.ctas, footer_groups: (c.footer_groups ?? []).map((g: any) => `${g.name}: ${g.links.join(", ")}`),
+    links: c.links, lang: c.lang || undefined,
+  };
+  if (full) return { outline, voice, blocks: blocks.map((b) => ({ role: b.role, text: b.text, top: b.top })) };
+  return { outline, voice, headings_and_buttons: blocks.filter((b) => /^h[1-3]$|^button$/.test(b.role)).slice(0, 40).map((b) => `${b.role}: ${b.text}`) };
 }
 
 // HOP-83: a page's measured type in brief, at each width: families, body, the size scale and its ratios to the body,

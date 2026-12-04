@@ -548,6 +548,139 @@ function pageFacts() {
   return out;
 }
 
+// HOP-68: the page's words with what each is for, and its outline, read at 1440 alongside the type. Text blocks in
+// order with a role (h1 to h6, p, li, quote, caption, button, label, helper, error), the navigation's labels in order,
+// sections with a block type, calls to action in the first screen split into primary (filled) and secondary
+// (outlined or plain), footer groups, and how many links go off the site. Facts only: no reading of tone here.
+function pageCopy() {
+  const shown = (el) => {
+    const r = el.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) return false;
+    const s = getComputedStyle(el);
+    return s.visibility !== "hidden" && s.display !== "none" && parseFloat(s.opacity) > 0.05;
+  };
+  const clean = (x) => (x || "").replace(/\s+/g, " ").trim();
+  const words = (el) => [el.innerText, el.getAttribute("aria-label"), el.value, el.title, el.querySelector?.("img[alt]")?.alt]
+    .map(clean).find((x) => /[\p{L}\p{N}]/u.test(x))?.slice(0, 80) ?? "";
+  const top = (el) => Math.round(el.getBoundingClientRect().top + scrollY);
+  const filledOrBordered = (el) => {
+    const s = getComputedStyle(el);
+    const fill = (s.backgroundColor.match(/rgba?\(([^)]+)\)/)?.[1].split(/[ ,/]+/).map(Number) ?? [0, 0, 0, 0]);
+    const filled = fill.length > 3 ? fill[3] > 0.1 : fill.length === 3;
+    const bordered = parseFloat(s.borderTopWidth) >= 1 && s.borderTopStyle !== "none";
+    return filled ? "filled" : bordered && parseFloat(s.paddingLeft) >= 8 ? "outlined" : null;
+  };
+  const isButton = (el) => el.matches("button, [role='button'], input[type='submit'], input[type='button']")
+    || (el.matches("a[href]") && !!filledOrBordered(el) && parseFloat(getComputedStyle(el).paddingTop) >= 4);
+  const inNav = (el) => !!el.closest("nav, [role='navigation']");
+
+  // Text blocks, in document order. A block is the smallest element of a kind that holds the words, so a list item
+  // that wraps a paragraph gives the paragraph once.
+  const KINDS = "h1,h2,h3,h4,h5,h6,[role='heading'],p,li,blockquote,figcaption,label,button,[role='button'],a[href],[role='alert'],small,dt,dd,td,th,legend,summary";
+  const roleOf = (el) => {
+    if (/^H\d$/.test(el.tagName)) return el.tagName.toLowerCase();
+    if (el.getAttribute("role") === "heading") return `h${Number(el.getAttribute("aria-level")) || 2}`;
+    if (el.matches("[role='alert'], [aria-invalid='true'] ~ *, .error, .error-message, [class*='error']")) return "error";
+    if (el.matches("small, .help, .hint, [class*='helper'], [class*='hint'], [id$='-help'], [id$='-hint']")) return "helper";
+    if (el.matches("label, legend")) return "label";
+    if (isButton(el)) return "button";
+    if (el.matches("a[href]")) return null; // plain links count only as part of the text around them
+    return { BLOCKQUOTE: "quote", FIGCAPTION: "caption", LI: "li", DT: "term", DD: "p", TD: "cell", TH: "cell", SUMMARY: "label" }[el.tagName] ?? "p";
+  };
+  const blocks = [];
+  let chars = 0;
+  for (const el of document.querySelectorAll(KINDS)) {
+    if (blocks.length >= 400 || chars > 40000) break;
+    if (!shown(el) || inNav(el) || el.closest("footer, [role='contentinfo']")) continue;
+    // Skip a container whose words sit in a smaller block of its own (an li holding a p, a td holding a button).
+    if (!el.matches("h1,h2,h3,h4,h5,h6,[role='heading'],button,[role='button']") && el.querySelector(KINDS.replace(",a[href]", ""))) continue;
+    const role = roleOf(el);
+    if (!role) continue;
+    const t = clean(el.innerText);
+    if (!/[\p{L}\p{N}]/u.test(t)) continue;
+    blocks.push({ role, text: t.slice(0, 600), top: top(el) });
+    chars += Math.min(t.length, 600);
+  }
+
+  // Navigation: each visible nav's link labels in order (the first three navs).
+  const navs = [...document.querySelectorAll("nav, [role='navigation']")].filter(shown)
+    .filter((n) => !n.parentElement?.closest("nav, [role='navigation']")).slice(0, 3)
+    .map((n) => ({ where: n.closest("header, [role='banner']") ? "header" : n.closest("footer, [role='contentinfo']") ? "footer" : "page",
+      labels: [...n.querySelectorAll("a[href], button")].filter(shown).map(words).filter(Boolean).slice(0, 30) }))
+    .filter((n) => n.labels.length);
+
+  // Sections: header, then the main wrapper's own blocks (or the body's), then the footer, each with a block type.
+  const main = document.querySelector("main, [role='main']") || document.body;
+  let parts = [...main.children].filter(shown);
+  // A single wrapper div around everything: look one level in.
+  while (parts.length === 1 && parts[0].children.length > 1) parts = [...parts[0].children].filter(shown);
+  const header = document.querySelector("header, [role='banner']");
+  const footer = document.querySelector("footer, [role='contentinfo']");
+  const kindOf = (el, i) => {
+    if (el === header || el.matches("header, [role='banner']")) return "header";
+    if (el === footer || el.matches("footer, [role='contentinfo']")) return "footer";
+    if (el.matches("nav, [role='navigation']")) return "nav";
+    if (el.querySelector("form, input:not([type='hidden']), textarea, select")) return "form";
+    const r = el.getBoundingClientRect();
+    const media = [...el.querySelectorAll("img, video, picture, svg, canvas")].filter(shown)
+      .reduce((a, m) => { const b = m.getBoundingClientRect(); return a + b.width * b.height; }, 0);
+    // Three or more siblings alike (same tag and class) are cards, tiles or a list of items.
+    const kids = [...el.querySelectorAll(":scope > *, :scope > * > *")].filter(shown);
+    const sig = new Map();
+    for (const k of kids) { const key = k.tagName + "." + k.className; sig.set(key, (sig.get(key) ?? 0) + 1); }
+    const repeated = Math.max(0, ...sig.values());
+    if (el.querySelector("details, [aria-expanded]") && /faq|question/i.test(el.innerText.slice(0, 400))) return "faq";
+    if (el.querySelector("blockquote") || /testimonial|review|quote/i.test(el.className)) return "quotes";
+    if (i === 0 && r.top + scrollY < innerHeight) return "hero";
+    if (repeated >= 3) return "cards";
+    if (media > r.width * r.height * 0.5) return "media";
+    return "text";
+  };
+  const secEls = [header, ...parts.filter((p) => p !== header && p !== footer && !p.contains(header) && !p.contains(footer)), footer].filter(Boolean);
+  const sections = secEls.slice(0, 40).map((el, i) => {
+    const h = el.querySelector("h1,h2,h3,h4,h5,h6,[role='heading']");
+    return { kind: kindOf(el, header ? i - 1 : i), heading: h ? words(h) : undefined, top: top(el),
+      height: Math.round(el.getBoundingClientRect().height), words: (clean(el.innerText).match(/[\p{L}\p{N}]+/gu) ?? []).length };
+  });
+
+  // Calls to action in the first screen, outside the site's header: primary are filled, secondary outlined or plain.
+  const ctas = { primary: [], secondary: [] };
+  for (const el of document.querySelectorAll("a[href], button, [role='button'], input[type='submit']")) {
+    if (!shown(el) || inNav(el)) continue;
+    const r = el.getBoundingClientRect();
+    if (r.top + scrollY >= innerHeight) continue;
+    if (!isButton(el)) continue;
+    const t = words(el);
+    if (!t || /^skip to/i.test(t)) continue;
+    (filledOrBordered(el) === "filled" ? ctas.primary : ctas.secondary).push(t);
+  }
+
+  // Footer groups: each heading-like label in the footer and the links under it.
+  const groups = [];
+  if (footer) {
+    for (const col of footer.querySelectorAll("h2,h3,h4,h5,h6,[role='heading'],strong,dt,p")) {
+      if (groups.length >= 10 || !shown(col)) continue;
+      const box = col.parentElement;
+      const links = box ? [...box.querySelectorAll("a[href]")].filter(shown).map(words).filter(Boolean) : [];
+      const name = words(col);
+      if (!name || links.length < 2 || name.length > 40 || groups.some((g) => g.name === name)) continue;
+      groups.push({ name, links: links.slice(0, 12) });
+    }
+  }
+
+  const host = location.hostname.replace(/^www\./, "");
+  let outbound = 0, internal = 0;
+  for (const a of document.querySelectorAll("a[href]")) {
+    try {
+      const u = new URL(a.href);
+      if (!/^https?:$/.test(u.protocol)) continue;
+      if (u.hostname.replace(/^www\./, "") === host) internal++; else outbound++;
+    } catch (_) { /* not a link */ }
+  }
+  return { v: 1, blocks, navs, sections, ctas: { primary: [...new Set(ctas.primary)].slice(0, 8), secondary: [...new Set(ctas.secondary)].slice(0, 8) },
+    footer_groups: groups, links: { internal, outbound }, title: document.title, lang: document.documentElement.lang || null };
+}
+
 async function readType(browser, url, viewport, ua) {
   const page = await browser.newPage();
   try {
@@ -569,6 +702,8 @@ async function readType(browser, url, viewport, ua) {
     await wait(500);
     const type = await page.evaluate(typeAndIcons);
     type.facts = await page.evaluate(pageFacts).catch((e) => ({ error: String(e?.message ?? e).slice(0, 120) }));
+    // HOP-68: the page's words with their roles, and its outline, once (at desktop width).
+    if (viewport.width >= 1000) type.copy = await page.evaluate(pageCopy).catch((e) => ({ error: String(e?.message ?? e).slice(0, 120) }));
     type.overlays = overlays;
     return type;
   } finally {

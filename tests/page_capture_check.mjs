@@ -1,4 +1,4 @@
-// Page capture check (#71, #77, #79): the capture browser's own code against a local page that has a cookie modal over
+// Page capture check (#71, #77, #79, HOP-68): the capture browser's own code against a local page that has a cookie modal over
 // it, a sticky header, a skipped heading level, low-contrast text, small tap targets and one very tall section.
 // Checks: the consent banner is declined ("Reject all", never "Accept all") and the page scrolls again; the page comes
 // back as tiles at 1440 wide, one per section group, none taller than 2400 px, covering the page without gaps, with
@@ -52,6 +52,11 @@ try {
     "calls to action in the first screen, banner buttons not among them", d.facts?.ctas_above_fold);
   check(p?.facts?.tap_targets?.under_44 >= 1 && p.facts.tap_targets.smallest.some((t) => t.text === "tiny link"), "small tap targets at 390", p?.facts?.tap_targets);
   check(!d.facts?.tap_targets, "no tap-target count at 1440", d.facts?.tap_targets);
+  // HOP-68: the page's words with their roles, and its outline, at 1440 only.
+  check(d.copy?.blocks?.some((b) => /^h[1-6]$/.test(b.role)) && d.copy.blocks.some((b) => b.role === "p"), "page text kept with roles", d.copy?.blocks?.slice(0, 5));
+  check(d.copy?.sections?.length >= 2 && d.copy.ctas?.primary?.length + d.copy.ctas?.secondary?.length >= 1, "outline: sections and first-screen calls to action", d.copy && { sections: d.copy.sections, ctas: d.copy.ctas });
+  check(!d.copy?.blocks?.some((b) => /accept all|reject all/i.test(b.text)), "the declined banner's buttons are not page text", d.copy?.blocks?.filter((b) => /accept|reject/i.test(b.text)));
+  check(!p?.copy, "no page text read again at 390", p?.copy && "present");
 } finally {
   await browser.close();
   srv.close();
