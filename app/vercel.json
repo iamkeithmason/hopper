@@ -51,6 +51,11 @@
     "api/shrink.js": {
       "maxDuration": 30,
       "memory": 1024
+    },
+    "api/frames.js": {
+      "maxDuration": 60,
+      "memory": 1024,
+      "includeFiles": "node_modules/ffmpeg-static/ffmpeg"
     }
   }
 }
