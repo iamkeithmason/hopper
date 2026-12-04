@@ -136,12 +136,31 @@
 <!-- Note editor -->
 <section id="detail" class="overlay" hidden>
   <article id="d-sheet" class="sheet tall detail">
+    <!-- Desktop gallery (wide screens): the note's pictures on a stage left of the note, with zoom. -->
+    <div id="d-stage" class="stage" hidden>
+      <div id="s-view" class="s-view">
+        <img id="s-img" alt="" draggable="false">
+        <span id="s-count" class="s-count"></span>
+        <button id="s-prev" class="s-nav prev" aria-label="Previous picture"><svg><use href="#i-back"/></svg></button>
+        <button id="s-next" class="s-nav next" aria-label="Next picture"><svg><use href="#i-back"/></svg></button>
+        <div id="s-loupe" class="s-loupe" aria-hidden="true"></div>
+        <div id="s-map" class="s-map" aria-hidden="true"><img alt=""><i></i></div>
+        <div id="s-look" class="s-look"><span id="s-swatches" class="s-swatches"></span><button id="s-same">Same look</button></div>
+        <div id="s-zoom" class="s-zoom" role="toolbar" aria-label="Zoom">
+          <button id="s-out" aria-label="Zoom out">−</button><span id="s-pct" class="s-pct">100%</span><button id="s-in" aria-label="Zoom in">+</button>
+          <button id="s-fit">Fit</button><button id="s-loupe-btn" aria-pressed="false" title="Loupe (hold Z)">Loupe</button>
+          <button id="s-focus" aria-pressed="false" aria-label="Hide the note" title="Hide the note (F)">⤢</button>
+        </div>
+      </div>
+      <div id="s-thumbs" class="s-thumbs"></div>
+    </div>
     <div class="editor-bar">
       <button class="icon-btn" id="detail-close" aria-label="Back"><svg><use href="#i-back"/></svg></button>
       <span class="spacer"></span>
       <button class="icon-btn" id="d-more" aria-label="More"><svg><use href="#i-more"/></svg></button>
     </div>
     <div id="d-body" class="d-body"></div>
+    <button id="d-more-link" class="more-link" hidden><span id="dm-label">More like this</span><span id="dm-peek" class="dm-peek"></span></button>
     <div class="editor-foot">
       <button class="icon-btn phone-only" id="d-back" aria-label="Back"><svg><use href="#i-back"/></svg></button>
       <button class="icon-btn" id="d-pin" aria-label="Pin"><svg><use href="#i-pin"/></svg></button>
@@ -159,6 +178,13 @@
       <button id="d-delete" class="danger">Move to Bin</button>
     </div>
   </article>
+  <!-- Desktop gallery: notes like this one, under the note. Related by meaning, or by look (palette, aesthetics). -->
+  <section id="d-related" class="d-related" hidden>
+    <div class="dr-head"><h2 id="dr-title">More like this</h2>
+      <div class="seg" role="group" aria-label="Sort by"><button data-look="topic" aria-pressed="true">Related</button><button data-look="look" aria-pressed="false">Same look</button></div>
+    </div>
+    <div id="dr-board" class="dr-board"></div>
+  </section>
 </section>
 
 <!-- Tag picker -->

@@ -88,15 +88,22 @@ def main():
                     pg.goto(url); pg.wait_for_timeout(900)
                     tag = f"{w} {kind}{' reduced' if reduced else ''}"
                     check(pg.is_visible("#detail"), f"{tag}: the note opens")
-                    v = pg.locator("#detail .d-images video")
+                    # On a computer the note's pictures sit on the gallery's stage (4 Dec 2026), on a phone in the note.
+                    spread = w >= 1000
+                    box_sel = "#d-stage #s-view" if spread else "#detail .d-images"
+                    v = pg.locator(f"{box_sel} video")
+                    pics = pg.locator("#s-img:visible") if spread else pg.locator("#detail .d-images img")
                     if kind == "picture":
-                        check(v.count() == 0 and pg.locator("#detail .d-images img").count() == 1, f"{tag}: a picture stays a picture")
+                        check(v.count() == 0 and pics.count() == 1, f"{tag}: a picture stays a picture")
                     else:
-                        check(v.count() == 1 and pg.locator("#detail .d-images img").count() == 0, f"{tag}: the clip replaces its poster")
+                        check(v.count() == 1 and pics.count() == 0, f"{tag}: the clip replaces its poster")
                         check(v.get_attribute("poster") == POSTER, f"{tag}: the poster frame shows before it plays")
                         check(v.evaluate("e => e.playsInline"), f"{tag}: plays inline on a phone")
-                        box = v.bounding_box(); col = pg.locator("#detail .d-images").bounding_box()
-                        check(box and col and abs(box["width"] - col["width"]) < 2, f"{tag}: the clip fills the column")
+                        box = v.bounding_box(); col = pg.locator(box_sel).bounding_box()
+                        if spread:
+                            check(box and col and box["x"] >= col["x"] - 1 and box["x"] + box["width"] <= col["x"] + col["width"] + 1, f"{tag}: the clip sits on the stage")
+                        else:
+                            check(box and col and abs(box["width"] - col["width"]) < 2, f"{tag}: the clip fills the column")
                         if kind == "video":
                             if reduced:
                                 check(v.evaluate("e => e.controls && !e.autoplay && e.preload === 'none'"),
