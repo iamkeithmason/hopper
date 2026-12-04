@@ -223,9 +223,27 @@ async function xPost(url: string): Promise<XPost | null> {
     if (!photos.length && Array.isArray(j.photos)) {
       for (const ph of j.photos.slice(0, 4)) { const u = typeof ph?.url === "string" ? xPhoto(ph.url) : null; if (u) photos.push(u); }
     }
-    const text = typeof j.text === "string" ? decode(j.text.replace(/\s*https:\/\/t\.co\/\w+$/, "")) : undefined;
+    let text = typeof j.text === "string" ? decode(j.text.replace(/\s*https:\/\/t\.co\/\w+$/, "")) : undefined;
+    // HOP-89: a long post (a "note tweet", over 280 characters) comes cut short here, with note_tweet holding only an id.
+    if (j.note_tweet || (text && text.length >= 270)) {
+      const full = await xLongText(id);
+      if (full && full.length > (text?.length ?? 0)) text = full;
+    }
     const author = j.user?.name && j.user?.screen_name ? `${j.user.name} (@${j.user.screen_name})` : undefined;
     return { text: text || undefined, author, photos, clips };
+  } catch (_) { return null; }
+}
+// The whole text of a long X post. X's embed service cuts it at about 280 characters, so it comes from fxtwitter
+// (api.fxtwitter.com: free, no key, the service behind fxtwitter.com link previews), asked only for long posts.
+// Null when it can't be had; the cut text then stands.
+async function xLongText(id: string): Promise<string | null> {
+  try {
+    const r = await fetch(`https://api.fxtwitter.com/status/${id}`, { signal: AbortSignal.timeout(6000), headers: { "user-agent": UA } });
+    if (!r.ok) { await r.body?.cancel(); return null; }
+    const t = (await r.json())?.tweet;
+    const raw = typeof t?.raw_text?.text === "string" ? t.raw_text.text : typeof t?.text === "string" ? t.text : null;
+    // Line breaks are kept: long posts are often lists.
+    return raw ? raw.replace(/\s*https:\/\/t\.co\/\w+$/, "").split("\n").map(decode).join("\n").replace(/\n{3,}/g, "\n\n").trim() || null : null;
   } catch (_) { return null; }
 }
 // pbs.twimg.com/media/ABC.jpg becomes pbs.twimg.com/media/ABC?format=jpg&name=large (up to 2048 px, the size X shows).
