@@ -845,7 +845,7 @@ async function cards(rows: any[]) {
   // (Keith, 4 Dec).
   const covers = rows.filter((r) => !r.is_locked && r.image_path).map((r) => r.image_path);
   const clips = new Map((covers.length ? await sql`select storage_path, video_path, video_loops from hopper.attachments
-                          where storage_path = any(${sql.array(covers)}) and video_path is not null` : [])
+                          where storage_path = any(${sql.array(covers)}::text[]) and video_path is not null` : [])
                           .map((c: any) => [c.storage_path, c]));
   const urls = await signed([...covers, ...[...clips.values()].map((c: any) => c.video_path)]);
   const media = await mediaKinds(open);
