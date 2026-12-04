@@ -18,6 +18,8 @@ Save to Hopper from Chrome or Brave on the desktop. Manifest V3, no build step, 
 
 On a YouTube video, any of these also reads the video's transcript off the page (it opens the description's "Show transcript" panel for a moment) and sends it with the save. Hopper keeps it and writes a short summary of what the video says, which shows on the note and helps search (HOP-61). Videos without captions save as before.
 
+On any other page, saving the page (or a screenshot of it) also sends the page's text as your browser shows it: the first article on the page, else its main part, else the whole page, up to 100,000 characters. Pages that need you signed in (X, Substack, LinkedIn) give Hopper's own fetch only a title or a sign-in wall, so this keeps their words. Hopper keeps whichever text is longer (HOP-66).
+
 The badge on the icon shows ✓ when a right-click save lands, or ! with the reason in its tooltip if it didn't.
 
 ## How it works
