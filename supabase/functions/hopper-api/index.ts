@@ -840,8 +840,14 @@ function displayTitle(title: string | null, body: string | null, summary: string
 // Card fields for lists. Locked notes are reduced to title, date and the lock.
 // Binned notes also carry deleted_at and erases_at (the earliest time the nightly job erases them).
 async function cards(rows: any[]) {
-  const urls = await signed(rows.filter((r) => !r.is_locked).map((r) => r.image_path));
   const open = rows.filter((r) => !r.is_locked).map((r) => r.id);
+  // A card whose cover is a post's poster frame also carries the clip, so the feed can play it while it is on screen
+  // (Keith, 4 Dec).
+  const covers = rows.filter((r) => !r.is_locked && r.image_path).map((r) => r.image_path);
+  const clips = new Map((covers.length ? await sql`select storage_path, video_path, video_loops from hopper.attachments
+                          where storage_path = any(${sql.array(covers)}) and video_path is not null` : [])
+                          .map((c: any) => [c.storage_path, c]));
+  const urls = await signed([...covers, ...[...clips.values()].map((c: any) => c.video_path)]);
   const media = await mediaKinds(open);
   // HOP-36: the note's first line and summary, for a display title where the title is missing or a file name.
   const heads = new Map((open.length ? await sql`select id, left(body, 300) as head, summary from hopper.notes
@@ -853,6 +859,7 @@ async function cards(rows: any[]) {
       : {
         id: r.id, locked: false, title: r.title, excerpt: r.excerpt, format: r.format, created_at: r.created_at,
         image: r.image_path ? urls[r.image_path] ?? null : (r.link_thumb ?? null),
+        video: clips.has(r.image_path) ? { url: urls[clips.get(r.image_path).video_path] ?? null, loops: !!clips.get(r.image_path).video_loops } : null,
         host: r.link_url ? String(r.link_url).replace(/^https?:\/\/(www\.)?/, "").split("/")[0] : null,
         projects: r.projects ?? [], score: r.score ?? undefined, pinned: !!r.pinned, color: r.keep_color ?? null,
         media: media.get(r.id) ?? null, ...bin,

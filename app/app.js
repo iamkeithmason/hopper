@@ -396,10 +396,43 @@ function card(n) {
     el("span", {}, fmtDate(n.created_at)));
   const media = n.image ? el("div", { class: "c-media" },
     el("img", { src: n.image, alt: "", onerror: (e) => { e.target.closest(".card")?.classList.remove("has-media"); e.target.parentNode.replaceWith(hover); } }),
-    mediaMark(n.media), hover) : null;
+    feedClip(n), mediaMark(n.media), hover) : null;
   return el("div", { class: `card ${n.format || ""} ${colourClass(n.color)}${media ? " has-media" : ""}`, "data-id": n.id, onclick: (e) => openNote(n.id, true, e.currentTarget) },
     n.pinned ? (() => { const s = icon("pinned"); s.classList.add("pin-mark"); return s; })() : null,
     media, text, media ? null : hover, erase);
+}
+
+// ---------- clips in the feed ----------
+// A card whose cover is a post's clip plays it, silent and looping, while at least half the card is on screen (Keith
+// picked this, 4 Dec). The clip lies over its poster frame, which keeps the card's size, and nothing downloads until
+// the card first comes into view. At most two play at once, the most visible first, and none while a note is open.
+// Under reduced motion or the browser's data saver the poster stays, and the note view still plays the clip.
+const FEED_CLIPS = 2;
+const quietClips = () => matchMedia("(prefers-reduced-motion: reduce)").matches || !!navigator.connection?.saveData;
+const clipShown = new Map(); // clip → share of it on screen
+const clipWatch = new IntersectionObserver((es) => {
+  for (const e of es) {
+    if (e.intersectionRatio >= 0.5) clipShown.set(e.target, e.intersectionRatio);
+    else { clipShown.delete(e.target); e.target.pause(); }
+  }
+  feedClips();
+}, { threshold: [0, 0.5, 0.75, 1] });
+function feedClip(n) {
+  if (!n.video?.url || quietClips()) return null;
+  const v = el("video", { class: "c-clip", poster: n.image, playsinline: true, preload: "none", "aria-hidden": "true", tabindex: "-1" });
+  v.dataset.src = n.video.url;
+  v.muted = true; v.loop = true;
+  clipWatch.observe(v);
+  return v;
+}
+function feedClips() {
+  for (const v of clipShown.keys()) if (!v.isConnected) { clipShown.delete(v); clipWatch.unobserve(v); }
+  const play = $("detail").hidden ? [...clipShown].sort((a, b) => b[1] - a[1]).slice(0, FEED_CLIPS).map(([v]) => v) : [];
+  for (const v of clipShown.keys()) {
+    if (!play.includes(v)) { v.pause(); continue; }
+    if (!v.src) v.src = v.dataset.src;
+    v.play().catch(() => {}); // a browser that refuses autoplay keeps the poster
+  }
 }
 
 // HOP-44: one small icon in the corner of a card's picture saying what the note holds (video, audio, PDF, a set of
@@ -631,7 +664,7 @@ function cardFromNote(n) {
   // The display title holds only while the title is as it was when the note opened.
   const display_title = (n.title || "") === (n.title0 ?? "") ? n.display_title ?? null : null;
   return { id: n.id, locked: false, title: n.title, display_title, excerpt: (n.body || n.summary || "").slice(0, 220), format: n.format, created_at: n.created_at,
-    image: n.images?.[0]?.url ?? n.links?.[0]?.thumbnail_url ?? null, host, projects: (n.tags || []).filter((t) => t.kind === "project").map((t) => t.name), pinned: n.pinned, color: n.color };
+    image: n.images?.[0]?.url ?? n.links?.[0]?.thumbnail_url ?? null, video: n.images?.[0]?.video ?? null, host, projects: (n.tags || []).filter((t) => t.kind === "project").map((t) => t.name), pinned: n.pinned, color: n.color };
 }
 
 function setEditorChrome(n) {
@@ -1436,7 +1469,7 @@ async function openNote(id, push = true, from = null) {
     setEditorChrome(null); $("d-meta").textContent = "";
     $("d-colours").hidden = true; $("d-menu").hidden = true;
     $("d-sheet").style.transform = ""; $("d-sheet").style.transition = ""; $("detail").style.backgroundColor = "";
-    $("detail").hidden = false; document.body.style.overflow = "hidden";
+    $("detail").hidden = false; document.body.style.overflow = "hidden"; feedClips();
   };
   // The note's content waits for the expand to finish, so nothing swaps under the moving picture.
   const settled = from && canMorph() ? morph(false, cardParts(from), sheetParts, show).finished.catch(() => {}) : (show(), null);
@@ -1495,7 +1528,7 @@ async function closeDetail() {
   const id = state.note?.id;
   await flushSave();
   const hide = () => {
-    $("detail").hidden = true; document.body.style.overflow = ""; state.note = null;
+    $("detail").hidden = true; document.body.style.overflow = ""; state.note = null; feedClips();
     $("d-colours").hidden = true; $("d-menu").hidden = true;
   };
   // Back into the card it came from, if that card is on the board and in view. A sheet already pulled down
