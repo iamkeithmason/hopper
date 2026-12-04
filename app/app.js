@@ -1067,12 +1067,13 @@ function unreadPage(n, l, desc) {
   return el("div", { class: "p-unread" }, el("span", {}, "Couldn't read this page."), retry, add, file);
 }
 
-function fromPage(n) {
+function fromPage(n, onStage = false) {
   const l = n.links?.[0];
   if (!l) return null;
   const host = l.url.replace(/^https?:\/\/(www\.)?/, "").split("/")[0];
   let media = null;
-  for (const [re, src] of VIDEO) {
+  // On the desktop gallery a video link already plays on the stage.
+  for (const [re, src] of onStage ? [] : VIDEO) {
     const m = l.url.match(re);
     if (m) {
       media = el("div", { class: "embed" }, el("iframe", { src: src(m[1]), title: l.page_title || "Video", loading: "lazy",
@@ -1081,7 +1082,7 @@ function fromPage(n) {
       break;
     }
   }
-  if (!media && l.thumbnail_url && !n.images?.length) {
+  if (!media && !onStage && l.thumbnail_url && !n.images?.length) {
     media = el("a", { href: l.url, target: "_blank", rel: "noopener noreferrer" },
       el("img", { src: l.thumbnail_url, alt: l.page_title || "", referrerpolicy: "no-referrer" }));
   }
@@ -1106,36 +1107,53 @@ function fromPage(n) {
 }
 
 // ---------- desktop gallery (4 Dec 2026) ----------
-// On wide screens a note with pictures opens as a spread: pictures on a stage left of the note, tinted from the
-// picture's measured palette, with a thumbnail strip, zoom and a loupe; notes like it sit on a board under the spread.
+// On wide screens a note with pictures, or a video link, opens as a spread: pictures (or the video's player) on a dark
+// stage left of the note, with a thumbnail strip, zoom and a loupe; notes like it sit on a board under the spread.
 // Keith picked "More like this below, plus a Same look button" from four options (thread "Design a desktop gallery
 // view for notes"). Notes with captured pages keep the one-column view, as do phones and narrow windows.
 const wideView = matchMedia("(min-width: 1000px)");
 const gal = { n: null, imgs: [], i: 0, z: { s: 1, x: 0, y: 0, fit: 1 }, loupe: false, related: [], look: null, mode: "topic" };
 const zoomed = () => gal.z.s > gal.z.fit + 0.001;
-const galleryFor = (n) => wideView.matches && !n.locked && topImages(n).length > 0;
+// A YouTube or Vimeo link plays on the stage when the note has no pictures of its own (Keith, 4 Dec: a video note
+// flashed the spread and then fell back to one column).
+function videoEmbed(n) {
+  const l = n.links?.[0];
+  if (!l || hasPages(n)) return null;
+  for (const [re, src] of VIDEO) { const m = l.url.match(re); if (m) return src(m[1]); }
+  return null;
+}
+const stageVideo = (n) => (topImages(n).length ? null : videoEmbed(n));
+const galleryFor = (n) => wideView.matches && !n.locked && (topImages(n).length > 0 || !!videoEmbed(n));
+// Before the note loads, whether the tapped card will open as a spread: its picture is one of the note's own (a
+// stored picture, not a page screenshot or a link's preview), or it is a video link.
+const SIGNED_OWN = /\/object\/sign\/hopper-images\/(?!shot\/)/;
+const cardSpreads = (c, src) => wideView.matches && !!c && !c.classList.contains("locked") && (!!c.querySelector(".k-video") || SIGNED_OWN.test(src || ""));
 function setGallery(on) {
   $("detail").classList.toggle("gallery", on);
-  $("detail").classList.remove("focus", "has-related");
+  $("detail").classList.remove("focus");
   $("s-focus").setAttribute("aria-pressed", "false");
   $("d-stage").hidden = !on;
-  if (!on) { $("d-related").hidden = true; $("d-more-link").hidden = true; gal.n = null; }
+  // The More like this line keeps its place while the note loads, so the panel doesn't shift when it fills in.
+  $("d-more-link").hidden = !on; $("d-more-link").classList.add("empty");
+  if (!on) { $("d-related").hidden = true; gal.n = null; }
 }
 // While the note loads: the tapped card's picture on the stage, so the expand lands on it.
 function stageSkeleton(src) {
   setGallery(true);
-  gal.imgs = [{ url: src }]; gal.i = 0; $("s-thumbs").replaceChildren();
+  gal.n = null; gal.imgs = [{ url: src }]; gal.i = 0; $("s-thumbs").replaceChildren();
+  $("d-related").hidden = true; $("detail").scrollTop = 0;
   stageShow(0);
 }
 function galleryOpen(n, related) {
   gal.n = n; gal.imgs = topImages(n); gal.related = related || []; gal.look = null; gal.mode = "topic";
+  const emb = stageVideo(n);
+  if (emb) gal.imgs = [{ embed: emb, url: n.links[0].thumbnail_url || "", caption: n.links[0].page_title || "Video" }];
   $("s-thumbs").replaceChildren(...(gal.imgs.length > 1 ? gal.imgs.map((im, k) => el("button", { "aria-label": `Picture ${k + 1}`, onclick: () => stageShow(k) },
     el("img", { src: im.url, alt: "" }))) : []));
   stageShow(0);
   // More like this: the panel's foot says how many, with three little pictures, and the board waits under the spread.
   const has = gal.related.length > 0;
-  $("detail").classList.toggle("has-related", has);
-  $("d-related").hidden = !has; $("d-more-link").hidden = !has;
+  $("d-related").hidden = !has; $("d-more-link").classList.toggle("empty", !has);
   if (has) {
     $("dm-label").textContent = `More like this · ${gal.related.length}`;
     $("dm-peek").replaceChildren(...gal.related.filter((r) => r.image).slice(0, 3).map((r) => el("img", { src: r.image, alt: "" })), " ↓");
@@ -1172,29 +1190,33 @@ $("s-same").addEventListener("click", () => { gal.look = null; showRelated("look
 function stageShow(i) {
   const view = $("s-view"), n = gal.imgs.length;
   gal.i = (i + n) % n; const im = gal.imgs[gal.i];
-  view.querySelector("video")?.remove();
-  const img = $("s-img"), video = im.video?.url ? clip(im) : null;
+  view.querySelector("video, iframe")?.remove();
+  const img = $("s-img");
+  const video = im.embed ? el("iframe", { src: im.embed, title: im.caption || "Video",
+      allow: "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share",
+      allowfullscreen: true, referrerpolicy: "strict-origin-when-cross-origin" })
+    : im.video?.url ? clip(im) : null;
   view.classList.toggle("is-video", !!video);
-  img.hidden = !!video;
-  if (video) view.prepend(video); else { img.removeAttribute("width"); img.removeAttribute("height"); img.src = im.url; }
+  img.hidden = !!video || !im.url;
+  // The same file under a fresh signature is left alone, so the loading view's picture doesn't blink.
+  const same = (u) => (u || "").split("?")[0];
+  if (video) view.prepend(video); else if (im.url && same(img.src) !== same(im.url)) { img.removeAttribute("width"); img.removeAttribute("height"); img.src = im.url; }
   $("s-zoom").hidden = !!video;
   $("s-count").textContent = `${gal.i + 1} of ${n}`; $("s-count").hidden = n < 2;
   $("s-prev").hidden = $("s-next").hidden = n < 2;
   [...$("s-thumbs").children].forEach((b, k) => b.setAttribute("aria-current", String(k === gal.i)));
-  // The ground takes the picture's main colour, mixed well into the dark; the swatches copy their hex code.
+  // The stage stays one dark ground for every picture (Keith, 4 Dec); the swatches copy their hex code.
   const sw = im.swatches || [];
-  $("d-stage").classList.toggle("tinted", !!sw.length);
-  if (sw.length) $("d-stage").style.setProperty("--stage-tint", sw[0].hex); else $("d-stage").style.removeProperty("--stage-tint");
   $("s-swatches").replaceChildren(...sw.map((c) => el("button", { style: `background:${c.hex}`, title: `Copy ${c.hex}`, "aria-label": `Copy colour ${c.hex}`,
     onclick: async () => { try { await navigator.clipboard.writeText(c.hex); toast(`Copied ${c.hex}`); } catch { toast(c.hex); } } })));
   $("s-look").hidden = !sw.length || !gal.n;
-  $("s-loupe").style.backgroundImage = video ? "" : `url("${im.url}")`;
-  $("s-map").querySelector("img").src = im.url;
+  $("s-loupe").style.backgroundImage = video || !im.url ? "" : `url("${im.url}")`;
+  if (im.url) $("s-map").querySelector("img").src = im.url;
   // Picture actions for Keith's own pictures (Replace, Remove, Add image) sit at the top of the panel.
   const acts = $("s-acts");
-  if (acts && gal.n) acts.replaceChildren(...[imageActions(gal.n, im), addImageButton(gal.n)].filter(Boolean));
+  if (acts && gal.n) acts.replaceChildren(...[imageActions(gal.n, im), im.embed ? null : addImageButton(gal.n)].filter(Boolean));
   gal.loupe && setLoupe(false);
-  if (video) return;
+  if (video || !im.url) return;
   const fitNow = () => { if (gal.imgs[gal.i] === im) zoomFit(false); };
   if (img.complete && img.naturalWidth) fitNow(); else img.onload = fitNow;
 }
@@ -1235,13 +1257,15 @@ function zoomAt(s, cx, cy, glide) {
 const zoomCentre = (f) => { const r = $("s-view").getBoundingClientRect(); zoomAt(gal.z.s * f, r.width / 2, r.height / 2, true); };
 function setLoupe(on) {
   gal.loupe = on; $("s-loupe-btn").setAttribute("aria-pressed", String(on));
-  $("s-view").classList.toggle("looping", on); if (!on) $("s-loupe").classList.remove("on");
+  $("s-view").classList.toggle("looping", on); if (!on) { $("s-loupe").classList.remove("on"); $("s-view").classList.remove("lens"); }
 }
 function moveLoupe(e) {
   const img = $("s-img"), r = $("s-view").getBoundingClientRect(), z = gal.z;
   const x = e.clientX - r.left, y = e.clientY - r.top, L = Math.max(3 * z.s, 1.5), R = 120;
-  const inside = x > z.x && y > z.y && x < z.x + img.naturalWidth * z.s && y < z.y + img.naturalHeight * z.s;
-  $("s-loupe").classList.toggle("on", inside); if (!inside) return;
+  // Only over the picture itself: over the controls, or the dark round it, the pointer shows as usual.
+  const inside = x > z.x && y > z.y && x < z.x + img.naturalWidth * z.s && y < z.y + img.naturalHeight * z.s
+    && !e.target.closest?.("button, .s-zoom, .s-look, .s-thumbs");
+  $("s-loupe").classList.toggle("on", inside); $("s-view").classList.toggle("lens", inside); if (!inside) return;
   Object.assign($("s-loupe").style, { left: `${x}px`, top: `${y}px`, backgroundSize: `${img.naturalWidth * L}px ${img.naturalHeight * L}px`,
     backgroundPosition: `${R - ((x - z.x) / z.s) * L}px ${R - ((y - z.y) / z.s) * L}px` });
 }
@@ -1331,8 +1355,9 @@ const sheetParts = () => ({ box: $("d-sheet"), hero: $("d-stage").hidden ? $("d-
 // expand lands on it), then skeleton lines for the title and text.
 function detailSkeleton(from) {
   const src = from?.querySelector(".c-media img")?.src;
-  // Desktop gallery: the picture goes on the stage, and the panel shows the skeleton lines.
-  if (src && wideView.matches) { stageSkeleton(src); return [el("div", { class: "d-skel", "aria-hidden": "true" },
+  // Desktop gallery: when the card will open as a spread, its picture goes on the stage and the panel shows the
+  // skeleton lines, so the loading view already has the spread's layout.
+  if (cardSpreads(from, src)) { stageSkeleton(src); return [el("div", { class: "d-skel", "aria-hidden": "true" },
     el("div", { class: "sk-line title" }), el("div", { class: "sk-line" }), el("div", { class: "sk-line" }), el("div", { class: "sk-line short" }))]; }
   setGallery(false);
   return [
@@ -1345,11 +1370,13 @@ function detailSkeleton(from) {
 async function openNote(id, push = true, from = null) {
   if (push) { history.pushState({ note: id }, "", `/n/${id}`); track("note_open", { note_id: id }); } // HOP-63: a tap on a card
   // A card inside the note view (Related) opens in place; only a card on the board expands.
+  // The tapped card still says what the loading view should look like (a spread or one column).
+  const peek = from;
   if (from && (from.closest("#detail") || !$("detail").hidden)) from = null;
   const body = $("d-body");
   const show = () => {
     state.note = null; pending = {};
-    body.replaceChildren(...detailSkeleton(from));
+    body.replaceChildren(...detailSkeleton(peek));
     setEditorChrome(null); $("d-meta").textContent = "";
     $("d-colours").hidden = true; $("d-menu").hidden = true;
     $("d-sheet").style.transform = ""; $("d-sheet").style.transition = ""; $("detail").style.backgroundColor = "";
@@ -1398,7 +1425,7 @@ async function openNote(id, push = true, from = null) {
       // Captured pages after Keith's own note: each is long, and his title, tags and why-saved line come first.
       ...capturedPages(n),
       otherImages(n),
-      fromPage(n),
+      fromPage(n, spread && !!stageVideo(n)),
       !spread && related?.length ? el("h3", {}, "Related in your Hopper") : null,
       !spread && related?.length ? el("div", { class: "related" }, related.map(card)) : null,
     ].filter(Boolean));
