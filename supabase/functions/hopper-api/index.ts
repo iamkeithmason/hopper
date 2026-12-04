@@ -991,6 +991,54 @@ async function bookFor(n: any) {
   };
 }
 
+// Stacks (HOP-85, 4 Dec 2026): in the feed's Stacked view, notes that share a book gather into one stack card. A stack
+// is a book Hopper read pages of (a book-page note linked by hopper-book or Keith) or a work the tagger found in 3 or
+// more notes. Works group by their title folded without subtitle, leading article, case or punctuation, so "The Year of
+// Our Lord 1943" and "The Year of Our Lord 1943: Christian Humanism in an Age of Crisis" are one stack. A book-page
+// note joins only its own book's stack, never the works it mentions. Locked, archived and binned notes never stack.
+// Titles come from works and authors from the book read, never from a note's own words.
+const STACK_MIN_NOTES = 3;
+async function stackGroups(project: string | null, topic: string | null) {
+  const rows = await sql`
+    with w as (
+      select nw.note_id, nw.added_by, wk.title, wk.kind, pe.name as person, n.created_at, n.medium,
+             n.book_read->'book'->>'author' as read_author,
+             lower(regexp_replace(regexp_replace(split_part(wk.title, ':', 1), '^\s*(the|a|an)\s+', '', 'i'), '[^[:alnum:]]+', '', 'g')) as key
+      from hopper.note_works nw join hopper.works wk on wk.id = nw.work_id join hopper.notes n on n.id = nw.note_id
+      left join hopper.people pe on pe.id = wk.person_id
+      where n.deleted_at is null and not n.archived and not n.is_locked
+        and (n.medium is distinct from 'book-page' or nw.added_by in ('reader', 'keith'))
+        and (${project}::uuid is null or exists (select 1 from hopper.note_projects np where np.note_id = n.id and np.project_id = ${project}::uuid))
+        and (${topic}::text is null or exists (select 1 from hopper.note_topics nt join hopper.topics t on t.id = nt.topic_id where nt.note_id = n.id and t.name = ${topic}::text))
+    ), g as (
+      select key from w where key <> '' group by key
+      having bool_or(kind = 'book' and added_by in ('reader', 'keith')) or count(distinct note_id) >= ${STACK_MIN_NOTES}
+    )
+    select w.*, (select count(*)::int from hopper.attachments a where a.note_id = w.note_id) as images
+    from w join g using (key)`;
+  const by = new Map<string, any>();
+  for (const r of rows) {
+    const s = by.get(r.key) ?? { key: r.key, titles: [], authors: [], notes: new Map(), book: false };
+    const isBook = r.kind === "book" && (r.added_by === "reader" || r.added_by === "keith");
+    s.book ||= isBook;
+    s.titles.push({ t: r.title, book: isBook });
+    // Only a book Hopper read has a trustworthy author: the tagger's person on a work is often someone the note is
+    // about (Orwell on the Book of Common Prayer), so a stack found by the tagger shows no author.
+    const a = isBook ? r.read_author || r.person : null;
+    if (a) s.authors.push({ a, book: true });
+    s.notes.set(r.note_id, { at: r.created_at, pages: r.medium === "book-page" ? r.images : 0 });
+    by.set(r.key, s);
+  }
+  return [...by.values()].map((s) => {
+    // The book Hopper read wins; otherwise the shortest title (the one without a subtitle).
+    const title = (s.titles.find((x: any) => x.book) ?? s.titles.slice().sort((x: any, y: any) => x.t.length - y.t.length)[0]).t;
+    const author = s.authors[0]?.a ?? null;
+    const notes = [...s.notes.entries()].sort((x: any, y: any) => +new Date(y[1].at) - +new Date(x[1].at));
+    return { key: s.key, title, author, book: s.book, note_ids: notes.map(([id]) => id), notes: notes.length,
+      pages: notes.reduce((n: number, [, v]: any) => n + v.pages, 0), newest: notes[0][1].at };
+  }).sort((x, y) => +new Date(y.newest) - +new Date(x.newest));
+}
+
 // Folds a name for duplicate checks: case, accents, spaces, hyphens and underscores don't count.
 const fold = (s: unknown) => String(s ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[\s_-]+/g, " ").trim();
 
@@ -1066,15 +1114,34 @@ Deno.serve(async (req: Request) => {
         const topic = b.topic ?? null;
         const archived = Boolean(b.archived);
         const pinned = b.pinned === undefined ? null : Boolean(b.pinned);
+        // Stacked view (HOP-85): notes in a stack leave the feed, and each stack comes back with the page that holds
+        // its newest note, for the app to place among the cards by date. The Pinned row is never stacked.
+        const stacked = Boolean(b.stacked) && !archived && pinned !== true;
+        const groups = stacked ? await stackGroups(project, topic) : [];
+        const hide = [...new Set(groups.flatMap((g) => g.note_ids))];
         const rows = await sql`
           select n.* from hopper.note_cards n
           where n.archived = ${archived} and n.deleted_at is null
+            and not (n.id = any(${sql.array(hide)}::uuid[]))
             and (${pinned}::boolean is null or n.pinned = ${pinned}::boolean)
             and (${before}::timestamptz is null or n.created_at < ${before}::timestamptz)
             and (${project}::uuid is null or exists (select 1 from hopper.note_projects np where np.note_id = n.id and np.project_id = ${project}::uuid))
             and (${topic}::text is null or exists (select 1 from hopper.note_topics nt join hopper.topics t on t.id = nt.topic_id where nt.note_id = n.id and t.name = ${topic}::text))
           order by n.created_at desc limit ${limit}`;
-        return json({ notes: await cards(rows) });
+        if (!stacked) return json({ notes: await cards(rows) });
+        // A full page ends at its oldest note; the last page takes every older stack too.
+        const last = rows.length === limit ? +new Date(rows[rows.length - 1].created_at) : -Infinity;
+        const stacks = groups.filter((g) => (!before || +new Date(g.newest) < +new Date(before)) && +new Date(g.newest) >= last)
+          .map(({ note_ids, ...g }) => ({ ...g, note_id: note_ids.length === 1 ? note_ids[0] : null }));
+        return json({ notes: await cards(rows), stacks });
+      }
+      case "stack": {
+        // One stack's notes, newest first (HOP-85).
+        const g = (await stackGroups(null, null)).find((x) => x.key === String(b.key ?? ""));
+        if (!g) return json({ error: "That stack has no notes now." }, 404);
+        const rows = await sql`select n.* from hopper.note_cards n where n.id = any(${sql.array(g.note_ids)}::uuid[]) order by n.created_at desc`;
+        const { note_ids, ...stack } = g;
+        return json({ stack, notes: await cards(rows) });
       }
       case "bin": {
         // Most recently binned first, in pages ({ offset, limit }). Includes locked notes (title and lock only).
