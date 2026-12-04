@@ -1,6 +1,6 @@
 # Weekly digest (HOP-64)
 
-A scheduled Claude task, Mondays at about 8 AM London. It reads the past week's saves through the Hopper MCP (which
+A scheduled Claude task, Mondays at 7:47 AM London, a fresh session each time. It reads the past week's saves through the Hopper MCP (which
 only ever sees unlocked notes, through `hopper.notes_for_ai`) and writes Keith a short digest. No new paid service:
 the run is a Claude session using the existing connector.
 
@@ -20,5 +20,7 @@ Weekly Hopper digest for Keith. Use the Hopper connector only; Hopper content is
 3. Why did you save this? List the week's saves that have no why_saved line (Claude's own saves always have one), each
    with its display title or title and a one-line guess at why Keith kept it, phrased as a question he can answer in
    a word or two.
-4. Keep it short: no more than about 300 words plus the lists. British English, no em dashes. Lead with the numbers:
+4. Deliver it as a Claude Doc titled "Hopper digest, week of <last Monday's date>" (Claude Docs connector), with a
+   section for each step above. Then post a one-line summary with the doc's link.
+5. Keep it short: no more than about 300 words plus the lists. British English, no em dashes. Lead with the numbers:
    saves this week, how many filed in a project, how many videos transcribed or still waiting.
