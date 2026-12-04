@@ -188,7 +188,8 @@ function renderPills() {
     holdToPin(b, p);
     return b;
   };
-  nav.append(pill("All", null), ...state.projects.map(projectPill), el("button", { onclick: openProjects }, "All projects →"));
+  nav.append(pill("All", null), ...state.projects.map(projectPill), el("button", { onclick: openProjects }, "All projects →"),
+    el("button", { onclick: openNewProject }, "+ New project"));
   renderBar();
 }
 
@@ -246,9 +247,68 @@ function openProjects() {
   track("sheet");
   $("menu").hidden = true;
   const g = $("projects-grid"); g.replaceChildren();
-  for (const p of state.projects) g.append(el("button", { onclick: () => { track("sheet_pick", { project_id: p.id }); closeOverlay("projects-sheet"); setArchived(false); pickProject(p.id); } }, el("b", {}, p.name), el("span", { class: "muted" }, `${p.notes} notes · ${fmtDate(p.last_activity)}`)));
+  for (const p of state.projects) g.append(el("button", { onclick: () => { track("sheet_pick", { project_id: p.id }); closeOverlay("projects-sheet"); setArchived(false); pickProject(p.id); } }, el("b", {}, p.name), el("span", { class: "muted" }, p.notes ? `${p.notes} notes · ${fmtDate(p.last_activity)}` : "No notes yet")));
   $("projects-sheet").hidden = false;
 }
+
+// HOP-84: make a project from the app. The description is required: Hopper's filing reads it to decide what belongs.
+// Once it exists, Hopper offers the existing notes closest to it in meaning (never locked ones); Keith ticks the ones
+// to file there, and each is filed as his own choice, through the tag action.
+function openNewProject() {
+  $("menu").hidden = true;
+  closeOverlay("projects-sheet");
+  state.newProject = null;
+  $("np-head").textContent = "New project";
+  $("np-name").value = ""; $("np-desc").value = "";
+  $("np-fields").hidden = false; $("np-picks").hidden = true;
+  $("np-cancel").textContent = "Cancel"; $("np-go").textContent = "Create"; $("np-go").disabled = false;
+  $("new-project").hidden = false;
+  $("np-name").focus();
+}
+
+async function createProject() {
+  const name = $("np-name").value.trim(), description = $("np-desc").value.trim();
+  if (!name || !description) { toast(name ? "Add a line on what belongs in it" : "Give it a name"); return; }
+  $("np-go").disabled = true; $("np-go").textContent = "Creating…";
+  try {
+    const { project, suggestions } = await api({ action: "create_project", name, description });
+    state.newProject = project;
+    await loadProjects();
+    if (!suggestions.length) { closeOverlay("new-project"); toast(`Made ${project.name}. No existing notes look close yet.`); pickProject(project.id); return; }
+    $("np-head").textContent = project.name;
+    $("np-fields").hidden = true; $("np-picks").hidden = false;
+    $("np-intro").textContent = `These ${suggestions.length === 1 ? "note looks" : `${suggestions.length} notes look`} like ${suggestions.length === 1 ? "it belongs" : "they belong"} here. Tick the ones to add.`;
+    $("np-list").replaceChildren(...suggestions.map((n) => el("label", {},
+      el("input", { type: "checkbox", value: n.id, onchange: countPicks }),
+      el("span", {}, el("b", {}, n.title), n.summary ? el("span", { class: "muted" }, n.summary) : null))).filter(Boolean));
+    $("np-cancel").textContent = "Skip";
+    countPicks();
+  } catch (e) { toast(e.message); $("np-go").textContent = "Create"; }
+  finally { $("np-go").disabled = false; }
+}
+
+function countPicks() {
+  const n = $("np-list").querySelectorAll("input:checked").length;
+  $("np-go").textContent = n ? `Add ${n} note${n === 1 ? "" : "s"}` : "Done";
+}
+
+async function fileNewProjectPicks() {
+  const p = state.newProject;
+  const ids = [...$("np-list").querySelectorAll("input:checked")].map((i) => i.value);
+  $("np-go").disabled = true;
+  let filed = 0;
+  for (const id of ids) {
+    try { await api({ action: "tag", id, kind: "project", op: "add", name: p.name }); filed++; } catch { /* counted below */ }
+  }
+  closeOverlay("new-project");
+  if (ids.length) toast(filed === ids.length ? `Added ${filed} note${filed === 1 ? "" : "s"} to ${p.name}` : `Added ${filed} of ${ids.length}; try the rest from each note`);
+  await loadProjects();
+  setView(null); pickProject(p.id);
+}
+
+$("np-form").addEventListener("submit", (e) => { e.preventDefault(); if (state.newProject) fileNewProjectPicks(); else createProject(); });
+// Skipping the suggestions still opens the new project.
+$("np-cancel").addEventListener("click", () => { if (state.newProject) { setView(null); pickProject(state.newProject.id); } });
 
 // Special views replace the feed: "archived" or "bin" (null for the normal feed).
 function setView(view) {
@@ -1608,7 +1668,8 @@ function renderNav() {
   };
   const projs = state.projects.filter((p) => match(p.name)).slice().reverse();
   const all = match("All notes") ? row("All notes", "folder", normal && !state.project && !state.q, () => { closeNav(); setView(null); pickProject(null); }) : null;
-  if (projs.length || all) kids.push(group("Projects · hold one to pin it"), ...projs.map(projectRow), all);
+  const make = match("New project") ? row("New project", "plus", false, () => { closeNav(); openNewProject(); }) : null;
+  if (projs.length || all || make) kids.push(group("Projects · hold one to pin it"), make, ...projs.map(projectRow), all);
   if (!fl && normal && state.project && state.topics.length) {
     const chip = (label, name) => el("button", { type: "button", class: state.topic === name ? "on" : "",
       onclick: () => { track("topic", { project_id: state.project, topic: name }); closeNav(); leaveSearch(); state.topic = name; pickTopic(); } }, label);
