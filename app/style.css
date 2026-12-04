@@ -191,9 +191,9 @@ main { padding: var(--space-6) var(--space-8) var(--space-40); }
 
 /* detail */
 .detail h1 { font-size: var(--fs-title); line-height: var(--lh-title); margin: var(--space-6) 0 var(--space-10); }
-.detail .d-images img { width: 100%; border-radius: var(--radius-md); margin-bottom: var(--space-8); }
+.detail .d-images img, .detail .d-images video { width: 100%; border-radius: var(--radius-md); margin-bottom: var(--space-8); }
 .detail a.d-images { display: block; }
-.detail .d-img { margin: 0 0 var(--space-8); } .detail .d-img img { margin-bottom: var(--space-2); }
+.detail .d-img { margin: 0 0 var(--space-8); } .detail .d-img img, .detail .d-img video { margin-bottom: var(--space-2); }
 .img-acts { display: flex; gap: var(--space-14); margin: 0 0 var(--space-6); }
 .img-acts .p-act { background: none; border: 0; padding: var(--space-6) 0; color: var(--mid); font: inherit; font-size: var(--fs-label); line-height: var(--lh-label); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .img-acts .p-act:disabled { opacity: 0.6; cursor: default; }

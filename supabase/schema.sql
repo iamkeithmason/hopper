@@ -104,6 +104,9 @@ create table hopper.attachments (
   moves text[] not null default '{}'::text[],  -- visual moves from hopper.moves, set by hopper-design
   content_sha256 text,                    -- sha256 of the stored bytes: the same picture is kept once per note
   book_read jsonb,                        -- book pages: page label, running head, chapter, highlights, clues (hopper-book)
+  video_path text,                        -- a post's video or GIF, stored beside this image (its poster frame)
+  video_ms integer,                       -- the clip's length
+  video_loops boolean not null default false,  -- a GIF (a silent MP4 that loops)
   constraint attachments_pkey primary key (id),
   constraint attachments_image_role_check check (image_role in ('first-screen-1440','first-screen-390','full-page','figure','motion-strip','page-tile')),
   constraint attachments_note_id_original_file_key unique (note_id, original_file)
