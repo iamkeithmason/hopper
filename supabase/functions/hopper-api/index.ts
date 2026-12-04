@@ -188,6 +188,64 @@ async function keepPicture(noteId: string, p: Picture) {
   return rows.length > 0;
 }
 
+// X (Twitter) posts: the page's preview carries only the first picture, so a post with several images lost the rest.
+// X's own embed service (the one embedded posts on other sites use; free, no sign-in) gives the post's text and every
+// photo. Videos and GIFs keep their preview on the link as before; only photos become the note's images (four at most).
+const X_STATUS = /^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/[^/]+\/status(?:es)?\/(\d+)/i;
+type XPost = { text?: string; author?: string; photos: string[] };
+async function xPost(url: string): Promise<XPost | null> {
+  const id = url.match(X_STATUS)?.[1];
+  if (!id) return null;
+  try {
+    const token = ((Number(id) / 1e15) * Math.PI).toString(36).replace(/(0+|\.)/g, "");
+    const r = await fetch(`https://cdn.syndication.twimg.com/tweet-result?id=${id}&lang=en&token=${token}`,
+      { signal: AbortSignal.timeout(6000), headers: { "user-agent": UA } });
+    if (!r.ok) { await r.body?.cancel(); return null; }
+    const j = await r.json();
+    const media: any[] = Array.isArray(j.mediaDetails) ? j.mediaDetails : [];
+    const photos = media.filter((m) => m?.type === "photo" && typeof m.media_url_https === "string")
+      .map((m) => xPhoto(m.media_url_https)).filter((u): u is string => Boolean(u)).slice(0, 4);
+    if (!photos.length && Array.isArray(j.photos)) {
+      for (const ph of j.photos.slice(0, 4)) { const u = typeof ph?.url === "string" ? xPhoto(ph.url) : null; if (u) photos.push(u); }
+    }
+    const text = typeof j.text === "string" ? decode(j.text.replace(/\s*https:\/\/t\.co\/\w+$/, "")) : undefined;
+    const author = j.user?.name && j.user?.screen_name ? `${j.user.name} (@${j.user.screen_name})` : undefined;
+    return { text: text || undefined, author, photos };
+  } catch (_) { return null; }
+}
+// pbs.twimg.com/media/ABC.jpg becomes pbs.twimg.com/media/ABC?format=jpg&name=large (up to 2048 px, the size X shows).
+function xPhoto(u: string): string | null {
+  const m = u.match(/^https:\/\/pbs\.twimg\.com\/media\/([\w-]+)(?:\.(jpg|jpeg|png|webp))?/i);
+  if (!m) return null;
+  const fmt = (m[2] ?? new URL(u).searchParams.get("format") ?? "jpg").toLowerCase().replace("jpeg", "jpg");
+  return `https://pbs.twimg.com/media/${m[1]}?format=${fmt}&name=large`;
+}
+
+// Keep a post's pictures as the note's images, in the post's order. Skipped when the note has images that came from
+// elsewhere (shared files win, as in keepPicture); safe to run again, since each address is the attachment's
+// original_file and bytes already on the note are not stored twice. Returns how many were added.
+async function keepPictures(noteId: string, srcs: string[], referer: string) {
+  const own = await sql`select original_file from hopper.attachments where note_id = ${noteId}`;
+  if (own.some((a: any) => !srcs.includes(a.original_file))) return 0;
+  let added = 0;
+  for (const [i, src] of srcs.entries()) {
+    if (own.some((a: any) => a.original_file === src)) continue;
+    const p = await fetchPicture(src, referer);
+    if (!p) continue;
+    const hash = await bytesHash(p.bytes);
+    if (await sameOnNote(noteId, hash)) continue;
+    const path = `link/${noteId}/x${i}.${IMAGE_TYPES[p.mime]}`;
+    const { error } = await storage.upload(path, p.bytes, { contentType: p.mime, upsert: true });
+    if (error) continue;
+    const size = pictureSize(p.bytes);
+    const rows = await sql`insert into hopper.attachments (note_id, original_file, storage_path, mime, width, height, content_sha256)
+              values (${noteId}, ${src}, ${path}, ${p.mime}, ${size?.width ?? null}, ${size?.height ?? null}, ${hash})
+              on conflict (note_id, original_file) do nothing returning id`;
+    added += rows.length;
+  }
+  return added;
+}
+
 type PageMeta = { url: string; title?: string; text?: string; image?: string; ok: boolean; kind?: string; provider?: string; media_id?: string; picture?: Picture; status?: number };
 
 // HOP-50: tracking parameters say nothing about the page, and some sites refuse odd query strings, so they are
@@ -290,6 +348,14 @@ async function linkify(id: string, anySite = false): Promise<{ ok: boolean; link
     [link] = await sql`insert into hopper.note_links (note_id, url) values (${id}, ${url}) on conflict (note_id, url) do update set url = excluded.url returning id, url, page_title`;
   }
   const m = await pageMeta(url);
+  const x = await xPost(url);
+  if (x) {
+    // The post's whole text (the preview's can be cut short) and its first photo as the link's picture.
+    m.text = x.text ?? m.text;
+    if (x.photos[0]) m.image = x.photos[0];
+    m.ok = m.ok || Boolean(x.text || x.photos.length);
+    if (!m.title && x.author) m.title = `${x.author} on X`;
+  }
   await sql`update hopper.note_links set
       page_title = coalesce(${m.title ?? null}::text, page_title),
       page_text = coalesce(${m.text ?? null}::text, page_text),
@@ -305,6 +371,11 @@ async function linkify(id: string, anySite = false): Promise<{ ok: boolean; link
       summary = coalesce(summary, left(${m.text ?? null}::text, 220)),
       format = case when ${Boolean(fromBody || fromWhy)}::boolean then coalesce(format, 'bookmark') else format end
     where id = ${id}`;
+  // An X post's photos, all of them, become the note's images (the tagger and the design read look again).
+  if (x?.photos.length && await keepPictures(id, x.photos, url) > 0) {
+    await sql`update hopper.notes set tagged_at = null where id = ${id} and not is_locked`;
+    return { ok: m.ok, linkId: link.id, url };
+  }
   // A picture behind the link becomes the note's own image. Best-effort: the bookmark stands either way.
   let pic: Picture | null = m.picture ?? null;
   if (!pic && m.image && (anySite || pictureSite(url, m.url))) {
