@@ -31,6 +31,9 @@ import { decodeBase64 } from "jsr:@std/encoding@1/base64";
 // Book pages (3 Dec 2026): "capture" takes book_page (Keith's Book page switch: medium 'book-page', stated); "note"
 // returns book (what hopper-book found, and the other notes from the same book) and each image's transcribed text;
 // "book" { id, answer: "yes" | "no" | "set" | "not_pages", candidate?, title?, author? } is Keith's answer to it.
+// Desktop gallery (4 Dec 2026): "note" gives each image its swatches (the measured palette, largest share first), and
+// "same_look" { id, image_id? } returns the notes whose pictures look most like it: palette closeness, then shared
+// aesthetic tags and visual moves. Measured numbers only, no model call.
 
 const URL_ = Deno.env.get("SUPABASE_URL")!;
 const ANON = Deno.env.get("SUPABASE_ANON_KEY")!;
@@ -885,6 +888,42 @@ function withShares(d: any) {
   return (d.palette ?? []).map((p: any) => ({ ...p, share: p.share ?? share.get(String(p.hex).toLowerCase()) ?? null }));
 }
 
+// A picture's measured palette for the gallery's swatches: up to five colours, largest share first.
+function swatchesOf(d: any) {
+  const p = d?.measured?.palette;
+  if (!Array.isArray(p) || !p.length) return null;
+  return [...p].sort((x: any, y: any) => (y.share ?? 0) - (x.share ?? 0)).slice(0, 5)
+    .map((c: any) => ({ hex: String(c.hex).toLowerCase(), share: c.share ?? null }));
+}
+
+// Same look (desktop gallery): how alike two measured palettes are, 0 to 1. Each colour of the first finds its nearest
+// in the second in CIELAB, weighted by the share it covers, both ways round; overall lightness counts a little too.
+function hexLab(h: string) {
+  const v = parseInt(h.replace("#", ""), 16), lin = (c: number) => (c /= 255) <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  const [r, g, b] = [lin((v >> 16) & 255), lin((v >> 8) & 255), lin(v & 255)];
+  const f = (t: number) => t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116;
+  const x = f((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047), y = f(0.2126 * r + 0.7152 * g + 0.0722 * b), z = f((0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883);
+  return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+}
+function lookScore(a: any, b: any) {
+  const pa = (a?.palette ?? []).map((c: any) => ({ lab: hexLab(c.hex), w: +c.share || 0 }));
+  const pb = (b?.palette ?? []).map((c: any) => ({ lab: hexLab(c.hex), w: +c.share || 0 }));
+  if (!pa.length || !pb.length) return 0;
+  const near = (from: any[], to: any[]) => {
+    const tot = from.reduce((s, c) => s + c.w, 0) || 1;
+    return from.reduce((s, c) => s + c.w * Math.min(...to.map((t) => Math.hypot(c.lab[0] - t.lab[0], c.lab[1] - t.lab[1], c.lab[2] - t.lab[2]))), 0) / tot;
+  };
+  const d = (near(pa, pb) + near(pb, pa)) / 2;            // average ΔE; about 10 reads as close, 40 as unrelated
+  const light = Math.abs((a.lightness ?? 50) - (b.lightness ?? 50)) / 100;
+  return Math.max(0, 1 - d / 45) - 0.2 * light;
+}
+// Shared tags as a share of the smaller set, 0 to 1.
+function overlap(a: string[] | null, b: string[] | null) {
+  if (!a?.length || !b?.length) return 0;
+  const s = new Set(a);
+  return b.filter((x) => s.has(x)).length / Math.min(a.length, b.length);
+}
+
 // The page read (hopper-design, on the page's link) as the note page shows it. Older hand-written layout reads have no v.
 function pageReadFor(r: any) {
   if (!r?.v) return null;
@@ -1137,11 +1176,39 @@ Deno.serve(async (req: Request) => {
               width_at_1440: a.rendered_width_at_1440 ?? null, caption_on_page: a.caption_on_page ?? null,
               text: a.text_in_image ?? null, page_label: a.book_read?.page_label || null, highlights: a.book_read?.highlights ?? [],
               // A clip from a post: the image is its poster frame, and the clip plays in its place.
-              video: a.video_path ? { url: urls[a.video_path] ?? null, ms: a.video_ms ?? null, loops: !!a.video_loops } : null })),
+              video: a.video_path ? { url: urls[a.video_path] ?? null, ms: a.video_ms ?? null, loops: !!a.video_loops } : null,
+              swatches: swatchesOf(a.design_read) })),
             book: await bookFor(n),
           },
           related: await cards(related),
         });
+      }
+      case "same_look": {
+        // Desktop gallery: notes whose pictures look like this one. Every unlocked note with a measured palette is a
+        // candidate (a few hundred); each is scored on its closest picture, in JavaScript, on measured numbers only.
+        const [n] = await sql`select id, aesthetics from hopper.notes where id = ${b.id} and not is_locked and deleted_at is null`;
+        if (!n) return json({ error: "not found" }, 404);
+        const mine = await sql`select id, design_read->'measured' as m, moves from hopper.attachments
+                               where note_id = ${n.id} and design_read->'measured'->'palette' is not null
+                               order by (id = ${b.image_id ?? null}::uuid) desc nulls last, (image_role is null) desc limit 1`;
+        if (!mine.length) return json({ notes: [], reason: "no_palette" });
+        const src = mine[0];
+        const others = await sql`
+          select a.note_id, a.design_read->'measured' as m, a.moves, o.aesthetics
+          from hopper.attachments a join hopper.notes o on o.id = a.note_id
+          where a.note_id <> ${n.id} and not o.is_locked and o.deleted_at is null
+            and a.design_read->'measured'->'palette' is not null and a.image_role is distinct from 'page-tile'`;
+        const best = new Map<string, number>();
+        for (const o of others) {
+          const score = lookScore(src.m, o.m) + 0.35 * overlap(n.aesthetics, o.aesthetics) + 0.1 * overlap(src.moves, o.moves);
+          if (score > (best.get(o.note_id) ?? -1)) best.set(o.note_id, score);
+        }
+        const top = [...best].sort((x, y) => y[1] - x[1]).slice(0, 24);
+        if (!top.length) return json({ notes: [] });
+        const rows = await sql`select * from hopper.note_cards where id = any(${sql.array(top.map((t) => t[0]))}::uuid[])`;
+        const order = new Map(top.map((t, i) => [t[0], i]));
+        rows.sort((x: any, y: any) => order.get(x.id)! - order.get(y.id)!);
+        return json({ notes: await cards(rows) });
       }
       case "update": {
         // Title, body, why-saved line, format, colour, pin and archive. Locked and binned notes can't be edited here.

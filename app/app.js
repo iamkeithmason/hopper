@@ -1105,6 +1105,203 @@ function fromPage(n) {
       summaryOnce(x)]));
 }
 
+// ---------- desktop gallery (4 Dec 2026) ----------
+// On wide screens a note with pictures opens as a spread: pictures on a stage left of the note, tinted from the
+// picture's measured palette, with a thumbnail strip, zoom and a loupe; notes like it sit on a board under the spread.
+// Keith picked "More like this below, plus a Same look button" from four options (thread "Design a desktop gallery
+// view for notes"). Notes with captured pages keep the one-column view, as do phones and narrow windows.
+const wideView = matchMedia("(min-width: 1000px)");
+const gal = { n: null, imgs: [], i: 0, z: { s: 1, x: 0, y: 0, fit: 1 }, loupe: false, related: [], look: null, mode: "topic" };
+const zoomed = () => gal.z.s > gal.z.fit + 0.001;
+const galleryFor = (n) => wideView.matches && !n.locked && topImages(n).length > 0;
+function setGallery(on) {
+  $("detail").classList.toggle("gallery", on);
+  $("detail").classList.remove("focus", "has-related");
+  $("s-focus").setAttribute("aria-pressed", "false");
+  $("d-stage").hidden = !on;
+  if (!on) { $("d-related").hidden = true; $("d-more-link").hidden = true; gal.n = null; }
+}
+// While the note loads: the tapped card's picture on the stage, so the expand lands on it.
+function stageSkeleton(src) {
+  setGallery(true);
+  gal.imgs = [{ url: src }]; gal.i = 0; $("s-thumbs").replaceChildren();
+  stageShow(0);
+}
+function galleryOpen(n, related) {
+  gal.n = n; gal.imgs = topImages(n); gal.related = related || []; gal.look = null; gal.mode = "topic";
+  $("s-thumbs").replaceChildren(...(gal.imgs.length > 1 ? gal.imgs.map((im, k) => el("button", { "aria-label": `Picture ${k + 1}`, onclick: () => stageShow(k) },
+    el("img", { src: im.url, alt: "" }))) : []));
+  stageShow(0);
+  // More like this: the panel's foot says how many, with three little pictures, and the board waits under the spread.
+  const has = gal.related.length > 0;
+  $("detail").classList.toggle("has-related", has);
+  $("d-related").hidden = !has; $("d-more-link").hidden = !has;
+  if (has) {
+    $("dm-label").textContent = `More like this · ${gal.related.length}`;
+    $("dm-peek").replaceChildren(...gal.related.filter((r) => r.image).slice(0, 3).map((r) => el("img", { src: r.image, alt: "" })), " ↓");
+    relatedBoard("topic");
+  }
+  $("detail").scrollTop = 0;
+}
+async function relatedBoard(mode) {
+  gal.mode = mode;
+  document.querySelectorAll("#d-related [data-look]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.look === mode)));
+  $("dr-title").textContent = mode === "look" ? "Same look as this picture" : "More like this";
+  const board = $("dr-board"), n = gal.n;
+  if (mode === "topic") return board.replaceChildren(...gal.related.map(card));
+  if (!gal.look) {
+    board.replaceChildren(el("p", { class: "muted" }, "Finding pictures that look like this…"));
+    try {
+      const img = gal.imgs[gal.i];
+      gal.look = (await api({ action: "same_look", id: n.id, image_id: img?.id || null })).notes || [];
+    } catch (e) { board.replaceChildren(el("p", { class: "muted" }, e.message)); return; }
+    if (gal.n !== n || gal.mode !== "look") return; // moved on while it loaded
+  }
+  board.replaceChildren(...(gal.look.length ? gal.look.map(card) : [el("p", { class: "muted" }, "Nothing else in your Hopper has a measured palette close to this yet.")]));
+}
+function showRelated(mode) {
+  if (!gal.n) return;
+  $("d-related").hidden = false;
+  relatedBoard(mode);
+  $("detail").scrollTo({ top: $("d-related").offsetTop - 24, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+}
+$("d-more-link").addEventListener("click", () => showRelated(gal.mode));
+document.querySelectorAll("#d-related [data-look]").forEach((b) => b.addEventListener("click", () => relatedBoard(b.dataset.look)));
+$("s-same").addEventListener("click", () => { gal.look = null; showRelated("look"); });
+
+function stageShow(i) {
+  const view = $("s-view"), n = gal.imgs.length;
+  gal.i = (i + n) % n; const im = gal.imgs[gal.i];
+  view.querySelector("video")?.remove();
+  const img = $("s-img"), video = im.video?.url ? clip(im) : null;
+  view.classList.toggle("is-video", !!video);
+  img.hidden = !!video;
+  if (video) view.prepend(video); else { img.removeAttribute("width"); img.removeAttribute("height"); img.src = im.url; }
+  $("s-zoom").hidden = !!video;
+  $("s-count").textContent = `${gal.i + 1} of ${n}`; $("s-count").hidden = n < 2;
+  $("s-prev").hidden = $("s-next").hidden = n < 2;
+  [...$("s-thumbs").children].forEach((b, k) => b.setAttribute("aria-current", String(k === gal.i)));
+  // The ground takes the picture's main colour, mixed well into the dark; the swatches copy their hex code.
+  const sw = im.swatches || [];
+  $("d-stage").classList.toggle("tinted", !!sw.length);
+  if (sw.length) $("d-stage").style.setProperty("--stage-tint", sw[0].hex); else $("d-stage").style.removeProperty("--stage-tint");
+  $("s-swatches").replaceChildren(...sw.map((c) => el("button", { style: `background:${c.hex}`, title: `Copy ${c.hex}`, "aria-label": `Copy colour ${c.hex}`,
+    onclick: async () => { try { await navigator.clipboard.writeText(c.hex); toast(`Copied ${c.hex}`); } catch { toast(c.hex); } } })));
+  $("s-look").hidden = !sw.length || !gal.n;
+  $("s-loupe").style.backgroundImage = video ? "" : `url("${im.url}")`;
+  $("s-map").querySelector("img").src = im.url;
+  // Picture actions for Keith's own pictures (Replace, Remove, Add image) sit at the top of the panel.
+  const acts = $("s-acts");
+  if (acts && gal.n) acts.replaceChildren(...[imageActions(gal.n, im), addImageButton(gal.n)].filter(Boolean));
+  gal.loupe && setLoupe(false);
+  if (video) return;
+  const fitNow = () => { if (gal.imgs[gal.i] === im) zoomFit(false); };
+  if (img.complete && img.naturalWidth) fitNow(); else img.onload = fitNow;
+}
+function addImageButton(n) {
+  const room = !n.deleted_at && ownImages(n).length < MAX_IMAGES;
+  return room ? el("div", { class: "img-acts" }, pickButton("Add image", true, async (pics) => {
+    await api({ action: "add_images", id: n.id, images: await Promise.all(pics.slice(0, MAX_IMAGES - ownImages(n).length).map(shrink)) });
+    return pics.length > 1 ? "Images added" : "Image added";
+  })) : null;
+}
+
+// Zoom. The picture is laid out at its natural size and scaled with a transform; s is the scale, x and y its offset.
+function zoomApply(glide) {
+  const img = $("s-img"), r = $("s-view").getBoundingClientRect(), z = gal.z;
+  const w = img.naturalWidth * z.s, h = img.naturalHeight * z.s;
+  z.x = w <= r.width ? (r.width - w) / 2 : Math.min(0, Math.max(r.width - w, z.x));
+  z.y = h <= r.height ? (r.height - h) / 2 : Math.min(0, Math.max(r.height - h, z.y));
+  img.classList.toggle("glide", !!glide);
+  img.style.transform = `translate(${z.x}px, ${z.y}px) scale(${z.s})`;
+  $("s-view").classList.toggle("zoomed", zoomed());
+  $("s-pct").textContent = `${Math.round(z.s * 100)}%`;
+  if (zoomed()) {
+    const k = 120 / w;
+    $("s-map").querySelector("i").style.cssText = `left:${-z.x * k}px;top:${-z.y * k}px;width:${Math.min(r.width, w) * k}px;height:${Math.min(r.height, h) * k}px`;
+  }
+}
+function zoomFit(glide) {
+  const img = $("s-img"), r = $("s-view").getBoundingClientRect(), pad = 32;
+  if (!img.naturalWidth || !r.width) return;
+  gal.z = { s: 0, x: 0, y: 0, fit: Math.min((r.width - 2 * pad) / img.naturalWidth, (r.height - 2 * pad) / img.naturalHeight, 1) };
+  gal.z.s = gal.z.fit; zoomApply(glide);
+}
+function zoomAt(s, cx, cy, glide) {
+  const z = gal.z; s = Math.max(z.fit, Math.min(s, 4));
+  const px = (cx - z.x) / z.s, py = (cy - z.y) / z.s;
+  z.s = s; z.x = cx - px * s; z.y = cy - py * s; zoomApply(glide);
+}
+const zoomCentre = (f) => { const r = $("s-view").getBoundingClientRect(); zoomAt(gal.z.s * f, r.width / 2, r.height / 2, true); };
+function setLoupe(on) {
+  gal.loupe = on; $("s-loupe-btn").setAttribute("aria-pressed", String(on));
+  $("s-view").classList.toggle("looping", on); if (!on) $("s-loupe").classList.remove("on");
+}
+function moveLoupe(e) {
+  const img = $("s-img"), r = $("s-view").getBoundingClientRect(), z = gal.z;
+  const x = e.clientX - r.left, y = e.clientY - r.top, L = Math.max(3 * z.s, 1.5), R = 120;
+  const inside = x > z.x && y > z.y && x < z.x + img.naturalWidth * z.s && y < z.y + img.naturalHeight * z.s;
+  $("s-loupe").classList.toggle("on", inside); if (!inside) return;
+  Object.assign($("s-loupe").style, { left: `${x}px`, top: `${y}px`, backgroundSize: `${img.naturalWidth * L}px ${img.naturalHeight * L}px`,
+    backgroundPosition: `${R - ((x - z.x) / z.s) * L}px ${R - ((y - z.y) / z.s) * L}px` });
+}
+(function stageInput() {
+  const view = $("s-view"), video = () => view.classList.contains("is-video");
+  // A trackpad pinch arrives as a wheel with ctrlKey; a plain wheel pans a zoomed picture, or scrolls the page.
+  view.addEventListener("wheel", (e) => {
+    if (video()) return;
+    const r = view.getBoundingClientRect();
+    if (e.ctrlKey || e.metaKey) { e.preventDefault(); zoomAt(gal.z.s * Math.exp(-e.deltaY * 0.01), e.clientX - r.left, e.clientY - r.top); }
+    else if (zoomed()) { e.preventDefault(); gal.z.x -= e.deltaX; gal.z.y -= e.deltaY; zoomApply(); }
+  }, { passive: false });
+  let drag = null;
+  view.addEventListener("pointerdown", (e) => {
+    if (e.button || video() || e.target.closest("button, .s-zoom")) return;
+    drag = { x: e.clientX, y: e.clientY, zx: gal.z.x, zy: gal.z.y, moved: false };
+  });
+  addEventListener("pointermove", (e) => {
+    if (gal.loupe && !video()) moveLoupe(e);
+    if (!drag) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (Math.hypot(dx, dy) > 4) drag.moved = true;
+    if (drag.moved && zoomed()) { view.classList.add("dragging"); gal.z.x = drag.zx + dx; gal.z.y = drag.zy + dy; zoomApply(); }
+  });
+  addEventListener("pointerup", (e) => {
+    // A click (no drag) zooms to actual pixels where it landed, or back to fit.
+    if (drag && !drag.moved && !gal.loupe && view.contains(e.target)) {
+      const r = view.getBoundingClientRect();
+      if (zoomed()) zoomFit(true); else zoomAt(Math.max(1, gal.z.fit * 2), e.clientX - r.left, e.clientY - r.top, true);
+    }
+    drag = null; view.classList.remove("dragging");
+  });
+  $("s-in").addEventListener("click", () => zoomCentre(1.5));
+  $("s-out").addEventListener("click", () => zoomCentre(1 / 1.5));
+  $("s-fit").addEventListener("click", () => zoomFit(true));
+  $("s-loupe-btn").addEventListener("click", () => setLoupe(!gal.loupe));
+  $("s-focus").addEventListener("click", () => {
+    const on = $("detail").classList.toggle("focus");
+    $("s-focus").setAttribute("aria-pressed", String(on));
+    requestAnimationFrame(() => zoomFit(false));
+  });
+  $("s-prev").addEventListener("click", () => stageShow(gal.i - 1));
+  $("s-next").addEventListener("click", () => stageShow(gal.i + 1));
+  // Keys, while a spread is open and nothing is being typed: arrows step through the pictures, + - 0 zoom,
+  // F hides the note, Z held shows the loupe, Escape fits a zoomed picture (or brings the note back).
+  const live = (e) => !$("detail").hidden && $("detail").classList.contains("gallery") && !e.target.closest?.("input, textarea, select, [contenteditable]");
+  addEventListener("keydown", (e) => {
+    if (!live(e) || e.metaKey || e.ctrlKey || e.altKey) return;
+    const k = { ArrowRight: () => stageShow(gal.i + 1), ArrowLeft: () => stageShow(gal.i - 1), "+": () => zoomCentre(1.5), "=": () => zoomCentre(1.5),
+      "-": () => zoomCentre(1 / 1.5), "0": () => zoomFit(true), f: () => $("s-focus").click(),
+      z: () => !e.repeat && setLoupe(true),
+      Escape: () => zoomed() ? zoomFit(true) : $("detail").classList.contains("focus") ? $("s-focus").click() : null }[e.key];
+    if (k) { e.preventDefault(); k(); }
+  });
+  addEventListener("keyup", (e) => { if (e.key === "z" && gal.loupe) setLoupe(false); });
+  addEventListener("resize", () => { if (!$("d-stage").hidden) zoomFit(false); });
+  // Crossing the width line with a note open reopens it in the other layout.
+  wideView.addEventListener("change", () => { if (!$("detail").hidden && state.note) openNote(state.note.id, false); });
+})();
+
 // ---------- tap to expand ----------
 // A tapped card grows into the note view, App Store style: a view transition morphs the card's box into the sheet
 // (named note-card) and its picture into the picture at the top of the note (note-hero). Closing plays it backwards
@@ -1128,12 +1325,16 @@ function morph(closing, from, to, update) {
   return vt;
 }
 const cardParts = (c) => ({ box: c, hero: c.querySelector(".c-media img") });
-const sheetParts = () => ({ box: $("d-sheet"), hero: $("d-body").querySelector(".d-images img") });
+const sheetParts = () => ({ box: $("d-sheet"), hero: $("d-stage").hidden ? $("d-body").querySelector(".d-images img") : $("s-img") });
 
 // What the note view shows while the note loads: the tapped card's picture where the note's will be (so the
 // expand lands on it), then skeleton lines for the title and text.
 function detailSkeleton(from) {
   const src = from?.querySelector(".c-media img")?.src;
+  // Desktop gallery: the picture goes on the stage, and the panel shows the skeleton lines.
+  if (src && wideView.matches) { stageSkeleton(src); return [el("div", { class: "d-skel", "aria-hidden": "true" },
+    el("div", { class: "sk-line title" }), el("div", { class: "sk-line" }), el("div", { class: "sk-line" }), el("div", { class: "sk-line short" }))]; }
+  setGallery(false);
   return [
     src ? el("div", { class: "d-images" }, el("figure", { class: "d-img" }, el("img", { src, alt: "" }))) : null,
     el("div", { class: "d-skel", "aria-hidden": "true" },
@@ -1161,6 +1362,8 @@ async function openNote(id, push = true, from = null) {
     state.note = n; state.tagEdit = false; n.title0 = n.title || "";
     setEditorChrome(n);
     const binBar = n.deleted_at ? binBanner(n) : null;
+    const spread = galleryFor(n);
+    if (spread !== !$("d-stage").hidden) setGallery(spread);
     if (n.locked) {
       body.replaceChildren(...[
         binBar,
@@ -1182,7 +1385,7 @@ async function openNote(id, push = true, from = null) {
     if (n.deleted_at) { title.readOnly = true; bodyBox.readOnly = true; }
     body.replaceChildren(...[
       binBar,
-      imageBlock(n),
+      spread ? el("div", { id: "s-acts", class: "s-acts" }) : imageBlock(n),
       setRead(n),
       designNotes(n),
       title,
@@ -1196,9 +1399,10 @@ async function openNote(id, push = true, from = null) {
       ...capturedPages(n),
       otherImages(n),
       fromPage(n),
-      related?.length ? el("h3", {}, "Related in your Hopper") : null,
-      related?.length ? el("div", { class: "related" }, related.map(card)) : null,
+      !spread && related?.length ? el("h3", {}, "Related in your Hopper") : null,
+      !spread && related?.length ? el("div", { class: "related" }, related.map(card)) : null,
     ].filter(Boolean));
+    if (spread) galleryOpen(n, related);
     requestAnimationFrame(() => { autosize(title); autosize(bodyBox); });
     $("d-body").scrollTop = 0;
   } catch (e) { body.replaceChildren(el("p", { class: "muted" }, e.message)); }
