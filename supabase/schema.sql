@@ -29,6 +29,9 @@
 -- the existing text_in_image), book facts on works, note_works.added_by, locking clears what hopper-book wrote, book
 -- pages skip the design sweep, hopper.books_waiting(), settings.auto_book and hopper.book_sweep() with the
 -- hopper-book-sweep cron job (5, 15, 25... past each hour).
+-- 20261204120000_hopper_image_words (HOP-91): attachments.text_read (the words in other images, read by hopper-book's
+-- words mode into text_in_image), locking clears them, hopper.words_waiting(), settings.auto_words and
+-- hopper.words_sweep() with the hopper-words-sweep cron job (8, 18, 28... past each hour).
 --
 -- Extensions used (in schema extensions): vector, pg_net, pg_cron.
 -- Grants: every table and view here has access revoked from public, anon and authenticated.
@@ -107,6 +110,7 @@ create table hopper.attachments (
   video_path text,                        -- a post's video or GIF, stored beside this image (its poster frame)
   video_ms integer,                       -- the clip's length
   video_loops boolean not null default false,  -- a GIF (a silent MP4 that loops)
+  text_read jsonb,                        -- other images: { v, model, read_at, has_text } once their words are read (hopper-book words mode)
   constraint attachments_pkey primary key (id),
   constraint attachments_image_role_check check (image_role in ('first-screen-1440','first-screen-390','full-page','figure','motion-strip','page-tile')),
   constraint attachments_note_id_original_file_key unique (note_id, original_file)
@@ -350,6 +354,8 @@ create or replace view hopper.notes_for_ai as
 
 -- Book pages waiting for hopper-book, and the sweep (bodies in 20261203180000_hopper_book_pages).
 -- function hopper.books_waiting() returns setof uuid; function hopper.book_sweep() returns bigint (off unless settings.auto_book = 'on')
+-- Other images waiting for their words to be read, and the sweep (bodies in 20261204120000_hopper_image_words).
+-- function hopper.words_waiting() returns setof uuid; function hopper.words_sweep() returns bigint (off unless settings.auto_words = 'on')
 
 -- HOP-61 and book pages: locking a note drops its video summaries and what hopper-book wrote, as it drops the note's own summary and embedding.
 create or replace function hopper.clear_ai_on_lock() returns trigger
@@ -359,6 +365,7 @@ begin
   if new.is_locked and not old.is_locked then
     update hopper.note_links set transcript_summary = null, transcript_model = null where note_id = new.id;
     update hopper.attachments set text_in_image = null, book_read = null where note_id = new.id and book_read is not null;
+    update hopper.attachments set text_in_image = null, text_read = null where note_id = new.id and text_read is not null;
     update hopper.notes set book_read = null where id = new.id and book_read is not null;
     delete from hopper.note_works where note_id = new.id and added_by = 'reader' and not confirmed;
   end if;
