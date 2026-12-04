@@ -1022,6 +1022,8 @@ Deno.serve(async (req: Request) => {
             where not n.is_locked and n.deleted_at is null
               and (n.title ~* ${word} or n.summary ~* ${word} or n.body ~* ${word}
                    or exists (select 1 from hopper.attachments a where a.note_id = n.id and a.text_in_image ~* ${word})
+                   -- A saved link's own words (an X post's text, an article's description) count as the note's body.
+                   or exists (select 1 from hopper.note_links l where l.note_id = n.id and l.page_text ~* ${word})
                    or exists (select 1 from hopper.note_works nw join hopper.works w on w.id = nw.work_id where nw.note_id = n.id and w.title ~* ${word})
                    or exists (select 1 from hopper.note_people np join hopper.people p on p.id = np.person_id where np.note_id = n.id and p.name ~* ${word}))
             order by bonus desc limit 30),

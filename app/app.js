@@ -709,14 +709,15 @@ function imageBlock(n) {
       return pics.length > 1 ? "Images added" : "Image added";
     })) : null);
 }
-// A video or GIF kept from a post plays where its poster frame would sit. Videos wait for a tap (nothing downloads
-// until then); GIFs loop silently as they do on the post, and stay still under reduced motion.
+// A video or GIF kept from a post plays where its poster frame would sit. Both start by themselves when the note
+// opens, silent and looping, as on the post (Keith asked, 4 Dec). Videos keep their controls, so a tap brings the
+// sound up. Under reduced motion nothing starts by itself, and nothing downloads until it is played.
 function clip(i) {
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const v = el("video", { src: i.video.url, poster: i.url, playsinline: true, preload: "none",
+  const v = el("video", { src: i.video.url, poster: i.url, playsinline: true, preload: still ? "none" : "auto",
     "aria-label": i.caption || (i.video.loops ? "GIF" : "Video") });
-  if (i.video.loops) { v.muted = true; v.loop = true; v.autoplay = !still; if (still) v.controls = true; }
-  else v.controls = true;
+  v.muted = true; v.loop = true; v.autoplay = !still;
+  v.controls = !i.video.loops || still;
   return v;
 }
 function imageActions(n, i) {

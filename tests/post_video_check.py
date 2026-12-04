@@ -1,5 +1,6 @@
-"""Post video check: a note kept from a post with a video plays the clip where its poster frame sits (controls, no
-download until tapped), a GIF loops silently, and a plain picture stays a picture. Runs the real app against a fake
+"""Post video check: a note kept from a post with a video plays the clip where its poster frame sits, by itself,
+silent and looping, with controls for sound; a GIF loops silently; under reduced motion neither starts or downloads
+until tapped; a plain picture stays a picture. Runs the real app against a fake
 API in headless Chrome, like video_summary_check.py.
 Run:  python3 tests/post_video_check.py      (needs: pip install playwright, and Chrome or Chromium)
 """
@@ -77,7 +78,7 @@ def main():
         for w, h in ((390, 844), (1440, 900)):
             for i, (nid, n) in enumerate(NOTES.items(), start=1):
                 kind = KIND[i]
-                for reduced in ((False, True) if kind == "gif" else (False,)):
+                for reduced in ((False, True) if kind != "picture" else (False,)):
                     ctx = b.new_context(viewport={"width": w, "height": h}, reduced_motion="reduce" if reduced else "no-preference")
                     pg = ctx.new_page()
                     fetched = []
@@ -97,9 +98,13 @@ def main():
                         box = v.bounding_box(); col = pg.locator("#detail .d-images").bounding_box()
                         check(box and col and abs(box["width"] - col["width"]) < 2, f"{tag}: the clip fills the column")
                         if kind == "video":
-                            check(v.evaluate("e => e.controls && !e.autoplay && !e.loop && e.preload === 'none'"),
-                                  f"{tag}: a video waits for a tap, with controls")
-                            check(not fetched, f"{tag}: nothing downloads until it's played")
+                            if reduced:
+                                check(v.evaluate("e => e.controls && !e.autoplay && e.preload === 'none'"),
+                                      f"{tag}: a video waits for a tap, with controls")
+                                check(not fetched, f"{tag}: nothing downloads until it's played")
+                            else:
+                                check(v.evaluate("e => e.controls && e.autoplay && e.muted && e.loop"),
+                                      f"{tag}: a video plays by itself, silent and looping, with controls for sound")
                         else:
                             loops = v.evaluate("e => e.loop && e.muted")
                             check(loops, f"{tag}: a GIF loops silently")
