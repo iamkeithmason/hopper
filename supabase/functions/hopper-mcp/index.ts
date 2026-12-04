@@ -748,9 +748,12 @@ async function searchNotes(a: any) {
           : sql`select e.note_id from hopper.note_embeddings e order by e.embedding <=> ${vec}::extensions.vector limit 60`}),
       kwn as (
         select n.id, n.title, n.why_saved, n.summary,
-          -- Book pages: the transcribed words count as the note's text.
+          -- Book pages: the transcribed words count as the note's text, and so do a saved link's own words (an X
+          -- post's text, an article's description).
           concat_ws(' ', n.body, (select string_agg(a.text_in_image, ' ') from hopper.attachments a
-                                  where a.note_id = n.id and a.text_in_image is not null)) as body,
+                                  where a.note_id = n.id and a.text_in_image is not null),
+                    (select string_agg(left(l.page_text, 4000), ' ') from hopper.note_links l
+                     where l.note_id = n.id and l.page_text is not null)) as body,
           concat_ws(' ', (select string_agg(w.title, ' ') from hopper.note_works nw join hopper.works w on w.id = nw.work_id where nw.note_id = n.id),
                          (select string_agg(p.name, ' ') from hopper.note_people np join hopper.people p on p.id = np.person_id where np.note_id = n.id)) as tags
         from hopper.notes_for_ai n
