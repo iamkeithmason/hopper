@@ -28,6 +28,8 @@ function embedText(n: any) {
     n.works?.length ? `Works: ${n.works.join(", ")}` : null,
     n.link_title ? `Link: ${n.link_title}` : null,
     n.video ? `Video: ${String(n.video).slice(0, 600)}` : null,
+    // Saved clips' motion reads (hopper-motion): the summary, the moves' names and the techniques.
+    n.motion ? `Motion: ${String(n.motion).slice(0, 500)}` : null,
     // Book pages (hopper-book): the start of what the pages say.
     n.pages ? `Pages: ${String(n.pages).slice(0, 700)}` : null,
     n.body ? String(n.body).slice(0, 1200) : null,
@@ -63,6 +65,10 @@ Deno.serve(async (req: Request) => {
         (select l.page_title from hopper.note_links l where l.note_id = n.id and l.page_title is not null limit 1) as link_title,
         -- HOP-61: what a saved video says (hopper-transcript's summary).
         (select string_agg(l.transcript_summary, ' | ') from hopper.note_links l where l.note_id = n.id and l.transcript_summary is not null) as video,
+        (select string_agg(concat_ws('. ', a.video_motion->'read'->>'summary',
+                  array_to_string(array(select m->>'name' from jsonb_array_elements(a.video_motion->'read'->'moves') m), ', '),
+                  array_to_string(array(select jsonb_array_elements_text(a.video_motion->'read'->'techniques')), ', ')), ' | ')
+           from hopper.attachments a where a.note_id = n.id and a.video_motion ? 'read') as motion,
         (select string_agg(left(a.text_in_image, 400), ' | ' order by coalesce(a.original_file, a.storage_path), a.id) from hopper.attachments a
           where a.note_id = n.id and a.image_role is null and a.text_in_image is not null) as pages
       from hopper.notes n

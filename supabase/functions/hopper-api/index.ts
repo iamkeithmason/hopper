@@ -98,13 +98,16 @@ async function signed(paths: string[]) {
   return out;
 }
 
+// A clip's motion sheets (hopper-motion) are files of their own beside it.
+const sheetPaths = (a: any): string[] => (a.video_motion?.sheets ?? []).map((x: any) => x.path).filter(Boolean);
+
 // Erase binned notes for good, with their image files. Only touches notes already in the Bin.
 async function erase(ids: string[]) {
   if (!ids.length) return 0;
-  const atts = await sql`select a.storage_path, a.video_path from hopper.attachments a join hopper.notes n on n.id = a.note_id
+  const atts = await sql`select a.storage_path, a.video_path, a.video_motion from hopper.attachments a join hopper.notes n on n.id = a.note_id
                          where a.note_id = any(${sql.array(ids)}::uuid[]) and n.deleted_at is not null`;
   const gone = await sql`delete from hopper.notes where id = any(${sql.array(ids)}::uuid[]) and deleted_at is not null returning id`;
-  const paths = atts.flatMap((a: any) => [a.storage_path, a.video_path]).filter(Boolean);
+  const paths = atts.flatMap((a: any) => [a.storage_path, a.video_path, ...sheetPaths(a)]).filter(Boolean);
   for (let i = 0; i < paths.length; i += 100) await storage.remove(paths.slice(i, i + 100));
   return gone.length;
 }
@@ -286,7 +289,7 @@ async function keepClips(noteId: string, clips: XClip[]) {
       const path = a.storage_path.replace(/\.\w+$/, "") + ".mp4";
       const { error } = await storage.upload(path, bytes, { contentType: "video/mp4", upsert: true });
       if (error) continue;
-      await sql`update hopper.attachments set video_path = ${path}, video_ms = ${c.ms}, video_loops = ${c.gif} where id = ${a.id}`;
+      await sql`update hopper.attachments set video_path = ${path}, video_ms = ${c.ms}, video_loops = ${c.gif}, video_motion = null where id = ${a.id}`;
       added++;
     } catch (_) { /* the poster stands alone */ }
   }
@@ -1679,7 +1682,7 @@ Deno.serve(async (req: Request) => {
         const [n] = await sql`select id, is_locked, deleted_at from hopper.notes where id = ${b.id}`;
         if (!n || n.is_locked) return json({ error: "not available" }, 404);
         if (n.deleted_at) return IN_BIN();
-        const [old] = await sql`select id, storage_path, video_path from hopper.attachments
+        const [old] = await sql`select id, storage_path, video_path, video_motion from hopper.attachments
                                 where id = ${b.image_id ?? null} and note_id = ${n.id} and image_role is null`;
         if (!old) return json({ error: "that image isn't on this note" }, 404);
         if (b.action === "replace_image") {
@@ -1700,7 +1703,7 @@ Deno.serve(async (req: Request) => {
         // The file goes too, unless another row still points at it.
         const [{ c }] = await sql`select count(*)::int as c from hopper.attachments where storage_path = ${old.storage_path}`;
         if (old.storage_path && c === 0) await storage.remove([old.storage_path]);
-        if (old.video_path) await storage.remove([old.video_path]);
+        if (old.video_path) await storage.remove([old.video_path, ...sheetPaths(old)]);
         await sql`update hopper.notes set tagged_at = null where id = ${n.id} and not is_locked`;
         return json({ ok: true });
       }
