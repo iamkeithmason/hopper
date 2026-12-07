@@ -1,6 +1,9 @@
 :root {
-  --bg: #f7f4ee; --card: #fff; --ink: #1c1b19; --line: #e4dfd5; --accent: #d6784a;
-  --shadow: 0 1px 2px rgba(0,0,0,.05), 0 4px 14px rgba(0,0,0,.05);
+  /* Hopper: a clean software canvas, with printshop colours reserved for clear brand moments. */
+  --bg: #ffffff; --card: #ffffff; --ink: #2b2b2b; --line: #e4e8eb; --accent: #ff6c2f;
+  --brand-blue: #0078bf; --brand-ink: #1f4f9a; --brand-orange: #ff6c2f; --brand-sunflower: #ffb511;
+  --brand-paper: #f6efe1; --on-brand-orange: #2b2b2b;
+  --shadow: 0 1px 2px rgba(43,43,43,.04), 0 4px 14px rgba(43,43,43,.05);
   /* Space (design guardrails, 27 Nov 2026): every margin, padding and gap is a step on this scale, fine steps of 2 up
      to 16, then 4s and 8s. A step is named by its size: var(--space-12) is 12px. A spacing token that isn't a step is
      built from steps and sizes, never a raw number (tests/design_check.py fails it otherwise).
@@ -50,7 +53,8 @@
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #151413; --card: #1f1e1c; --ink: #f0ece4; --line: #2f2d2a; --shadow: none; --danger: #f08a74; }
+  :root { --bg: #151413; --card: #1f1e1c; --ink: #f0ece4; --line: #343332; --shadow: none; --danger: #f08a74;
+    --brand-blue: #61b9e8; --brand-ink: #9bcdf3; --brand-orange: #ff824c; --brand-sunflower: #ffca4b; --brand-paper: #2b2a27; --accent: #ff824c; }
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--ink); }
@@ -91,22 +95,28 @@ textarea { resize: vertical; }
 header#top { position: sticky; top: 0; z-index: 10; background: var(--bg); padding: calc(env(safe-area-inset-top) + var(--space-10)) var(--space-8) var(--space-6); }
 header#top.hide { transform: translateY(-100%); }
 @media (prefers-reduced-motion: no-preference) { header#top { transition: transform var(--dur-state) var(--ease-out); } }
-.bar { display: flex; gap: var(--space-6); align-items: center; }
-#search-form { flex: 1; }
+.bar { display: flex; gap: var(--space-10); align-items: center; }
+.brand-lockup { display: flex; align-items: center; gap: var(--space-8); flex: none; margin-right: var(--space-12); }
+.brand-lockup img { display: block; width: 32px; height: 32px; object-fit: cover; border-radius: var(--radius-md); }
+.brand-word { color: var(--brand-blue); font-size: var(--fs-title); line-height: var(--lh-title); font-weight: 700; }
+#search-form { flex: 1; min-width: 0; }
 /* Wide screens: search sits at a comfortable width and widens while you use it. */
-#q { border-radius: var(--radius-full); padding: var(--space-10) var(--space-16); background: var(--card); }
+#q { border-radius: var(--radius-full); padding: var(--space-10) var(--space-16); background: var(--card); border-color: var(--line); }
 .icon-btn { width: 40px; height: 40px; border-radius: var(--radius-full); font-size: var(--fs-title); line-height: var(--lh-title); color: var(--mid); flex: none; }
 @media (hover: hover) and (pointer: fine) { .icon-btn:hover { background: var(--chip); } }
+.capture-btn { width: auto; min-width: 104px; height: 40px; display: inline-flex; align-items: center; justify-content: center; gap: var(--space-8); padding: 0 var(--space-16); border-radius: var(--radius-full); background: var(--brand-orange); color: var(--on-brand-orange); font-size: var(--fs-body); line-height: var(--lh-body); font-weight: 600; }
+.capture-btn svg { width: 1em; height: 1em; fill: currentColor; }
+@media (hover: hover) and (pointer: fine) { .capture-btn:hover { background: var(--brand-orange); } }
 .pills { display: flex; gap: var(--space-16); overflow-x: auto; scrollbar-width: none; padding: var(--space-10) var(--space-4) var(--space-4); white-space: nowrap; }
 .pills::-webkit-scrollbar { display: none; }
 .pills button { padding: var(--space-4) 0; color: var(--mid); font-weight: 500; border-bottom: 2px solid transparent; }
-.pills button.on { color: var(--ink); border-color: var(--ink); }
+.pills button.on { color: var(--brand-ink); border-color: var(--brand-blue); }
 .pills:not(.sub) button { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 .pills button.pinned { display: inline-flex; align-items: center; gap: var(--space-4); }
 .pills button.pinned svg { width: 1em; height: 1em; fill: currentColor; flex: none; }
 .pills.sub { gap: var(--space-8); padding-top: var(--space-4); }
 .pills.sub button { border: 0; background: var(--chip); border-radius: var(--radius-full); padding: var(--space-4) var(--space-12); font-size: var(--fs-label); line-height: var(--lh-label); }
-.pills.sub button.on { background: var(--ink); color: var(--bg); }
+.pills.sub button.on { background: var(--brand-ink); color: var(--card); }
 
 /* feed: masonry, columns filled by app.js (shortest column first, cards never move) */
 main { padding: var(--space-6) var(--space-8) var(--space-40); }
@@ -455,7 +465,7 @@ button.chip { font: inherit; color: inherit; }
   .lb-topics button.on { background: var(--ink); color: var(--bg); box-shadow: none; }
   #home:has(.lb-topics:not([hidden])) main { padding-bottom: calc(env(safe-area-inset-bottom) + var(--clear-bar-topics)); }
   body:has(.lb-topics:not([hidden])) .toast { bottom: calc(env(safe-area-inset-bottom) + 124px); }
-  .lb-new { width: var(--size-bar); height: var(--size-bar); border-radius: var(--radius-full); background: var(--ink); color: var(--bg); display: grid; place-items: center; flex: none; box-shadow: var(--shadow-float); }
+  .lb-new { width: var(--size-bar); height: var(--size-bar); border-radius: var(--radius-full); background: var(--brand-orange); color: var(--on-brand-orange); display: grid; place-items: center; flex: none; box-shadow: var(--shadow-float); }
   .lb-new svg { width: 24px; height: 24px; /* the one icon not sized from text: the bar's main action, admitted in the design baseline */ fill: currentColor; }
   .lb-pill { flex: 1; min-width: 0; height: var(--size-bar); border-radius: var(--radius-full); background: var(--card); box-shadow: var(--ring), var(--shadow-float); display: flex; align-items: center; gap: var(--space-8); padding: 0 var(--space-16) 0 var(--space-16); text-align: left; }
   .lb-pill svg { width: 1em; height: 1em; fill: var(--soft); flex: none; }
@@ -691,10 +701,15 @@ button.chip { font: inherit; color: inherit; }
 .boards-head { display: flex; align-items: baseline; gap: var(--space-12); margin: 0 0 var(--space-16); }
 .boards-head h2 { margin: 0; font-size: var(--fs-display); line-height: var(--lh-display); }
 .boards-head .muted { font-size: var(--fs-label); line-height: var(--lh-label); }
-.chip-btn { margin-left: auto; background: var(--ink); color: var(--bg); border-radius: var(--radius-full); padding: var(--space-8) var(--space-16); font-size: var(--fs-label); line-height: var(--lh-label); font-weight: 600; }
+.chip-btn { margin-left: auto; background: var(--brand-orange); color: var(--on-brand-orange); border-radius: var(--radius-full); padding: var(--space-8) var(--space-16); font-size: var(--fs-label); line-height: var(--lh-label); font-weight: 600; }
 .bgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: var(--space-24) var(--space-16); }
 .board { display: block; text-align: left; min-width: 0; color: inherit; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
-.bcover { display: grid; grid-template-columns: 2fr 1fr; grid-template-rows: 1fr 1fr; gap: var(--space-2); aspect-ratio: 3 / 2; border-radius: var(--radius-card); overflow: hidden; background: var(--line); }
+.bcover { display: grid; grid-template-columns: 2fr 1fr; grid-template-rows: 1fr 1fr; gap: var(--space-2); aspect-ratio: 3 / 2; border-radius: var(--radius-card); overflow: hidden; background: var(--line); box-shadow: var(--shadow); transition: box-shadow var(--dur-state) var(--ease-out); }
+#boards-grid .board[data-project="all"] .bcover .cloth { background: var(--brand-blue); }
+@media (hover: hover) and (pointer: fine) {
+  .board:hover .bcover { box-shadow: var(--ring), var(--shadow); }
+  .board:hover .b-name { color: var(--brand-ink); }
+}
 .bcover.solo { grid-template-columns: 1fr; grid-template-rows: 1fr; }
 .bcover > * { min-width: 0; min-height: 0; }
 .bcover > :first-child { grid-row: 1 / 3; }
