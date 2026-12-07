@@ -129,7 +129,10 @@ def main():
         pg.tap("#d-back"); pg.wait_for_timeout(400)
         check(pg.is_hidden("#detail"), "back closes the note")
 
-        pg.tap("#lb-new"); pg.wait_for_timeout(200)
+        pg.tap("#lb-new"); pg.wait_for_timeout(300)
+        nn, npj = box(pg, "#nw-note"), box(pg, "#nw-project")
+        check(pg.is_visible("#new-sheet") and nn and npj and nn["y"] > npj["y"], "+ asks: a note (lowest, by the thumb) or a project")
+        pg.tap("#nw-note"); pg.wait_for_timeout(300)
         sb, cb = box(pg, "#capture-save"), box(pg, "#capture-cancel")
         check(sb["x"] < cb["x"] and sb["x"] < W * 0.3, f"Save is the left-most button in capture, Cancel the right ({sb['x']}, {cb['x']})")
         shot(pg, "capture")

@@ -460,7 +460,7 @@ button.chip { font: inherit; color: inherit; }
   header#top { display: none; }
   /* The wordmark, pinned top left over a band of the page colour that fades out downward, so notes pass under it. */
   .wm-phone { display: block; position: fixed; z-index: 14; top: 0; left: 0; padding: calc(env(safe-area-inset-top) + var(--space-10)) var(--space-16) var(--space-16); transition: transform var(--dur-state) var(--ease-out); }
-  .wm-phone::before { content: ""; position: absolute; z-index: -1; inset: 0 auto 0 0; width: 100vw; background: linear-gradient(to bottom, var(--bg) 60%, transparent); pointer-events: none; }
+  .wm-phone::before { content: ""; position: absolute; z-index: -1; inset: 0 auto 0 0; width: 100vw; background: linear-gradient(to bottom, var(--bg) calc(100% - var(--space-16)), transparent); pointer-events: none; } /* solid behind the wordmark, so nothing shows through it; it fades only below */
   .wm-phone.hide { transform: translateY(-100%); }
   main { padding-top: calc(env(safe-area-inset-top) + var(--clear-wordmark)); padding-bottom: calc(env(safe-area-inset-bottom) + var(--clear-bar)); }
   .lbar { display: flex; flex-direction: column; align-items: stretch; gap: var(--space-8); position: fixed; z-index: 15; left: max(16px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right)); bottom: calc(env(safe-area-inset-bottom) + var(--space-12)); transition: transform var(--dur-state) var(--ease-out); }
@@ -783,12 +783,28 @@ button.chip { font: inherit; color: inherit; }
 .kinds { margin-top: var(--space-32); }
 .kinds .boards-head h3 { margin: 0; font-size: var(--fs-title); line-height: var(--lh-title); }
 .kgrid { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: var(--space-16); }
+.home-switch, .notes-head { display: none; } /* phone only: the Projects | Notes switch */
 #status .linkish { font: inherit; color: var(--ink); text-decoration: underline; text-underline-offset: 2px; padding: 0; background: none; }
 @media (max-width: 699px) {
   #boards > .boards-head { order: 0; } #kinds { order: 1; } #boards-grid { order: 2; }
   .kinds { margin: var(--space-24) 0 0; padding: var(--space-16) 0 0; border-top: 1px solid var(--line); }
   /* one line each (Keith, 7 Dec): the description gives way with an ellipsis before the heading does */
   .kinds .boards-head { margin: 0 0 var(--space-12); gap: var(--space-8); min-width: 0; }
+  /* Projects | Notes (7 Dec 2026): ends the row by the bar on the boards and on every note; New project moved into +. */
+  #boards-new { display: none; }
+  .home-switch { display: inline-flex; margin-left: auto; flex: none; }
+  .notes-head:not([hidden]) { display: flex; align-items: center; margin: var(--space-16) 0 0; }
+  #boards > .boards-head { align-items: center; }
+  .seg { display: inline-flex; background: var(--chip); border-radius: var(--radius-full); padding: var(--space-2); }
+  .seg button { border-radius: var(--radius-full); padding: var(--space-6) var(--space-14); font-size: var(--fs-label); line-height: var(--lh-label); font-weight: 600; color: var(--mid); background: none; }
+  .seg button[aria-pressed="true"] { background: var(--card); color: var(--ink); box-shadow: var(--shadow-low); }
+  .home-switch:empty, .notes-head .home-switch:empty { display: none; }
+  /* the + sheet */
+  .new-sheet { display: flex; flex-direction: column; gap: var(--space-4); padding: 0 var(--space-8) calc(env(safe-area-inset-bottom) + var(--space-16)); }
+  .new-row { min-height: 64px; }
+  .new-row svg { width: 1em; height: 1em; fill: var(--mid); }
+  .new-row > span { display: flex; flex-direction: column; }
+  .new-row .muted { font-size: var(--fs-label); line-height: var(--lh-label); font-weight: 400; }
   .kinds .boards-head h3 { flex: none; white-space: nowrap; }
   .kinds .boards-head .muted { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .kinds .boards-head h3 { font-size: var(--fs-label); line-height: var(--lh-label); }

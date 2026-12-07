@@ -291,7 +291,8 @@ function boardFor(p) {
   return b;
 }
 function renderBoards() {
-  const boards = [{ name: "All notes", notes: state.all?.notes ?? 0, cover: state.all?.cover ?? [] }, ...state.projects];
+  // On a phone All notes is the Notes side of the Projects | Notes switch rather than a board (Keith, 7 Dec 2026).
+  const boards = [...(flipped() ? [] : [{ name: "All notes", notes: state.all?.notes ?? 0, cover: state.all?.cover ?? [] }]), ...state.projects];
   const cells = boards.map(boardFor);
   // On a phone the grid runs bottom-up like the feed: rows of two, first row lowest, so All notes lands bottom left by
   // the thumb. An odd last row (now the top one) keeps its board on the left with a gap beside it.
@@ -302,7 +303,7 @@ function renderBoards() {
     if (rows.at(-1).length === 1) rows.at(-1).push(el("span", { "aria-hidden": "true" }));
     shown = rows.reverse().flat();
   }
-  $("boards-meta").textContent = `${plural(state.projects.length, "project")} · most recent first`;
+  $("boards-meta").textContent = `${plural(state.projects.length, "project")} · by last note added`;
   $("boards-grid").replaceChildren(...shown);
   renderKinds();
 }
@@ -339,6 +340,19 @@ function showBoards(on) {
   $("project-head").hidden = on || !(state.project || state.kind) || state.archived || state.bin || !!state.stack || !!state.q;
   $("home").classList.toggle("in-project", !$("project-head").hidden);
   if (on) renderBoards();
+  renderHomeSwitch(on);
+}
+// Phone (7 Dec 2026, Keith): Projects | Notes switches the home between the boards and every note, by the bar.
+// It replaces the All notes board and the New project button, which moved into +.
+const allNotes = () => !state.boards && !state.project && !state.kind && !state.q && !state.archived && !state.bin && !state.stack;
+function renderHomeSwitch(boards = !!state.boards) {
+  const notes = allNotes();
+  $("notes-head").hidden = !notes;
+  $("notes-meta").textContent = state.all?.notes ? `${plural(state.all.notes, "note")} · newest first` : "Every note";
+  const seg = (on) => el("span", { class: "seg", role: "group", "aria-label": "Show" },
+    el("button", { type: "button", "aria-pressed": String(on === "projects"), onclick: () => on !== "projects" && goBoards() }, "Projects"),
+    el("button", { type: "button", "aria-pressed": String(on === "notes"), onclick: () => on !== "notes" && pickProject(null) }, "Notes"));
+  for (const h of document.querySelectorAll(".home-switch")) h.replaceChildren(seg(boards ? "projects" : notes ? "notes" : null));
 }
 function goBoards(push = true) {
   if (!state.boards && push && history.state?.feed) { history.back(); return; } // the way in was a board: go back to it
@@ -349,7 +363,9 @@ $("boards-new").addEventListener("click", openNewProject);
 // The wordmark is the way home: the boards, from anywhere (a note, a project, a search, Archived or the Bin).
 for (const a of document.querySelectorAll(".wm-home")) a.addEventListener("click", async (e) => {
   e.preventDefault();
-  if (state.note) { await closeDetail(); history.replaceState({}, "", "/"); }
+  if (state.note) { await closeDetail(); }
+  // this history entry is the boards now, so back from a board or Notes opened next returns here
+  history.replaceState({}, "", "/");
   goBoards(false);
 });
 
@@ -2365,7 +2381,11 @@ function renderNav() {
   list.replaceChildren(...kids.filter(Boolean));
   list.scrollTop = list.scrollHeight;
 }
-$("lb-new").addEventListener("click", () => openCapture());
+// + on the phone asks: a note or a project.
+$("lb-new").addEventListener("click", () => { $("new-sheet").hidden = false; $("nw-note").focus(); });
+$("nw-note").addEventListener("click", () => { closeOverlay("new-sheet"); openCapture(); });
+$("nw-project").addEventListener("click", () => { closeOverlay("new-sheet"); openNewProject(); });
+$("new-sheet").addEventListener("click", (e) => { if (e.target.id === "new-sheet") closeOverlay("new-sheet"); });
 $("lb-open").addEventListener("click", openNav);
 $("ns-q").addEventListener("input", renderNav);
 $("ns-form").addEventListener("submit", (e) => {
