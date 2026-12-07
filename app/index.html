@@ -98,9 +98,10 @@
     <div id="pinned-wrap" hidden><h4 class="section-label">Pinned</h4><div id="pinned" class="feed"></div><h4 class="section-label">Others</h4></div>
     <div id="feed" class="feed"></div>
     <div id="more" class="center muted"></div>
-    <!-- Phones hide the top header, so the wordmark comes last in main, which phones lay out bottom-up, so it sits above the content and scrolls away. -->
-    <a href="/" class="wm-phone wm-home" aria-label="Hopper, home"><svg class="wordmark" aria-hidden="true"><use href="#i-wordmark"/></svg></a>
   </main>
+  <!-- Phones hide the top header, so the wordmark is pinned to the top of the screen on its own (Keith, 7 Dec 2026: inside
+       the bottom-up feed it ended up above the loading list). It slips away with the bar while you scroll into older notes. -->
+  <a href="/" id="wm-phone" class="wm-phone wm-home" aria-label="Hopper, home"><svg class="wordmark" aria-hidden="true"><use href="#i-wordmark"/></svg></a>
   <!-- Phone (HOP-39, left-handed): one bar at the bottom. New on the left; the wide button says where you are and
        opens the navigation sheet. Inside a project, its topics float just above the bar. The top header is hidden below 700px. -->
   <div id="lbar" class="lbar">
@@ -188,6 +189,12 @@
 </section>
 
 <!-- Note editor -->
+<!-- A note's picture full screen (7 Dec 2026): a double tap on a picture in a note opens it. -->
+<div id="viewer" class="viewer" role="dialog" aria-modal="true" aria-label="Picture, full screen" hidden>
+  <img id="v-img" alt="">
+  <span id="v-count" class="v-count" hidden></span>
+  <button id="v-close" class="v-close" type="button" aria-label="Close"><svg><use href="#i-close"/></svg></button>
+</div>
 <section id="detail" class="overlay" hidden>
   <article id="d-sheet" class="sheet tall detail">
     <!-- Desktop gallery (wide screens): the note's pictures on a stage left of the note, with zoom. -->
