@@ -77,6 +77,11 @@
     <section id="boards" class="boards" aria-label="Projects" hidden>
       <div class="boards-head"><h2>Projects</h2><span id="boards-meta" class="muted"></span><button type="button" id="boards-new" class="chip-btn">＋ New project</button></div>
       <div id="boards-grid" class="bgrid"></div>
+      <!-- Smart boards (7 Dec 2026): Hopper groups notes by what they are, from its reads of each picture. -->
+      <div id="kinds" class="kinds" hidden>
+        <div class="boards-head"><h3>Sorted by Hopper</h3><span class="muted">by what's in the picture, across every project</span></div>
+        <div id="kinds-grid" class="bgrid kgrid"></div>
+      </div>
     </section>
     <!-- Inside a project (computer): its name and description, then its topics as cards. On a phone they sit above the bar. -->
     <section id="project-head" class="project-head" hidden>

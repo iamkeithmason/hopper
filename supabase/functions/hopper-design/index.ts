@@ -488,6 +488,13 @@ async function saveRead(a: any, out: any, model: string) {
       await tx`update hopper.notes set aesthetics = hopper.canonical_aesthetics(aesthetics || ${out.read.aesthetics}::text[])
                where id = ${a.note_id}`;
     }
+    // A guessed medium follows the read (7 Dec 2026): the note's own picture read as an app's UI makes a note Hopper
+    // had guessed was an image or a web page an app screen. A medium someone stated is never changed, and notes with
+    // captured pages stay web pages.
+    if (!a.image_role && !a.has_pages && ["app-ui", "dashboard"].includes(out.read.kind)) {
+      await tx`update hopper.notes set medium = 'app-screen', medium_inferred = true
+               where id = ${a.note_id} and (medium is null or (medium_inferred and medium in ('image', 'web-page')))`;
+    }
     return { saved: true };
   });
 }

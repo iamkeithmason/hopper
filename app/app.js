@@ -13,7 +13,7 @@ const sb = createClient(SUPABASE_URL, PUBLISHABLE_KEY, {
 
 const $ = (id) => document.getElementById(id);
 const state = { projects: [], project: null, topic: null, topics: [], q: "", archived: false, bin: false, binOffset: 0, oldest: null, loading: false, done: false, share: null, note: null, tagOptions: null,
-  stacked: (() => { try { return localStorage.getItem("hopper-stacked") === "1"; } catch { return false; } })(), stack: null, boards: null, all: null };
+  stacked: (() => { try { return localStorage.getItem("hopper-stacked") === "1"; } catch { return false; } })(), stack: null, boards: null, all: null, kind: null, kinds: [] };
 
 // ---------- helpers ----------
 function el(tag, attrs = {}, ...kids) {
@@ -170,8 +170,8 @@ const device = () => (window.matchMedia("(max-width: 699px)").matches ? "phone" 
 function track(event, extra = {}) { api({ action: "event", event, device: device(), ...extra }).catch(() => {}); }
 
 async function loadProjects() {
-  const { projects, all = null } = await api({ action: "projects" });
-  state.projects = projects; state.all = all;
+  const { projects, all = null, boards = [] } = await api({ action: "projects" });
+  state.projects = projects; state.all = all; state.kinds = boards;
   // Boards home: Hopper opens on the project boards once there are projects to show.
   if (state.boards === null) state.boards = projects.length > 0;
   renderPills();
@@ -235,7 +235,7 @@ async function togglePin(p) {
 async function pickProject(id) {
   // From the boards, a project (or All notes) is a step the phone's back button undoes.
   if (state.boards) { state.boards = false; history.pushState({ feed: true }, "", location.pathname); }
-  state.project = id; state.topic = null; state.q = ""; $("q").value = "";
+  state.project = id; state.kind = null; state.topic = null; state.q = ""; $("q").value = "";
   renderPills();
   const sub = $("subpills");
   state.topics = []; state.sectioned = false;
@@ -299,17 +299,45 @@ function renderBoards() {
   }
   $("boards-meta").textContent = `${plural(state.projects.length, "project")} · most recent first`;
   $("boards-grid").replaceChildren(...shown);
+  renderKinds();
+}
+// Smart boards (7 Dec 2026): Hopper's own groupings by what a note is (app screens, type and lettering, palettes...),
+// from its reads of each picture. Keith files nothing; a note can sit on several. They sit after the projects.
+function kindBoard(k) {
+  return el("button", { type: "button", class: "board kind", "data-kind": k.key,
+    onclick: () => { track("board", { kind: k.key }); pickKind(k.key); } },
+    boardCover(k.cover, `kind|${k.key}`),
+    el("span", { class: "b-name" }, k.name),
+    el("span", { class: "b-meta" }, plural(k.notes, "note")));
+}
+function renderKinds() {
+  $("kinds").hidden = !state.kinds.length;
+  $("kinds-grid").replaceChildren(...state.kinds.map(kindBoard));
+}
+function pickKind(key) {
+  if (state.boards) { state.boards = false; history.pushState({ feed: true }, "", location.pathname); }
+  state.kind = key; state.project = null; state.topic = null; state.topics = []; state.q = ""; $("q").value = "";
+  renderPills(); $("subpills").hidden = true;
+  renderKindHead();
+  resetFeed();
+}
+function renderKindHead() {
+  const k = state.kinds.find((x) => x.key === state.kind);
+  if (!k) return;
+  $("ph-name").textContent = k.name;
+  $("ph-desc").textContent = `${plural(k.notes, "note")} · gathered by Hopper from what's in each picture, across every project`;
+  $("topic-cards").replaceChildren(); $("topic-cards").hidden = true;
 }
 function showBoards(on) {
   $("boards").hidden = !on;
   $("home").classList.toggle("on-boards", on);
-  $("project-head").hidden = on || !state.project || state.archived || state.bin || !!state.stack || !!state.q;
+  $("project-head").hidden = on || !(state.project || state.kind) || state.archived || state.bin || !!state.stack || !!state.q;
   $("home").classList.toggle("in-project", !$("project-head").hidden);
   if (on) renderBoards();
 }
 function goBoards(push = true) {
   if (!state.boards && push && history.state?.feed) { history.back(); return; } // the way in was a board: go back to it
-  state.boards = true; state.project = null; state.topic = null; state.topics = []; state.q = ""; $("q").value = "";
+  state.boards = true; state.project = null; state.kind = null; state.topic = null; state.topics = []; state.q = ""; $("q").value = "";
   setView(null); renderPills(); resetFeed();
 }
 $("boards-new").addEventListener("click", openNewProject);
@@ -461,7 +489,7 @@ function setView(view) {
   showBoards(!!state.boards && !view);
 }
 function setArchived(on) { setView(on ? "archived" : null); }
-function openView(view) { $("menu").hidden = true; state.project = null; state.topic = null; state.q = ""; $("q").value = ""; setView(view); resetFeed(); }
+function openView(view) { $("menu").hidden = true; state.project = null; state.kind = null; state.topic = null; state.q = ""; $("q").value = ""; setView(view); resetFeed(); }
 $("archived-btn").addEventListener("click", () => openView("archived"));
 $("bin-btn").addEventListener("click", () => openView("bin"));
 $("view-exit").addEventListener("click", () => { setView(null); renderPills(); resetFeed(); });
@@ -656,7 +684,7 @@ addEventListener("resize", () => {
 
 async function loadPinned() {
   const wrap = $("pinned-wrap");
-  if (state.q || state.archived || state.bin || state.stack || state.boards) { wrap.hidden = true; return; }
+  if (state.q || state.archived || state.bin || state.stack || state.boards || state.kind) { wrap.hidden = true; return; }
   try {
     const { notes } = await api({ action: "feed", pinned: true, project_id: state.project, topic: state.topic, limit: 40 });
     const cards = notes.map(card);
@@ -686,7 +714,7 @@ function clearSkeletons(box, sk) {
 }
 
 function resetFeed() {
-  if (state.q || state.archived || state.bin || state.stack) state.boards = false;
+  if (state.q || state.archived || state.bin || state.stack) { state.boards = false; state.kind = null; }
   showBoards(!!state.boards);
   renderBar();
   if (state.boards) { window.scrollTo({ top: flipped() ? document.scrollingElement.scrollHeight : 0, behavior: "instant" }); return; }
@@ -724,14 +752,20 @@ async function loadMore() {
       const { notes } = await api({ action: "stack", key: state.stack.key });
       if (await placeSized($("feed"), notes.map(card), gen)) state.done = true;
     } else if (state.q) {
-      const { notes } = await api({ action: "search", q: state.q, device: device() });
+      const { notes, board = null } = await api({ action: "search", q: state.q, device: device() });
       if (await placeSized($("feed"), notes.map(card), gen)) {
-        $("status").textContent = notes.length ? `Closest matches for “${state.q}”` : `Nothing close to “${state.q}”`;
+        // A search that names a smart board ("app screenshots") brings the whole board first, and says so.
+        const open = board && state.kinds.some((k) => k.key === board.key)
+          ? el("button", { type: "button", class: "linkish", onclick: () => pickKind(board.key) }, `Open ${board.name}`) : null;
+        $("status").replaceChildren(...[!notes.length ? `Nothing close to “${state.q}”`
+          : board && !board.narrowed ? `All ${plural(board.notes, "note")} in ${board.name} first, then other close matches. `
+          : board ? `Closest matches for “${state.q}”, ${board.name} first among equals. ` : `Closest matches for “${state.q}”`,
+          notes.length ? open : null].filter(Boolean));
         state.done = true;
       }
     } else {
-      const stacked = state.stacked && !state.archived;
-      const { notes, stacks = [] } = await api({ action: "feed", project_id: state.project, topic: state.topic, before: state.oldest, archived: state.archived, pinned: state.archived ? undefined : false, stacked, limit: 40 });
+      const stacked = state.stacked && !state.archived && !state.kind;
+      const { notes, stacks = [] } = await api({ action: "feed", project_id: state.project, kind: state.kind, topic: state.topic, before: state.oldest, archived: state.archived, pinned: state.archived ? undefined : false, stacked, limit: 40 });
       // Stacks take the place of their newest note, by date among the cards.
       const items = [...notes.map((n) => ({ at: n.created_at, make: () => card(n) })), ...stacks.map((s) => ({ at: s.newest, make: () => stackCard(s) }))]
         .sort((a, b) => new Date(b.at) - new Date(a.at)).map((x) => x.make());
@@ -2119,7 +2153,8 @@ function renderBar() {
     row.replaceChildren(...topicCards());
     row.scrollLeft = was;
   }
-  $("lb-where").textContent = state.boards ? "Projects" : state.stack ? coverTitle(state.stack.title) : state.bin ? "Bin" : state.archived ? "Archived"
+  const k = state.kind && state.kinds.find((x) => x.key === state.kind);
+  $("lb-where").textContent = state.boards ? "Projects" : k ? k.name : state.stack ? coverTitle(state.stack.title) : state.bin ? "Bin" : state.archived ? "Archived"
     : (p ? p.name + (state.topic ? ` · ${state.topic}` : "") : "All notes") + (state.stacked && !state.q ? " · Stacked" : "");
   $("lb-hint").textContent = state.q ? `· “${state.q}”` : state.boards ? "· Search…" : "· Search, projects…";
 }
@@ -2156,9 +2191,13 @@ function renderNav() {
     return b;
   };
   const projs = state.projects.filter((p) => match(p.name)).slice().reverse();
-  const all = match("All notes") ? row("All notes", "folder", normal && !state.boards && !state.project && !state.q, () => { closeNav(); setView(null); pickProject(null); }) : null;
+  const all = match("All notes") ? row("All notes", "folder", normal && !state.boards && !state.project && !state.kind && !state.q, () => { closeNav(); setView(null); pickProject(null); }) : null;
   const boards = match("Projects") && state.projects.length ? row("Projects", "folder", normal && !!state.boards, () => { closeNav(); goBoards(); }) : null;
   const make = match("New project") ? row("New project", "plus", false, () => { closeNav(); openNewProject(); }) : null;
+  // Smart boards above the projects (further from the thumb): Hopper keeps them, so they change less often.
+  const kinds = state.kinds.filter((k) => match(k.name)).slice().reverse()
+    .map((k) => row(k.name, "folder", normal && state.kind === k.key, () => { closeNav(); setView(null); pickKind(k.key); }, k.notes));
+  if (kinds.length) kids.push(group("Sorted by Hopper"), ...kinds);
   if (projs.length || all || make || boards) kids.push(group("Projects · hold one to pin it"), make, ...projs.map(projectRow), all, boards);
   if (!fl && normal && state.project && state.topics.length) {
     const chip = (label, name) => el("button", { type: "button", class: state.topic === name ? "on" : "",
