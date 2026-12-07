@@ -1,7 +1,7 @@
 """Phone navigation (HOP-39, option C "one bar"): below 700px the controls sit at the bottom for a left thumb.
 
-Checks the bar replaces the top header, the sheet grows upward from its search field (All notes lowest, Archived
-and Bin above the projects), picking a project shows its topics as chips above the bar, a topic is one tap from
+Checks the bar replaces the top header (Hopper opens on the project boards), the sheet grows upward from its search field (All notes lowest, Archived
+and Bin above the projects), picking a project shows its topics as cards above the bar, a topic is one tap from
 there, search from the sheet runs and shows on the bar, and the note view and capture sheet put back and Save
 bottom left. Desktop keeps the top header. Runs the real app against a fake API in headless Chrome.
 Run:  python3 tests/phone_nav_check.py      (SHOTS=dir to save screenshots)
@@ -73,24 +73,24 @@ def main():
         check(pg.is_hidden("header#top") and pg.is_visible("#lbar"), "the bottom bar replaces the top header")
         nb, ob = box(pg, "#lb-new"), box(pg, "#lb-open")
         check(nb["x"] >= 16 and nb["x"] < ob["x"] and nb["y"] > H * 0.85, f"New sits bottom left, at least 16px from the edge ({nb})")
-        check(pg.text_content("#lb-where") == "All notes", "the bar says where you are")
+        check(pg.text_content("#lb-where") == "Projects", "the bar says where you are (the boards home)")
         shot(pg, "home")
 
         pg.tap("#lb-open"); pg.wait_for_timeout(200)
         rows = pg.eval_on_selector_all("#ns-list .ns-row", "(r) => r.map((x) => x.querySelector('.ns-name').textContent)")
-        check(rows[-1] == "All notes" and rows[-2] == "Alpha" and rows.index("Archived") < rows.index("Coracle"),
-              f"the sheet grows upward: All notes lowest, then the first project; views at the top ({rows})")
+        check(rows[-1] == "Projects" and rows[-2] == "All notes" and rows[-3] == "Alpha" and rows.index("Archived") < rows.index("Coracle"),
+              f"the sheet grows upward: Projects and All notes lowest, then the first project; views at the top ({rows})")
         check(box(pg, "#ns-q")["y"] > box(pg, "#ns-list")["y"], "the search field sits below the list")
         check(pg.is_hidden("#lb-topics"), "no topic row outside a project")
         shot(pg, "sheet")
 
         pg.tap("#ns-list .ns-row:has-text('Alpha')"); pg.wait_for_timeout(400)
         check(pg.is_hidden("#nav-sheet") and pg.text_content("#lb-where") == "Alpha", "picking a project closes the sheet and the bar says Alpha")
-        chips = pg.eval_on_selector_all("#lb-topics button", "(c) => c.map((x) => x.textContent)")
-        check(pg.is_visible("#lb-topics") and chips == ["All topics", "Lore", "Names"], f"its topics show above the bar ({chips})")
+        chips = pg.eval_on_selector_all("#lb-topics .tcard .t-name", "(c) => c.map((x) => x.textContent)")
+        check(pg.is_visible("#lb-topics") and chips == ["All topics", "Lore", "Names"], f"its topics show above the bar as cards ({chips})")
         check(box(pg, "#lb-topics")["y"] < box(pg, "#lb-open")["y"], "the topic row sits just above the bar")
         shot(pg, "project")
-        pg.tap("#lb-topics button:has-text('Lore')"); pg.wait_for_timeout(400)
+        pg.tap("#lb-topics .tcard:has-text('Lore')"); pg.wait_for_timeout(400)
         check(pg.text_content("#lb-where") == "Alpha · Lore", "one tap on a topic filters, and the bar says so")
         feed = [c for c in pg.evaluate("CALLS") if c.get("action") == "feed"]
         check(feed and feed[-1].get("topic") == "Lore" and feed[-1].get("project_id") == "a", "the feed asks for Alpha · Lore")

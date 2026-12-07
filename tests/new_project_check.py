@@ -1,4 +1,4 @@
-"""New project from the app (HOP-84): "+ New project" ends the pill row and sits in the phone's navigation sheet.
+"""New project from the app (HOP-84): "＋ New project" heads the boards home, "+ New project" ends the pill row and sits in the phone's navigation sheet.
 
 The sheet asks for a name and a one-line description (both required), creates the project, then lists the existing
 notes Hopper thinks belong; the ticked ones are filed through the tag action and the new project opens.
@@ -64,10 +64,9 @@ def main():
         pg = b.new_page(viewport={"width": 1440, "height": 900})
         errors = []; pg.on("pageerror", lambda e: errors.append(str(e)))
         pg.goto(url); pg.wait_for_timeout(800)
-        pills = pg.evaluate("() => [...document.querySelectorAll('#pills > button')].map((b) => b.textContent.trim())")
-        check(pills[-1] == "+ New project", f"+ New project ends the pill row of projects; only the Free / Stacked switch follows it ({pills})")
-
-        pg.click("#pills button:has-text('New project')"); pg.wait_for_timeout(200)
+        # Hopper opens on the project boards, where ＋ New project heads the grid.
+        check(pg.is_visible("#boards-new"), "＋ New project sits at the top of the boards")
+        pg.click("#boards-new"); pg.wait_for_timeout(200)
         check(pg.is_visible("#new-project"), "the new-project sheet opens")
         pg.fill("#np-name", "Pottery"); pg.click("#np-go"); pg.wait_for_timeout(200)
         check(not calls(pg, "create_project"), "no description, no project: the description is required")
@@ -83,6 +82,8 @@ def main():
         check(tags == [{"action": "tag", "id": "s1", "kind": "project", "op": "add", "name": "Pottery"}], f"the ticked note is filed in the new project ({tags})")
         check(not pg.is_visible("#new-project"), "the sheet closes")
         check(pg.evaluate("() => document.querySelector('#pills button.on')?.textContent.trim()") == "Pottery", "the new project opens")
+        pills = pg.evaluate("() => [...document.querySelectorAll('#pills > button')].map((b) => b.textContent.trim())")
+        check(pills[-1] == "+ New project", f"+ New project ends the pill row of projects; only the Free / Stacked switch follows it ({pills})")
 
         pg.click("#pills button:has-text('New project')"); pg.wait_for_timeout(200)
         pg.fill("#np-name", "alpha"); pg.fill("#np-desc", "x"); pg.click("#np-go"); pg.wait_for_timeout(400)

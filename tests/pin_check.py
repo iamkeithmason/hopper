@@ -64,18 +64,28 @@ def main():
         pg = b.new_page(viewport={"width": 1440, "height": 900})
         errors = []; pg.on("pageerror", lambda e: errors.append(str(e)))
         pg.goto(url); pg.wait_for_timeout(800)
-        check(pg.evaluate(order)[1:4] == ["Alpha", "Beta", "Coracle"], f"pills start in activity order ({pg.evaluate(order)})")
+        # Hopper opens on the project boards; the pill row belongs to the feed, so open All notes first.
+        pg.click(".board[data-project=all]"); pg.wait_for_timeout(400)
+        check(pg.evaluate(order)[0] == "‹ Projects", "the pill row starts with the way back to the boards")
+        check(pg.evaluate(order)[2:5] == ["Alpha", "Beta", "Coracle"], f"pills start in activity order ({pg.evaluate(order)})")
         pg.click("#pills button:has-text('Coracle')", button="right"); pg.wait_for_timeout(400)
-        check(pg.evaluate(order)[1] == "Coracle", f"right-click pins Coracle to the front ({pg.evaluate(order)})")
+        check(pg.evaluate(order)[2] == "Coracle", f"right-click pins Coracle to the front ({pg.evaluate(order)})")
         check(pg.evaluate(pinned) == ["Coracle"], "Coracle carries the pin mark")
         check(pg.evaluate(opened) == "All", "right-click doesn't open the project")
         check("Pinned Coracle" in (pg.text_content("#toast") or ""), "a toast says it was pinned")
         pg.click("#pills button:has-text('Beta')", button="right"); pg.wait_for_timeout(400)
-        check(pg.evaluate(order)[1:4] == ["Coracle", "Beta", "Alpha"], f"a second pin goes after the first ({pg.evaluate(order)})")
+        check(pg.evaluate(order)[2:5] == ["Coracle", "Beta", "Alpha"], f"a second pin goes after the first ({pg.evaluate(order)})")
         pg.click("#pills button:has-text('Coracle')", button="right"); pg.wait_for_timeout(400)
-        check(pg.evaluate(order)[1:4] == ["Beta", "Alpha", "Coracle"], f"unpinning puts Coracle back by activity ({pg.evaluate(order)})")
+        check(pg.evaluate(order)[2:5] == ["Beta", "Alpha", "Coracle"], f"unpinning puts Coracle back by activity ({pg.evaluate(order)})")
         pg.click("#pills button:has-text('Alpha')"); pg.wait_for_timeout(300)
         check(pg.evaluate(opened) == "Alpha", "a plain click still opens the project")
+        # Boards pin the same way: right-click a board.
+        pg.click("#pills button:has-text('Projects')"); pg.wait_for_timeout(400)
+        boards = "() => [...document.querySelectorAll('#boards-grid .board .b-name')].map((b) => b.textContent.trim())"
+        check(pg.is_visible("#boards") and pg.evaluate(boards)[:4] == ["All notes", "Beta", "Alpha", "Coracle"], f"‹ Projects goes back to the boards ({pg.evaluate(boards)})")
+        pg.click(".board[data-project=c]", button="right"); pg.wait_for_timeout(400)
+        check(pg.evaluate(boards)[1:3] == ["Beta", "Coracle"] and pg.is_visible(".board[data-project=c] .b-name svg") and pg.is_visible("#boards"),
+              f"right-click on a board pins it (after Beta, pinned first) without opening it ({pg.evaluate(boards)})")
         check(not errors, f"no script errors ({errors[:2]})")
 
         # Phone: the pills live in the navigation sheet (HOP-39). A touch long-press on a project there pins it, and the
@@ -92,7 +102,7 @@ def main():
         ph.wait_for_timeout(300)  # the pills have re-rendered in the new order by now
         ph.evaluate("() => { __b.dispatchEvent(new PointerEvent('pointerup', __o)); document.elementFromPoint(__o.clientX, __o.clientY).click(); }")
         ph.wait_for_timeout(400)
-        check(ph.evaluate(order)[1] == "Coracle" and "Coracle" in ph.evaluate(pinned), f"phone: a long-press pins Coracle, the last pill ({ph.evaluate(order)})")
+        check(ph.evaluate(order)[2] == "Coracle" and "Coracle" in ph.evaluate(pinned), f"phone: a long-press pins Coracle, the last pill ({ph.evaluate(order)})")
         check(ph.evaluate(opened) == "All", "phone: the tap that ends the long-press doesn't open whichever project is now under it")
         check(ph.is_visible("#nav-sheet"), "phone: the sheet stays open after pinning")
         ph.eval_on_selector("#ns-list .ns-row:has-text('Alpha')", """(b) => { const r = b.getBoundingClientRect(), o = { pointerType: 'touch', bubbles: true, clientX: r.x + 5, clientY: r.y + 5 };

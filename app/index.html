@@ -73,6 +73,17 @@
     <nav id="subpills" class="pills sub" aria-label="Topics" hidden></nav>
   </header>
   <main>
+    <!-- Boards home (7 Dec 2026): projects as boards, after Pinterest's profile page. All notes is the first board. -->
+    <section id="boards" class="boards" aria-label="Projects" hidden>
+      <div class="boards-head"><h2>Projects</h2><span id="boards-meta" class="muted"></span><button type="button" id="boards-new" class="chip-btn">＋ New project</button></div>
+      <div id="boards-grid" class="bgrid"></div>
+    </section>
+    <!-- Inside a project (computer): its name and description, then its topics as cards. On a phone they sit above the bar. -->
+    <section id="project-head" class="project-head" hidden>
+      <h2 id="ph-name"></h2>
+      <p id="ph-desc" class="muted"></p>
+      <nav id="topic-cards" class="tshelf" aria-label="Topics"></nav>
+    </section>
     <div id="view-banner" class="view-banner" hidden><span id="view-title"></span><span class="view-actions"><button id="view-empty" class="danger" hidden>Empty Bin</button><button id="view-exit">Back to notes</button></span></div>
     <p id="status" class="muted center"></p>
     <div id="pinned-wrap" hidden><h4 class="section-label">Pinned</h4><div id="pinned" class="feed"></div><h4 class="section-label">Others</h4></div>

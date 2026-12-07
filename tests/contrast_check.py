@@ -119,6 +119,11 @@ def main():
         for mode in ("light", "dark"):
             pg = b.new_page(viewport={"width": 1400, "height": 1000}, color_scheme=mode)
             pg.goto(url); pg.wait_for_timeout(1000)
+            # Hopper opens on the project boards: audit them, then open All notes for the feed.
+            for r in pg.evaluate(AUDIT, "#boards"):
+                total += 1
+                if not r["ok"]: fails.append((mode, "boards", r))
+            pg.click(".board[data-project=all]"); pg.wait_for_timeout(600)
             for r in pg.evaluate(AUDIT, "#feed"):
                 total += 1
                 if not r["ok"]: fails.append((mode, "feed", r))
