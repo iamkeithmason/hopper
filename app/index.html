@@ -65,7 +65,7 @@
 <section id="home" class="screen" hidden>
   <header id="top">
     <div class="bar">
-      <svg class="wordmark" role="img" aria-label="Hopper"><use href="#i-wordmark"/></svg>
+      <a href="/" class="wm-home" aria-label="Hopper, home"><svg class="wordmark" aria-hidden="true"><use href="#i-wordmark"/></svg></a>
       <form id="search-form" role="search">
         <input id="q" type="search" placeholder="Search by meaning…" autocomplete="off" enterkeyhint="search">
       </form>
@@ -88,7 +88,7 @@
     </section>
     <!-- Inside a project (computer): its name and description, then its topics as cards. On a phone they sit above the bar. -->
     <section id="project-head" class="project-head" hidden>
-      <h2 id="ph-name"></h2>
+      <div class="ph-top"><h2 id="ph-name"></h2><button type="button" id="ph-more" class="icon-btn" aria-label="Project options" title="Delete project"><svg><use href="#i-more"/></svg></button></div>
       <p id="ph-desc" class="muted"></p>
       <nav id="topic-cards" class="tshelf" aria-label="Topics"></nav>
     </section>
@@ -98,7 +98,7 @@
     <div id="feed" class="feed"></div>
     <div id="more" class="center muted"></div>
     <!-- Phones hide the top header, so the wordmark comes last in main, which phones lay out bottom-up, so it sits above the content and scrolls away. -->
-    <div class="wm-phone" aria-hidden="true"><svg class="wordmark"><use href="#i-wordmark"/></svg></div>
+    <a href="/" class="wm-phone wm-home" aria-label="Hopper, home"><svg class="wordmark" aria-hidden="true"><use href="#i-wordmark"/></svg></a>
   </main>
   <!-- Phone (HOP-39, left-handed): one bar at the bottom. New on the left; the wide button says where you are and
        opens the navigation sheet. Inside a project, its topics float just above the bar. The top header is hidden below 700px. -->
@@ -140,6 +140,21 @@
     <div class="actions">
       <button type="button" id="np-cancel" data-close="new-project">Cancel</button>
       <button type="submit" class="primary" id="np-go">Create</button>
+    </div>
+  </form>
+</section>
+
+<!-- Delete a project: its notes stay unless Keith ticks the Bin -->
+<section id="project-sheet" class="overlay" hidden>
+  <form id="pd-form" class="sheet capture">
+    <div class="sheet-head"><h2 id="pd-head">Delete project</h2><button type="button" class="icon-btn close" data-close="project-sheet" aria-label="Close">✕</button></div>
+    <div class="capture">
+      <p id="pd-note"></p>
+      <label id="pd-bin-row" class="pd-bin"><input type="checkbox" id="pd-bin"> <span id="pd-bin-label"></span></label>
+    </div>
+    <div class="actions">
+      <button type="button" data-close="project-sheet">Cancel</button>
+      <button type="submit" class="primary" id="pd-go">Delete project</button>
     </div>
   </form>
 </section>

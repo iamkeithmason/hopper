@@ -346,6 +346,43 @@ function goBoards(push = true) {
   setView(null); renderPills(); resetFeed();
 }
 $("boards-new").addEventListener("click", openNewProject);
+// The wordmark is the way home: the boards, from anywhere (a note, a project, a search, Archived or the Bin).
+for (const a of document.querySelectorAll(".wm-home")) a.addEventListener("click", async (e) => {
+  e.preventDefault();
+  if (state.note) { await closeDetail(); history.replaceState({}, "", "/"); }
+  goBoards(false);
+});
+
+// Delete a project (7 Dec 2026). Its notes stay in Hopper unless Keith ticks the Bin for those in no other project.
+async function openDeleteProject() {
+  const id = state.project, p = state.projects.find((x) => x.id === id);
+  if (!p) return;
+  try {
+    const { notes, only_here } = await api({ action: "delete_project", project_id: id, preview: true });
+    state.deleting = id;
+    $("pd-head").textContent = `Delete ${p.name}?`;
+    $("pd-note").textContent = notes
+      ? `Its ${plural(notes, "note")} stay in Hopper, in All notes${notes > only_here ? " and their other projects" : ""}. Its sections go with it.`
+      : "It has no notes.";
+    $("pd-bin").checked = false;
+    $("pd-bin-row").hidden = !only_here;
+    $("pd-bin-label").textContent = `Also move the ${only_here === 1 ? "note" : `${plural(only_here, "note")}`} in no other project to the Bin (you can restore ${only_here === 1 ? "it" : "them"} for 7 days)`;
+    $("project-sheet").hidden = false;
+  } catch (e) { toast(e.message); }
+}
+$("ph-more").addEventListener("click", openDeleteProject);
+$("pd-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const id = state.deleting, p = state.projects.find((x) => x.id === id);
+  $("pd-go").disabled = true;
+  try {
+    const { binned } = await api({ action: "delete_project", project_id: id, bin_notes: $("pd-bin").checked });
+    closeOverlay("project-sheet");
+    await loadProjects();
+    goBoards(false);
+    toast(`Deleted ${p?.name ?? "the project"}${binned ? `; ${plural(binned, "note")} moved to the Bin` : ""}`);
+  } catch (err) { toast(err.message); } finally { $("pd-go").disabled = false; }
+});
 function topicCards(onpick) {
   const p = state.projects.find((x) => x.id === state.project);
   const t = (name, label, meta, cover, section) => {
@@ -2211,6 +2248,10 @@ function renderNav() {
       onclick: () => { track("topic", { project_id: state.project, topic: name }); closeNav(); leaveSearch(); state.topic = name; pickTopic(); } }, label);
     const p = state.projects.find((x) => x.id === state.project);
     kids.push(group(`${state.sectioned ? "Sections" : "Topics"} in ${p?.name ?? "this project"}`), el("div", { class: "ns-chips" }, chip(allLabel(), null), ...state.topics.map((t) => chip(t.name, t.name))));
+  }
+  if (!fl && normal && state.project) {
+    const p = state.projects.find((x) => x.id === state.project);
+    if (p) kids.push(row(`Delete ${p.name}…`, "bin", false, () => { closeNav(); openDeleteProject(); }));
   }
   if (!fl && state.q) kids.push(row(`Clear search “${state.q}”`, "close", false, () => { closeNav(); leaveSearch(); resetFeed(); }));
   if (f) kids.push(el("button", { type: "submit", form: "ns-form", class: "ns-row go" }, icon("search"), el("span", { class: "ns-name" }, `Search notes for “${f}”`)));
