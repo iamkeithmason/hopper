@@ -1,5 +1,6 @@
 :root {
   --bg: #f7f4ee; --card: #fff; --ink: #1c1b19; --line: #e4dfd5; --accent: #d6784a;
+  --brand: #0078BF; /* Riso Blue, the brand ink: the wordmark only for now (brand book v0.2, 7 Dec 2026) */
   --shadow: 0 1px 2px rgba(0,0,0,.05), 0 4px 14px rgba(0,0,0,.05);
   /* Space (design guardrails, 27 Nov 2026): every margin, padding and gap is a step on this scale, fine steps of 2 up
      to 16, then 4s and 8s. A step is named by its size: var(--space-12) is 12px. A spacing token that isn't a step is
@@ -75,6 +76,10 @@ textarea { resize: vertical; }
 /* sign in */
 .signin-box { max-width: 340px; margin: 18vh auto 0; padding: 0 var(--space-20); text-align: center; }
 .signin-box img { border-radius: var(--radius-card); }
+.wordmark { display: block; height: var(--lh-title); width: auto; aspect-ratio: 3094 / 862; fill: var(--brand); flex: none; }
+.signin-box h1 .wordmark { height: var(--space-40); margin: 0 auto; }
+.bar .wordmark { margin: 0 var(--space-10) 0 var(--space-4); }
+.wm-phone { display: none; }
 .signin-box h1 { margin: var(--space-10) 0 var(--space-24); font-size: var(--fs-display); line-height: var(--lh-display); }
 .signin-box form { display: grid; gap: var(--space-10); text-align: left; }
 .signin-box #code-form { margin-top: var(--space-16); }
@@ -445,6 +450,7 @@ button.chip { font: inherit; color: inherit; }
 .lbar, .phone-only { display: none; }
 @media (max-width: 699px) {
   header#top { display: none; }
+  .wm-phone { display: block; padding: 0 var(--space-4) var(--space-10); }
   main { padding-top: calc(env(safe-area-inset-top) + var(--space-10)); padding-bottom: calc(env(safe-area-inset-bottom) + var(--clear-bar)); }
   .lbar { display: flex; flex-direction: column; align-items: stretch; gap: var(--space-8); position: fixed; z-index: 15; left: max(16px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right)); bottom: calc(env(safe-area-inset-bottom) + var(--space-12)); transition: transform var(--dur-state) var(--ease-out); }
   .lbar.hide { transform: translateY(calc(100% + 40px)); }
