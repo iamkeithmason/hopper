@@ -402,6 +402,75 @@ async function pageMeta(url: string): Promise<PageMeta> {
 // it lands in. Semantic-only hits under SEM_FLOOR are left out: gte-small scores noise at 0.80 to 0.82 (Keith chose 0.82).
 const KW = { title: 0.2, tag: 0.15, summary: 0.1, body: 0.05 };
 const SEM_FLOOR = 0.82;
+// Smart boards (7 Dec 2026): Hopper groups notes by what they are, from its own reads, so Keith files nothing. A note
+// sits on a board when at least a third of its read pictures (its own, a page's figures and first screens) are of that
+// board's kinds, or when its medium says so (a stated or inferred app-screen, print-page, book-page or video). A note
+// can sit on several boards. Boards under MIN_BOARD notes stay hidden. `words` are what a search can call the board.
+const BOARDS = [
+  { key: "app", name: "App screens", kinds: ["app-ui", "dashboard"], media: ["app-screen"],
+    words: ["app screenshots", "app screenshot", "app screens", "app screen", "app ui", "app uis", "app design", "app designs", "mobile apps", "mobile app", "apps", "app"] },
+  { key: "web", name: "Websites", kinds: ["web-ui"], media: [],
+    words: ["websites", "website", "web design", "web designs", "landing pages", "landing page", "web pages", "sites"] },
+  { key: "type", name: "Type and lettering", kinds: ["typography"], media: [],
+    words: ["typefaces", "typeface", "type specimens", "type specimen", "fonts", "font", "typography", "lettering", "hand lettering", "calligraphy", "type"] },
+  { key: "identity", name: "Logos and identity", kinds: ["brand-identity", "logo", "packaging"], media: [],
+    words: ["logos", "logo", "brand identity", "brand identities", "branding", "brand boards", "identity", "packaging"] },
+  { key: "illustration", name: "Illustration", kinds: ["illustration"], media: [],
+    words: ["illustrations", "illustration", "drawings", "artwork"] },
+  { key: "palette", name: "Colour palettes", kinds: ["palette"], media: [],
+    words: ["colour palettes", "color palettes", "colour palette", "color palette", "palettes", "palette", "colour schemes", "color schemes"] },
+  { key: "print", name: "Print and editorial", kinds: ["editorial", "poster"], media: ["print-page"],
+    words: ["print layouts", "editorial", "magazine layouts", "magazines", "posters", "poster", "print"] },
+  { key: "game", name: "Game and rulebook pages", kinds: ["game-layout"], media: [],
+    words: ["rulebook pages", "rulebook layouts", "rulebooks", "rulebook", "game layouts", "game pages"] },
+  { key: "chart", name: "Charts and diagrams", kinds: ["data-viz", "diagram"], media: [],
+    words: ["charts", "chart", "diagrams", "diagram", "data viz", "data visualisation", "data visualization", "flows", "sitemaps"] },
+  { key: "photo", name: "Photography", kinds: ["photography", "product", "interior"], media: [],
+    words: ["photography", "photographs", "photos", "photo"] },
+  { key: "map", name: "Maps", kinds: ["map"], media: [], words: ["maps", "map"] },
+  { key: "book", name: "Book pages", kinds: [], media: ["book-page"], words: ["book pages", "book page"] },
+  { key: "video", name: "Videos", kinds: [], media: ["video"], words: ["videos", "video", "clips"] },
+];
+const MIN_BOARD = 3;
+// A search with more words than a board's name lifts that board's notes by this much (and lowers their floor by it).
+const BOARD_LIFT = 0.04;
+// Words around a board's name that don't narrow it: "show me all app screenshots for inspiration" is the whole board.
+const FILLER = new Set(["show", "me", "my", "all", "every", "the", "of", "for", "some", "any", "examples", "example", "inspo",
+  "inspiration", "references", "reference", "ideas", "screenshots", "screenshot", "screens", "images", "pictures", "saved", "and", "with"]);
+// The board a search names, and the words left once its name and filler are taken out.
+function boardInQuery(q: string) {
+  const text = ` ${q.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim()} `;
+  let best: { board: (typeof BOARDS)[number]; word: string } | null = null;
+  for (const board of BOARDS) for (const word of board.words)
+    if (text.includes(` ${word} `) && (!best || word.length > best.word.length)) best = { board, word };
+  if (!best) return null;
+  const rest = text.replace(` ${best.word} `, " ").trim().split(" ").filter((w) => w && !FILLER.has(w));
+  return { board: best.board, rest: rest.join(" ") };
+}
+// Every (note, board) pair for live, unlocked, unarchived notes; one board when `key` is given.
+async function boardNotes(key: string | null = null) {
+  const pick = BOARDS.filter((b) => !key || b.key === key);
+  const kindMap = pick.flatMap((b) => b.kinds.map((k) => [k, b.key]));
+  const mediumMap = pick.flatMap((b) => b.media.map((m) => [m, b.key]));
+  const kinds = kindMap.map((x) => x[0]), kindBoards = kindMap.map((x) => x[1]);
+  const media = mediumMap.map((x) => x[0]), mediumBoards = mediumMap.map((x) => x[1]);
+  return await sql`
+    with img as (
+      select a.note_id, a.design_read->>'kind' as kind from hopper.attachments a
+      where a.design_read ? 'kind' and (a.image_role is null or a.image_role in ('figure', 'first-screen-1440'))),
+    tot as (select note_id, count(*) as t from img group by note_id),
+    km as (select * from unnest(${sql.array(kinds)}::text[], ${sql.array(kindBoards)}::text[]) as m(kind, board)),
+    mm as (select * from unnest(${sql.array(media)}::text[], ${sql.array(mediumBoards)}::text[]) as m(medium, board)),
+    pairs as (
+      select i.note_id, km.board from img i join km on km.kind = i.kind join tot on tot.note_id = i.note_id
+      group by i.note_id, km.board, tot.t having count(*)::float8 / tot.t >= 0.34
+      union
+      select n.id, mm.board from hopper.notes n join mm on mm.medium = n.medium)
+    select p.note_id, p.board, n.created_at, n.image_path, n.link_thumb from pairs p join hopper.note_cards n on n.id = p.note_id
+    where not n.is_locked and not n.archived and n.deleted_at is null
+    order by n.created_at desc`;
+}
+
 // A case-insensitive whole-word pattern for the query (Postgres \m and \M mark word starts and ends).
 function wordPattern(q: string) {
   const body = q.replace(/[\\^$.|?*+()[\]{}]/g, "\\$&").replace(/\s+/g, "\\s+");
@@ -1092,7 +1161,12 @@ Deno.serve(async (req: Request) => {
           from hopper.projects p left join hopper.note_projects np on np.project_id = p.id
           left join hopper.note_topics nt on nt.note_id = np.note_id left join hopper.topics t on t.id = nt.topic_id
           group by p.id, p.description`;
-        const urls = await signed([...live, ...allPics].map((r: any) => r.image_path));
+        // Smart boards: Hopper's own groupings by what a note is, with the same kind of cover.
+        const pairs = await boardNotes();
+        const smart = BOARDS.map((bd) => ({ bd, mine: pairs.filter((r: any) => r.board === bd.key) }))
+          .filter((x) => x.mine.length >= MIN_BOARD);
+        const smartPics = smart.flatMap((x) => x.mine.filter((r: any) => r.image_path || r.link_thumb).slice(0, 3));
+        const urls = await signed([...live, ...allPics, ...smartPics].map((r: any) => r.image_path));
         const pic = (r: any) => (r.image_path ? urls[r.image_path] : r.link_thumb) ?? null;
         const metaOf = new Map(meta.map((m: any) => [m.id, m]));
         const cover = (id: string) => {
@@ -1105,6 +1179,8 @@ Deno.serve(async (req: Request) => {
         return json({
           projects: rows.map((r: any) => ({ ...r, description: metaOf.get(r.id)?.description ?? null, topics: metaOf.get(r.id)?.topics ?? 0, cover: cover(r.id) })),
           all: { notes: total, cover: allPics.map(pic).filter(Boolean).map((image: string) => ({ image })) },
+          boards: smart.map(({ bd, mine }) => ({ key: bd.key, name: bd.name, notes: mine.length,
+            cover: mine.filter((r: any) => r.image_path || r.link_thumb).slice(0, 3).map(pic).filter(Boolean).map((image: string) => ({ image })) })),
         });
       }
       case "create_project": {
@@ -1167,11 +1243,14 @@ Deno.serve(async (req: Request) => {
         const before = b.before ?? null;
         const project = b.project_id ?? null;
         const topic = b.topic ?? null;
+        // A smart board (7 Dec 2026): only the notes Hopper put on it.
+        const kind = BOARDS.some((x) => x.key === b.kind) ? String(b.kind) : null;
+        const onKind = kind ? (await boardNotes(kind)).map((r: any) => r.note_id) : [];
         const archived = Boolean(b.archived);
         const pinned = b.pinned === undefined ? null : Boolean(b.pinned);
         // Stacked view (HOP-85): notes in a stack leave the feed, and each stack comes back with the page that holds
         // its newest note, for the app to place among the cards by date. The Pinned row is never stacked.
-        const stacked = Boolean(b.stacked) && !archived && pinned !== true;
+        const stacked = Boolean(b.stacked) && !archived && pinned !== true && !kind;
         const groups = stacked ? await stackGroups(project, topic) : [];
         const hide = [...new Set(groups.flatMap((g) => g.note_ids))];
         const rows = await sql`
@@ -1182,6 +1261,7 @@ Deno.serve(async (req: Request) => {
             and (${before}::timestamptz is null or n.created_at < ${before}::timestamptz)
             and (${project}::uuid is null or exists (select 1 from hopper.note_projects np where np.note_id = n.id and np.project_id = ${project}::uuid))
             and (${topic}::text is null or exists (select 1 from hopper.note_topics nt join hopper.topics t on t.id = nt.topic_id where nt.note_id = n.id and t.name = ${topic}::text))
+            and (${kind}::text is null or n.id = any(${sql.array(onKind)}::uuid[]))
           order by n.created_at desc limit ${limit}`;
         if (!stacked) return json({ notes: await cards(rows) });
         // A full page ends at its oldest note; the last page takes every older stack too.
@@ -1215,9 +1295,14 @@ Deno.serve(async (req: Request) => {
         // HOP-34, as in hopper-mcp's search_notes: whole-word keyword hits weighted by field and added to the semantic
         // score; semantic-only hits under SEM_FLOOR left out.
         const word = wordPattern(q);
+        // Smart boards: a search that names a board ("app screenshots", "typefaces") brings the whole board.
+        const named = boardInQuery(q);
+        const onBoard = named ? await boardNotes(named.board.key) : [];
+        const boardIds = onBoard.map((r: any) => r.note_id);
+        // A list question wants more than the closest few: up to 100 hits (40 before 7 Dec 2026).
         const rows = await sql`
           with sem as (
-            select e.note_id from hopper.note_embeddings e order by e.embedding <=> ${vec}::extensions.vector limit 40),
+            select e.note_id from hopper.note_embeddings e order by e.embedding <=> ${vec}::extensions.vector limit 100),
           kw as (
             select n.id as note_id,
               case when n.title ~* ${word} then ${KW.title}::float8
@@ -1234,20 +1319,38 @@ Deno.serve(async (req: Request) => {
                    or exists (select 1 from hopper.note_links l where l.note_id = n.id and l.page_text ~* ${word})
                    or exists (select 1 from hopper.note_works nw join hopper.works w on w.id = nw.work_id where nw.note_id = n.id and w.title ~* ${word})
                    or exists (select 1 from hopper.note_people np join hopper.people p on p.id = np.person_id where np.note_id = n.id and p.name ~* ${word}))
-            order by bonus desc limit 30),
-          cand as (select note_id from sem union select note_id from kw),
+            order by bonus desc limit 100),
+          cand as (select note_id from sem union select note_id from kw union select unnest(${sql.array(boardIds)}::uuid[])),
           hits as (
             select c.note_id, coalesce(1 - (e.embedding <=> ${vec}::extensions.vector), 0) + coalesce(k.bonus, 0) as score,
                    coalesce(1 - (e.embedding <=> ${vec}::extensions.vector), 0) as sem, k.bonus
             from cand c left join hopper.note_embeddings e on e.note_id = c.note_id left join kw k on k.note_id = c.note_id)
-          select n.*, h.score from hits h join hopper.note_cards n on n.id = h.note_id
-          where not n.is_locked and n.deleted_at is null and (h.bonus is not null or h.sem >= ${SEM_FLOOR})
-          order by h.score desc limit 40`;
+          select n.*, h.score, h.sem, h.bonus from hits h join hopper.note_cards n on n.id = h.note_id
+          where not n.is_locked and n.deleted_at is null
+            and (h.bonus is not null or h.sem >= ${SEM_FLOOR} or h.note_id = any(${sql.array(boardIds)}::uuid[]))
+          order by h.score desc limit ${200 + boardIds.length}`;
+        let found = rows;
+        if (named) {
+          const on = new Set(boardIds);
+          const plain = (r: any) => r.bonus !== null || r.sem >= SEM_FLOOR;
+          if (!named.rest) {
+            // Only the board's name: the whole board, newest first as on the board itself, then other close matches.
+            const mine = rows.filter((r: any) => on.has(r.id)).sort((a: any, z: any) => +new Date(z.created_at) - +new Date(a.created_at));
+            found = [...mine, ...rows.filter((r: any) => !on.has(r.id) && plain(r)).slice(0, 100)];
+          } else {
+            // More words ("app screenshots for onboarding", "type scale"): the board's notes get a small lift and a
+            // slightly lower bar, and everything is ranked together, so a close note off the board still leads.
+            found = rows.filter((r: any) => plain(r) || (on.has(r.id) && r.sem >= SEM_FLOOR - BOARD_LIFT))
+              .sort((a: any, z: any) => (z.score + (on.has(z.id) ? BOARD_LIFT : 0)) - (a.score + (on.has(a.id) ? BOARD_LIFT : 0)))
+              .slice(0, 100);
+          }
+        }
         // HOP-63: Keith searched in the app. Only the query's length is kept, never its words.
         const device = b.device === "phone" || b.device === "desktop" ? b.device : null;
         await sql`insert into hopper.ui_events (event, actor, device, query_len, result_ids)
-                  values ('search', 'keith', ${device}, ${q.length}, ${sql.array(rows.map((r: any) => r.id))}::uuid[])`.catch(() => {});
-        return json({ notes: await cards(rows) });
+                  values ('search', 'keith', ${device}, ${q.length}, ${sql.array(found.map((r: any) => r.id))}::uuid[])`.catch(() => {});
+        return json({ notes: await cards(found),
+          board: named ? { key: named.board.key, name: named.board.name, notes: boardIds.length, narrowed: Boolean(named.rest) } : null });
       }
       case "note": {
         const [n] = await sql`select * from hopper.notes where id = ${b.id}`;
