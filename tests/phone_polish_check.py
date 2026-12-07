@@ -119,6 +119,10 @@ def main():
             check(pg.is_visible("#boards") and pg.evaluate(WIDE) <= 0, f"{w}px: the boards home doesn't scroll sideways ({pg.evaluate(WIDE)}px over)")
             wm = pg.eval_on_selector("#wm-phone", "(e) => ({ pos: getComputedStyle(e).position, top: e.querySelector('svg').getBoundingClientRect().top })")
             check(wm["pos"] == "fixed" and 0 <= wm["top"] <= 24, f"{w}px: the wordmark is pinned to the top of the boards home ({wm})")
+            one = pg.evaluate("""[...document.querySelectorAll('#kinds .boards-head > *, #kinds-grid .b-name')].map((e) => {
+              const lh = parseFloat(getComputedStyle(e).lineHeight); return { t: e.textContent, lines: Math.round(e.getBoundingClientRect().height / lh),
+              cut: e.scrollWidth > e.clientWidth, ell: getComputedStyle(e).textOverflow }; })""")
+            check(all(o["lines"] == 1 and (not o["cut"] or o["ell"] == "ellipsis") for o in one), f"{w}px: \"Sorted by Hopper\", its line and its board names each stay on one line, cut with an ellipsis ({[o for o in one if o['lines'] != 1 or (o['cut'] and o['ell'] != 'ellipsis')]})")
             if w == 390: shot(pg, "boards-home")
             pg.tap("#boards-grid .board >> nth=0"); pg.wait_for_timeout(1200)
             check(pg.evaluate(WIDE) <= 0, f"{w}px: a project doesn't scroll sideways")

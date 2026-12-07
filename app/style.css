@@ -787,7 +787,10 @@ button.chip { font: inherit; color: inherit; }
 @media (max-width: 699px) {
   #boards > .boards-head { order: 0; } #kinds { order: 1; } #boards-grid { order: 2; }
   .kinds { margin: var(--space-24) 0 0; padding: var(--space-16) 0 0; border-top: 1px solid var(--line); }
-  .kinds .boards-head { margin: 0 0 var(--space-12); flex-wrap: wrap; row-gap: 0; }
+  /* one line each (Keith, 7 Dec): the description gives way with an ellipsis before the heading does */
+  .kinds .boards-head { margin: 0 0 var(--space-12); gap: var(--space-8); min-width: 0; }
+  .kinds .boards-head h3 { flex: none; white-space: nowrap; }
+  .kinds .boards-head .muted { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .kinds .boards-head h3 { font-size: var(--fs-label); line-height: var(--lh-label); }
   /* bleeds to the screen's edges: out by main's own side padding, no further, or the page scrolls sideways */
   .kgrid { display: flex; overflow-x: auto; scrollbar-width: none; gap: var(--space-10); margin: 0 calc(-1 * var(--space-8)); padding: 0 var(--space-8); }
@@ -796,6 +799,6 @@ button.chip { font: inherit; color: inherit; }
   .kgrid .bcover { grid-template-columns: 1fr; grid-template-rows: 1fr; aspect-ratio: 1; }
   .kgrid .bcover > :first-child { grid-row: auto; }
   .kgrid .bcover > :not(:first-child) { display: none; }
-  .kgrid .b-name { white-space: normal; font-size: var(--fs-label); line-height: var(--lh-label); }
+  .kgrid .b-name { display: block; font-size: var(--fs-label); line-height: var(--lh-label); } /* one line, ellipsis (block, so text-overflow applies) */
   .kgrid .b-meta { display: none; }
 }
