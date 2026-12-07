@@ -843,7 +843,8 @@ let lastY = 0;
 addEventListener("scroll", () => {
   const y = scrollY;
   $("top").classList.toggle("hide", y > lastY && y > 120);
-  $("lbar").classList.toggle("hide", flipped() ? y < lastY && fromBottom() > 120 : y > lastY && y > 120);
+  const hide = flipped() ? y < lastY && fromBottom() > 120 : y > lastY && y > 120;
+  $("lbar").classList.toggle("hide", hide); $("wm-phone").classList.toggle("hide", hide);
   lastY = y;
 }, { passive: true });
 
@@ -1081,12 +1082,33 @@ function imageBlock(n) {
   const room = editable && ownImages(n).length < MAX_IMAGES && !hasPages(n);
   if (!imgs.length) return null;
   return el("div", { class: "d-images" },
-    imgs.map((i) => el("figure", { class: "d-img" }, i.video?.url ? clip(i) : el("img", { src: i.url, alt: i.caption || "" }), editable ? imageActions(n, i) : null)),
+    imgs.map((i) => el("figure", { class: "d-img" }, i.video?.url ? clip(i) : picture(i), editable ? imageActions(n, i) : null)),
     room && imgs.length ? el("div", { class: "img-acts" }, pickButton("Add image", true, async (pics) => {
       await api({ action: "add_images", id: n.id, images: await Promise.all(pics.slice(0, MAX_IMAGES - ownImages(n).length).map(shrink)) });
       return pics.length > 1 ? "Images added" : "Image added";
     })) : null);
 }
+// A note's picture with its stored size, so the note keeps its layout while the picture loads (Keith, 7 Dec 2026:
+// opening a note often shifted). Older replies without sizes still work; the picture then sizes itself on arrival.
+const picture = (i, alt = i.caption || "") => el("img", { src: i.url, alt, ...(i.width && i.height ? { width: i.width, height: i.height } : {}) });
+// Every note with a picture opens with it, as the Pinterest imports do (Keith, 7 Dec 2026). A note with pictures of its
+// own leads with them (imageBlock); otherwise the one-column view leads with its video link's player, its captured
+// page's first screen, or its link's preview picture, and "From the page" below no longer repeats it.
+function leadMedia(n) {
+  if (topImages(n).length) return null;
+  const v = videoEmbed(n);
+  if (v) return el("div", { class: "d-images lead" }, videoFrame(v, n.links[0].page_title));
+  const shots = (n.images || []).filter((i) => i.url && i.page);
+  const shot = shots.find((i) => i.role === "first-screen-1440") || shots.find((i) => i.role === "first-screen-390");
+  if (shot) return el("div", { class: "d-images lead" }, el("figure", { class: "d-img" }, picture(shot, "First screen of the page")));
+  const l = n.links?.[0];
+  if (l?.thumbnail_url && !n.images?.length) return el("div", { class: "d-images lead" }, el("figure", { class: "d-img" },
+    el("img", { src: l.thumbnail_url, alt: l.page_title || "", referrerpolicy: "no-referrer" })));
+  return null;
+}
+const videoFrame = (src, title) => el("div", { class: "embed" }, el("iframe", { src, title: title || "Video", loading: "lazy",
+  allow: "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share",
+  allowfullscreen: true, referrerpolicy: "strict-origin-when-cross-origin" }));
 // A video or GIF kept from a post plays where its poster frame would sit. Both start by themselves when the note
 // opens, silent and looping, as on the post (Keith asked, 4 Dec). Videos keep their controls, so a tap brings the
 // sound up. Under reduced motion nothing starts by itself, and nothing downloads until it is played.
@@ -1385,6 +1407,7 @@ function unreadPage(n, l, desc) {
   return el("div", { class: "p-unread" }, el("span", {}, "Couldn't read this page."), retry, add, file);
 }
 
+// onStage: the link's video or picture is already shown (on the desktop stage, or leading the note), so it isn't repeated.
 function fromPage(n, onStage = false) {
   const l = n.links?.[0];
   if (!l) return null;
@@ -1393,12 +1416,7 @@ function fromPage(n, onStage = false) {
   // On the desktop gallery a video link already plays on the stage.
   for (const [re, src] of onStage ? [] : VIDEO) {
     const m = l.url.match(re);
-    if (m) {
-      media = el("div", { class: "embed" }, el("iframe", { src: src(m[1]), title: l.page_title || "Video", loading: "lazy",
-        allow: "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share",
-        allowfullscreen: true, referrerpolicy: "strict-origin-when-cross-origin" }));
-      break;
-    }
+    if (m) { media = videoFrame(src(m[1]), l.page_title); break; }
   }
   if (!media && !onStage && l.thumbnail_url && !n.images?.length) {
     media = el("a", { href: l.url, target: "_blank", rel: "noopener noreferrer" },
@@ -1692,6 +1710,18 @@ function detailSkeleton(from) {
   ].filter(Boolean);
 }
 
+// The loading view already shows the tapped card's picture at the top. When the note's first picture is the same one
+// (a signed address differs only in its token), it takes the address already loaded, so it is drawn at once at its
+// size and nothing below it moves.
+const picPath = (u) => { try { return new URL(u, location.href).pathname; } catch { return u; } };
+function keepLoaded(body, top) {
+  const was = body.querySelector(".d-images img"), now = top?.querySelector?.("img");
+  if (was?.complete && was.naturalWidth && now && picPath(was.src) === picPath(now.src)) {
+    now.src = was.src;
+    if (!now.getAttribute("width")) { now.width = was.naturalWidth; now.height = was.naturalHeight; }
+  }
+}
+
 async function openNote(id, push = true, from = null) {
   if (push) { history.pushState({ note: id }, "", `/n/${id}`); track("note_open", { note_id: id }); } // HOP-63: a tap on a card
   // A card inside the note view (Related) opens in place; only a card on the board expands.
@@ -1735,9 +1765,12 @@ async function openNote(id, push = true, from = null) {
     bodyBox.addEventListener("input", () => { autosize(bodyBox); queueSave({ body: bodyBox.value }); });
     const hasList = Array.isArray(n.list_items) && n.list_items.length;
     if (n.deleted_at) { title.readOnly = true; bodyBox.readOnly = true; }
+    const lead = spread ? null : leadMedia(n);
+    const top = spread ? el("div", { id: "s-acts", class: "s-acts" }) : (imageBlock(n) || lead);
+    keepLoaded(body, top);
     body.replaceChildren(...[
       binBar,
-      spread ? el("div", { id: "s-acts", class: "s-acts" }) : imageBlock(n),
+      top,
       setRead(n),
       designNotes(n),
       title,
@@ -1750,7 +1783,7 @@ async function openNote(id, push = true, from = null) {
       // Captured pages after Keith's own note: each is long, and his title, tags and why-saved line come first.
       ...capturedPages(n),
       otherImages(n),
-      fromPage(n, spread && !!stageVideo(n)),
+      fromPage(n, !!lead || (spread && !!stageVideo(n))),
       !spread && related?.length ? el("h3", {}, "Related in your Hopper") : null,
       !spread && related?.length ? el("div", { class: "related" }, related.map(card)) : null,
     ].filter(Boolean));
@@ -1837,10 +1870,15 @@ $("detail").addEventListener("click", (e) => { if (e.target.id === "detail") $("
 // frame, never past its edges. A double tap, or pinching back below 1x, settles it back to fit. Images that aren't
 // zoomed scroll and pull the sheet down as before; touch-action in style.css hands pinches to this code instead of
 // zooming the whole page. Under reduced motion it still follows the fingers but settles without the glide.
-(function pinchZoom() {
-  const body = $("d-body"), zoom = new WeakMap(); // img -> { s, x, y }
+// Touch on pictures. In a note (Keith picked stay-zoomed, 26 Nov): two fingers zoom a picture 1x to 4x about the
+// point between them and it stays zoomed, clipped to its own box; one finger drags a zoomed picture; a double tap on a
+// zoomed picture fits it again, and a double tap on a picture at rest opens it full screen (Keith, 7 Dec 2026). Full
+// screen: the same pinch and drag, unclipped; a double tap zooms in at the tap and back; a swipe sideways steps
+// through the note's pictures and a swipe down closes, both only while the picture is at rest.
+function touchZoom(box, { clip, eligible, doubleTap, swipe }) {
+  const zoom = new WeakMap(); // img -> { s, x, y }
   const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
-  let img = null, g = null, lastTap = null;
+  let img = null, g = null, lastTap = null, tap = null;
   const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
   const mid = (t) => t.length > 1 ? { x: (t[0].clientX + t[1].clientX) / 2, y: (t[0].clientY + t[1].clientY) / 2 } : { x: t[0].clientX, y: t[0].clientY };
   const get = (e) => zoom.get(e) || { s: 1, x: 0, y: 0 };
@@ -1850,26 +1888,33 @@ $("detail").addEventListener("click", (e) => { if (e.target.id === "detail") $("
     z.x = Math.min(0, Math.max(w * (1 - z.s), z.x)); z.y = Math.min(0, Math.max(h * (1 - z.s), z.y));
     e.style.transition = glide && !still() ? "transform var(--dur-exit) var(--ease-sheet), clip-path var(--dur-exit) var(--ease-sheet)" : "none";
     e.style.transform = z.s > 1 ? `translate(${z.x}px, ${z.y}px) scale(${z.s})` : "";
-    // clip to the picture's own box, so a zoomed picture never covers the text or buttons around it
+    // in a note, clip to the picture's own box, so a zoomed picture never covers the text or buttons around it
     const l = -z.x / z.s, t = -z.y / z.s;
-    e.style.clipPath = z.s > 1 ? `inset(${t}px ${w - l - w / z.s}px ${h - t - h / z.s}px ${l}px)` : e.style.clipPath && "inset(0px)"; // glides back to the whole box
+    if (clip) e.style.clipPath = z.s > 1 ? `inset(${t}px ${w - l - w / z.s}px ${h - t - h / z.s}px ${l}px)` : e.style.clipPath && "inset(0px)"; // glides back to the whole box
     e.classList.toggle("zoomed", z.s > 1);
     zoom.set(e, z);
   };
   const reset = (e) => apply(e, { s: 1, x: 0, y: 0 }, true);
+  const zoomTo = (e, s, px, py) => { const r = e.getBoundingClientRect(), lx = (px - r.left) / r.width * e.offsetWidth, ly = (py - r.top) / r.height * e.offsetHeight;
+    apply(e, { s, x: lx - s * lx, y: ly - s * ly }, true); };
   const begin = (e) => {
     const z = get(img), r = img.getBoundingClientRect(), m = mid(e.touches);
     // the picture's untransformed corner, and the point of the picture under the fingers
     const left = r.left - z.x, top = r.top - z.y;
     g = { z, left, top, d0: e.touches.length > 1 ? Math.max(1, dist(e.touches)) : 0, m0: m, lx: (m.x - left - z.x) / z.s, ly: (m.y - top - z.y) / z.s, moved: false };
   };
-  body.addEventListener("touchstart", (e) => {
+  box.addEventListener("touchstart", (e) => {
     const t = e.target.closest?.("img");
-    if (!t || t.closest(".card") || t.getBoundingClientRect().width < 120) { img = null; return; } // related cards and thumbnails stay put
+    tap = null;
+    if (!t || !eligible(t)) { img = null; return; }
     if (e.touches.length === 2 || (e.touches.length === 1 && get(t).s > 1)) { img = t; begin(e); }
     else img = null;
+    // one finger on a picture at rest: maybe a tap (for a double tap) or a swipe
+    if (e.touches.length === 1 && get(t).s <= 1) tap = { img: t, x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now(), dx: 0, dy: 0 };
   }, { passive: true });
-  body.addEventListener("touchmove", (e) => {
+  box.addEventListener("touchmove", (e) => {
+    if (tap && e.touches.length === 1) { tap.dx = e.touches[0].clientX - tap.x; tap.dy = e.touches[0].clientY - tap.y; }
+    else tap = null;
     if (!img || !g) return;
     e.preventDefault();
     const m = mid(e.touches);
@@ -1882,24 +1927,85 @@ $("detail").addEventListener("click", (e) => { if (e.target.id === "detail") $("
       apply(img, { s: g.z.s, x: g.z.x + m.x - g.m0.x, y: g.z.y + m.y - g.m0.y }, false);
     }
   }, { passive: false });
+  const twice = (t, x, y) => {
+    const now = Date.now(), hit = lastTap?.img === t && now - lastTap.t < 320 && Math.hypot(x - lastTap.x, y - lastTap.y) < 40;
+    lastTap = hit ? null : { img: t, t: now, x, y };
+    return hit;
+  };
   const release = (e) => {
+    const was = tap; tap = null;
+    if (e.touches.length && img) { begin(e); return; } // one finger of a pinch lifted: carry on with the other
+    if (was && !e.touches.length && !img) {
+      const moved = Math.hypot(was.dx, was.dy);
+      if (moved < 10 && Date.now() - was.t < 350) {
+        if (twice(was.img, was.x, was.y)) { if (e.cancelable) e.preventDefault(); doubleTap(was.img, was.x, was.y, false); }
+      } else if (swipe) swipe(was.dx, was.dy);
+      return;
+    }
     if (!img) return;
-    if (e.touches.length) { begin(e); return; } // one finger of a pinch lifted: carry on with the other
-    const done = img, z = get(done), tap = g && !g.moved;
+    const done = img, z = get(done), still1 = g && !g.moved;
     img = null; g = null;
     if (z.s < 1.05) { reset(done); return; } // pinched back down: settle to fit
-    if (tap) {
-      const now = Date.now();
-      if (lastTap?.img === done && now - lastTap.t < 320) { reset(done); lastTap = null; } // double tap: back to fit
-      else lastTap = { img: done, t: now };
+    if (still1) {
+      const p = e.changedTouches?.[0];
+      if (twice(done, p?.clientX ?? 0, p?.clientY ?? 0)) doubleTap(done, p?.clientX, p?.clientY, true);
     }
   };
-  body.addEventListener("touchend", release);
-  body.addEventListener("touchcancel", release);
+  box.addEventListener("touchend", release);
+  box.addEventListener("touchcancel", (e) => { tap = null; release(e); });
   // A zoomed picture that sits in a link must not open the link on a tap or drag.
-  body.addEventListener("click", (e) => { if (e.target.closest?.("img.zoomed")) e.preventDefault(); }, true);
-})();
-addEventListener("popstate", () => route());
+  box.addEventListener("click", (e) => { if (e.target.closest?.("img.zoomed")) e.preventDefault(); }, true);
+  return { reset, zoomTo, zoomed: (e) => get(e).s > 1 };
+}
+const noteTouch = touchZoom($("d-body"), {
+  clip: true,
+  // related cards and thumbnails stay put
+  eligible: (t) => !t.closest(".card") && t.getBoundingClientRect().width >= 120,
+  // zoomed: back to fit; at rest: full screen (a picture inside a link opens the link on the first tap instead)
+  doubleTap: (t, x, y, zoomed) => zoomed ? noteTouch.reset(t) : openViewer(t),
+});
+
+// ---------- full screen picture (7 Dec 2026) ----------
+// A double tap on a picture in a note opens it on its own on a dark screen. With several pictures at the top of the
+// note, a swipe sideways steps through them. Back (or ✕, or a swipe down) returns to the note where it was.
+const viewer = { pics: [], i: 0 };
+function openViewer(t) {
+  const set = t.closest(".d-images") ? [...t.closest(".d-images").querySelectorAll("img")] : [t];
+  viewer.pics = set.map((e) => ({ src: e.currentSrc || e.src, alt: e.alt, w: e.naturalWidth, h: e.naturalHeight }));
+  viewer.i = Math.max(0, set.indexOf(t));
+  viewerShow(viewer.i);
+  $("viewer").hidden = false;
+  history.pushState({ ...(history.state || {}), viewer: true }, "", location.href);
+}
+function viewerShow(i) {
+  viewer.i = Math.min(viewer.pics.length - 1, Math.max(0, i));
+  const p = viewer.pics[viewer.i], img = $("v-img");
+  viewerTouch.reset(img);
+  img.src = p.src; img.alt = p.alt || "";
+  if (p.w && p.h) img.style.setProperty("--ar", String(p.w / p.h));
+  else img.style.removeProperty("--ar");
+  $("v-count").textContent = viewer.pics.length > 1 ? `${viewer.i + 1} of ${viewer.pics.length}` : "";
+  $("v-count").hidden = viewer.pics.length < 2;
+}
+function closeViewer() { $("viewer").hidden = true; viewerTouch.reset($("v-img")); }
+const viewerTouch = touchZoom($("viewer"), {
+  clip: false,
+  eligible: (t) => t.id === "v-img",
+  doubleTap: (t, x, y, zoomed) => zoomed ? viewerTouch.reset(t) : viewerTouch.zoomTo(t, 2.5, x, y),
+  swipe: (dx, dy) => {
+    if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy)) viewerShow(viewer.i + (dx < 0 ? 1 : -1));
+    else if (dy > 90 && dy > Math.abs(dx)) history.back();
+  },
+});
+$("v-close").addEventListener("click", () => history.back());
+addEventListener("keydown", (e) => {
+  if ($("viewer").hidden) return;
+  if (e.key === "Escape") { e.preventDefault(); history.back(); }
+  else if (e.key === "ArrowRight") viewerShow(viewer.i + 1);
+  else if (e.key === "ArrowLeft") viewerShow(viewer.i - 1);
+});
+// Back with a picture full screen closes the picture and leaves the note as it was.
+addEventListener("popstate", () => { if (!$("viewer").hidden && !history.state?.viewer) { closeViewer(); return; } route(); });
 
 // Editor controls
 $("d-pin").addEventListener("click", async () => {

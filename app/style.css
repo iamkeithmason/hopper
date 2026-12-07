@@ -13,6 +13,7 @@
   --space-16: 16px; --space-20: 20px; --space-24: 24px; --space-32: 32px; --space-40: 40px;
   --size-bar: 52px;
   --clear-bar: calc(var(--space-12) + var(--size-bar) + var(--space-12));
+  --clear-wordmark: calc(var(--space-10) + var(--lh-title) + var(--space-12)); /* phone: room under the pinned wordmark */
   --clear-bar-topics: calc(var(--clear-bar) + var(--space-8) + 2 * var(--space-2) + 2 * var(--space-8) + var(--lh-label));
   /* Topic cards above the bar: the bar's inner gap, the row's padding, a card and its two lines of text. */
   --clear-bar-cards: calc(var(--clear-bar) + var(--space-8) + 2 * var(--space-4) + var(--size-tcard) + var(--space-4) + var(--lh-label) + var(--lh-caption) + var(--space-8));
@@ -212,7 +213,7 @@ main { padding: var(--space-6) var(--space-8) var(--space-40); }
 
 /* detail */
 .detail h1 { font-size: var(--fs-title); line-height: var(--lh-title); margin: var(--space-6) 0 var(--space-10); }
-.detail .d-images img, .detail .d-images video { width: 100%; border-radius: var(--radius-md); margin-bottom: var(--space-8); }
+.detail .d-images img, .detail .d-images video { width: 100%; height: auto; border-radius: var(--radius-md); margin-bottom: var(--space-8); }
 .detail a.d-images { display: block; }
 .detail .d-img { margin: 0 0 var(--space-8); } .detail .d-img img, .detail .d-img video { margin-bottom: var(--space-2); }
 .img-acts { display: flex; gap: var(--space-14); margin: 0 0 var(--space-6); }
@@ -415,8 +416,8 @@ button.chip { font: inherit; color: inherit; }
 .from-page .divider { display: flex; align-items: center; gap: var(--space-10); color: var(--soft); font-size: var(--fs-caption); line-height: var(--lh-caption); letter-spacing: var(--caps); text-transform: uppercase; font-weight: 600; margin-bottom: var(--space-12); }
 .from-page .divider::before, .from-page .divider::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
 .from-page img { width: 100%; border-radius: var(--radius-md); display: block; }
-.from-page .embed { position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: var(--radius-md); overflow: hidden; background: #000; }
-.from-page .embed iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.from-page .embed, .detail .d-images .embed { position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: var(--radius-md); overflow: hidden; background: #000; }
+.from-page .embed iframe, .detail .d-images .embed iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 .from-page .p-link { display: block; margin: var(--space-10) 0 var(--space-2); font-weight: 600; color: var(--ink); text-decoration: none; }
 .from-page .p-host { color: var(--soft); font-size: var(--fs-caption); line-height: var(--lh-caption); }
 .from-page .p-desc { color: var(--mid); font-size: var(--fs-body); line-height: var(--lh-body); margin: var(--space-8) 0 0; }
@@ -457,8 +458,11 @@ button.chip { font: inherit; color: inherit; }
 .lbar, .phone-only { display: none; }
 @media (max-width: 699px) {
   header#top { display: none; }
-  .wm-phone { display: block; padding: 0 var(--space-4) var(--space-10); }
-  main { padding-top: calc(env(safe-area-inset-top) + var(--space-10)); padding-bottom: calc(env(safe-area-inset-bottom) + var(--clear-bar)); }
+  /* The wordmark, pinned top left over a band of the page colour that fades out downward, so notes pass under it. */
+  .wm-phone { display: block; position: fixed; z-index: 14; top: 0; left: 0; padding: calc(env(safe-area-inset-top) + var(--space-10)) var(--space-16) var(--space-16); transition: transform var(--dur-state) var(--ease-out); }
+  .wm-phone::before { content: ""; position: absolute; z-index: -1; inset: 0 auto 0 0; width: 100vw; background: linear-gradient(to bottom, var(--bg) 60%, transparent); pointer-events: none; }
+  .wm-phone.hide { transform: translateY(-100%); }
+  main { padding-top: calc(env(safe-area-inset-top) + var(--clear-wordmark)); padding-bottom: calc(env(safe-area-inset-bottom) + var(--clear-bar)); }
   .lbar { display: flex; flex-direction: column; align-items: stretch; gap: var(--space-8); position: fixed; z-index: 15; left: max(16px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right)); bottom: calc(env(safe-area-inset-bottom) + var(--space-12)); transition: transform var(--dur-state) var(--ease-out); }
   .lbar.hide { transform: translateY(calc(100% + 40px)); }
   .lb-row { display: flex; align-items: center; gap: var(--space-10); }
@@ -519,7 +523,7 @@ button.chip { font: inherit; color: inherit; }
   #tag-list { order: 2; flex: 1; min-height: 0; overflow-y: auto; align-content: end; }
   #tag-filter { order: 3; margin: var(--space-8) 0 0; }
 }
-@media (max-width: 699px) and (prefers-reduced-motion: reduce) { .lbar { transition: none; } }
+@media (max-width: 699px) and (prefers-reduced-motion: reduce) { .lbar, .wm-phone { transition: none; } }
 
 /* Flipped feed (phone trial): the board runs bottom-up, like a chat. The newest note sits by the bar, bottom left
    under the thumb, and older notes run upward. Columns align to the bottom, so their ragged ends are at the top;
@@ -573,6 +577,18 @@ button.chip { font: inherit; color: inherit; }
    (app.js pinchZoom). */
 #d-body img { touch-action: pan-x pan-y; transform-origin: 0 0; }
 #d-body img.zoomed { will-change: transform; }
+
+/* A note's picture full screen (7 Dec 2026): above the note, on the stage's dark ground, the picture as large as the
+   screen allows. ✕ sits bottom left under the thumb, like the note's back button; the count top left. */
+.viewer { position: fixed; inset: 0; z-index: 40; background: var(--stage); display: grid; place-items: center; overflow: hidden; touch-action: none; }
+.viewer:not([hidden]) { transition: opacity var(--dur-enter) var(--ease-out), display var(--dur-enter) var(--ease-out) allow-discrete; }
+@starting-style { .viewer:not([hidden]) { opacity: 0; } }
+/* --ar (width over height, set from the picture) makes it as large as fits, small pictures too */
+.viewer img { width: min(100vw, 100dvh * var(--ar, 1)); height: auto; aspect-ratio: var(--ar, auto); transform-origin: 0 0; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.viewer img.zoomed { will-change: transform; }
+.v-close { position: absolute; left: max(16px, env(safe-area-inset-left)); bottom: calc(env(safe-area-inset-bottom) + var(--space-16)); width: var(--size-bar); height: var(--size-bar); border-radius: var(--radius-full); background: var(--card); color: var(--ink); box-shadow: var(--shadow-float); display: grid; place-items: center; padding: 0; }
+.v-close svg { width: 1em; height: 1em; fill: currentColor; }
+.v-count { position: absolute; top: calc(env(safe-area-inset-top) + var(--space-16)); left: var(--space-16); background: var(--scrim-ink); color: var(--on-scrim); border-radius: var(--radius-full); padding: var(--space-2) var(--space-10); font-size: var(--fs-caption); line-height: var(--lh-caption); font-weight: 600; font-variant-numeric: tabular-nums; }
 
 /* ---------- Desktop gallery (4 Dec 2026, Keith's pick: "C plus a Same look button") ----------
    On wide screens a note with pictures (or a video link) opens as a spread: the pictures on one dark stage to the
@@ -771,14 +787,18 @@ button.chip { font: inherit; color: inherit; }
 @media (max-width: 699px) {
   #boards > .boards-head { order: 0; } #kinds { order: 1; } #boards-grid { order: 2; }
   .kinds { margin: var(--space-24) 0 0; padding: var(--space-16) 0 0; border-top: 1px solid var(--line); }
-  .kinds .boards-head { margin: 0 0 var(--space-12); flex-wrap: wrap; row-gap: 0; }
+  /* one line each (Keith, 7 Dec): the description gives way with an ellipsis before the heading does */
+  .kinds .boards-head { margin: 0 0 var(--space-12); gap: var(--space-8); min-width: 0; }
+  .kinds .boards-head h3 { flex: none; white-space: nowrap; }
+  .kinds .boards-head .muted { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .kinds .boards-head h3 { font-size: var(--fs-label); line-height: var(--lh-label); }
-  .kgrid { display: flex; overflow-x: auto; scrollbar-width: none; gap: var(--space-10); margin: 0 calc(-1 * var(--space-16)); padding: 0 var(--space-16); }
+  /* bleeds to the screen's edges: out by main's own side padding, no further, or the page scrolls sideways */
+  .kgrid { display: flex; overflow-x: auto; scrollbar-width: none; gap: var(--space-10); margin: 0 calc(-1 * var(--space-8)); padding: 0 var(--space-8); }
   .kgrid::-webkit-scrollbar { display: none; }
   .kgrid .board { flex: none; width: 96px; }
   .kgrid .bcover { grid-template-columns: 1fr; grid-template-rows: 1fr; aspect-ratio: 1; }
   .kgrid .bcover > :first-child { grid-row: auto; }
   .kgrid .bcover > :not(:first-child) { display: none; }
-  .kgrid .b-name { white-space: normal; font-size: var(--fs-label); line-height: var(--lh-label); }
+  .kgrid .b-name { display: block; font-size: var(--fs-label); line-height: var(--lh-label); } /* one line, ellipsis (block, so text-overflow applies) */
   .kgrid .b-meta { display: none; }
 }

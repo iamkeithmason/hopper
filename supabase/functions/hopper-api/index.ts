@@ -1459,7 +1459,7 @@ Deno.serve(async (req: Request) => {
         const links = await sql`select url, page_title, page_text, thumbnail_url, captured_on, page_height_px_at_1440, videos_on_page, layout_read,
                                   kind, transcript_summary, (transcript is not null) as has_transcript, fetch_status
                                 from hopper.note_links where note_id = ${n.id} order by (layout_read is null), url`;
-        const atts = await sql`select id, storage_path, caption, design_read, image_role, source_page_url, position_from_top_px_at_1440,
+        const atts = await sql`select id, storage_path, width, height, caption, design_read, image_role, source_page_url, position_from_top_px_at_1440,
                                  rendered_width_at_1440, caption_on_page, text_in_image, book_read, video_path, video_ms, video_loops
                                from hopper.attachments where note_id = ${n.id}
                                order by source_page_url nulls first, position_from_top_px_at_1440 nulls first,
@@ -1489,7 +1489,9 @@ Deno.serve(async (req: Request) => {
               confirmed: s.filed ? s.confirmed : null, added_by: s.added_by ?? null, confidence: s.confidence ?? null })),
             links: links.map(({ layout_read, ...l }: any) => ({ ...l, page_read: pageReadFor(layout_read) })),
             // Each image says where it came from: a page's screenshot (first screens, whole page) or figure, or neither.
-            images: atts.map((a: any) => ({ id: a.id, url: urls[a.storage_path] ?? null, caption: a.caption, design: designFor(a.design_read),
+            // width and height (pixels) let the app hold each picture's place while it loads (7 Dec 2026).
+            images: atts.map((a: any) => ({ id: a.id, url: urls[a.storage_path] ?? null, width: a.width ?? null, height: a.height ?? null,
+              caption: a.caption, design: designFor(a.design_read),
               role: a.image_role ?? null, page: a.source_page_url ?? null, top: a.position_from_top_px_at_1440 ?? null,
               width_at_1440: a.rendered_width_at_1440 ?? null, caption_on_page: a.caption_on_page ?? null,
               text: a.text_in_image ?? null, page_label: a.book_read?.page_label || null, highlights: a.book_read?.highlights ?? [],
