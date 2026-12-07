@@ -465,8 +465,8 @@ button.chip { font: inherit; color: inherit; }
   .lb-topics button.on { background: var(--ink); color: var(--bg); box-shadow: none; }
   #home:has(.lb-topics:not([hidden])) main { padding-bottom: calc(env(safe-area-inset-bottom) + var(--clear-bar-topics)); }
   body:has(.lb-topics:not([hidden])) .toast { bottom: calc(env(safe-area-inset-bottom) + 124px); }
-  .lb-new { width: var(--size-bar); height: var(--size-bar); border-radius: var(--radius-full); background: var(--brand-orange); color: var(--on-brand-orange); display: grid; place-items: center; flex: none; box-shadow: var(--shadow-float); }
-  .lb-new svg { width: 24px; height: 24px; /* the one icon not sized from text: the bar's main action, admitted in the design baseline */ fill: currentColor; }
+   .lb-new { min-width: 104px; height: var(--size-bar); border-radius: var(--radius-full); background: var(--brand-orange); color: var(--on-brand-orange); display: inline-flex; align-items: center; justify-content: center; gap: var(--space-8); padding: 0 var(--space-16); flex: none; box-shadow: var(--shadow-float); font-weight: 600; }
+   .lb-new svg { width: 1em; height: 1em; fill: currentColor; }
   .lb-pill { flex: 1; min-width: 0; height: var(--size-bar); border-radius: var(--radius-full); background: var(--card); box-shadow: var(--ring), var(--shadow-float); display: flex; align-items: center; gap: var(--space-8); padding: 0 var(--space-16) 0 var(--space-16); text-align: left; }
   .lb-pill svg { width: 1em; height: 1em; fill: var(--soft); flex: none; }
   #lb-where { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; max-width: 65%; }
