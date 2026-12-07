@@ -737,3 +737,21 @@ button.chip { font: inherit; color: inherit; }
 }
 .lb-topics.cards button.tcard { background: none; padding: 0; border-radius: 0; box-shadow: none; color: var(--ink); }
 #home.on-boards #feed, #home.on-boards #pinned-wrap, #home.on-boards #more, #home.on-boards #status { display: none; }
+
+/* Smart boards (7 Dec 2026): Hopper's own groupings by kind, after the projects on a computer and above them on a
+   phone (the boards run bottom-up there, so projects stay by the thumb). Smaller than project boards: they are a
+   second way in, not the main one. */
+.kinds { margin-top: var(--space-32); }
+.kinds .boards-head h3 { margin: 0; font-size: var(--fs-title); line-height: var(--lh-title); }
+.kgrid { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: var(--space-16); }
+#status .linkish { font: inherit; color: var(--ink); text-decoration: underline; text-underline-offset: 2px; padding: 0; background: none; }
+@media (max-width: 699px) {
+  .kinds { margin: 0 0 var(--space-24); }
+  .kinds .boards-head { margin: 0 0 var(--space-12); flex-wrap: wrap; row-gap: 0; }
+  .kgrid { grid-template-columns: 1fr 1fr 1fr; gap: var(--space-12) var(--space-8); }
+  .kgrid .bcover { grid-template-columns: 1fr; grid-template-rows: 1fr; aspect-ratio: 1; }
+  .kgrid .bcover > :first-child { grid-row: auto; }
+  .kgrid .bcover > :not(:first-child) { display: none; }
+  .kgrid .b-name { white-space: normal; font-size: var(--fs-label); line-height: var(--lh-label); }
+  .kgrid .b-meta { display: none; }
+}
