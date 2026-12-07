@@ -113,7 +113,7 @@ def main():
 
         # 1, 2: wordmark and sideways scroll, at three phone widths
         for w in (360, 390, 412):
-            ctx = b.new_context(viewport={"width": w, "height": 860}, has_touch=True, is_mobile=True)
+            ctx = b.new_context(viewport={"width": w, "height": 860}, has_touch=True, is_mobile=True, color_scheme="dark" if w == 412 else "light")
             pg = ctx.new_page(); errors = []; pg.on("pageerror", lambda e: errors.append(str(e)))
             pg.goto(url); pg.wait_for_timeout(1200)
             check(pg.is_visible("#boards") and pg.evaluate(WIDE) <= 0, f"{w}px: the boards home doesn't scroll sideways ({pg.evaluate(WIDE)}px over)")
@@ -123,12 +123,12 @@ def main():
               const lh = parseFloat(getComputedStyle(e).lineHeight); return { t: e.textContent, lines: Math.round(e.getBoundingClientRect().height / lh),
               cut: e.scrollWidth > e.clientWidth, ell: getComputedStyle(e).textOverflow }; })""")
             check(all(o["lines"] == 1 and (not o["cut"] or o["ell"] == "ellipsis") for o in one), f"{w}px: \"Sorted by Hopper\", its line and its board names each stay on one line, cut with an ellipsis ({[o for o in one if o['lines'] != 1 or (o['cut'] and o['ell'] != 'ellipsis')]})")
-            if w == 390: shot(pg, "boards-home")
+            if w in (390, 412): shot(pg, f"boards-home-{w}")
             pg.tap("#boards-grid .board >> nth=0"); pg.wait_for_timeout(1200)
             check(pg.evaluate(WIDE) <= 0, f"{w}px: a project doesn't scroll sideways")
             # all notes, bottom-up
             pg.evaluate("history.back()"); pg.wait_for_timeout(600)
-            pg.tap("#boards-grid .board >> text=All notes"); pg.wait_for_timeout(1500)
+            pg.tap("#boards .home-switch button:has-text('Notes')"); pg.wait_for_timeout(1500)
             top = pg.eval_on_selector("#wm-phone svg", "(e) => e.getBoundingClientRect().top")
             first = pg.evaluate("Math.min(...[...document.querySelectorAll('#feed .card, #feed .skel, #more')].map((c) => c.getBoundingClientRect().top))")
             check(0 <= top <= 24, f"{w}px: on the bottom-up feed the wordmark is on screen at the top ({round(top)}px), not above the notes")
@@ -141,15 +141,30 @@ def main():
                       "the wordmark slips away with the bar while scrolling up into older notes")
                 pg.mouse.wheel(0, 400); pg.wait_for_timeout(400)
                 check(not pg.eval_on_selector("#wm-phone", "(e) => e.classList.contains('hide')"), "it comes back heading down towards the newest")
+                check(pg.get_attribute("#notes-head .home-switch button:has-text('Notes')", "aria-pressed") == "true"
+                      and "newest first" in pg.inner_text("#notes-meta"), "every note: the switch shows Notes, newest first")
                 pg.tap("#wm-phone"); pg.wait_for_timeout(600)
                 check(pg.is_visible("#boards"), "the pinned wordmark still goes home")
+                # the band behind the wordmark is solid to below it, so a board's text scrolled under it can't show through
+                solid = pg.evaluate("""(() => { const a = document.querySelector('#wm-phone'), w = a.querySelector('svg').getBoundingClientRect(),
+                  r = a.getBoundingClientRect(); return { solidTo: r.bottom - 16, wordmarkBottom: w.bottom }; })()""")
+                check(solid["solidTo"] >= solid["wordmarkBottom"], f"nothing shows through the wordmark: its band is solid to below it ({solid})")
+                pg.tap("#lb-new"); pg.wait_for_timeout(400)
+                check(pg.is_visible("#new-sheet"), "+ asks: a note or a project")
+                shot(pg, "new-sheet")
+                pg.tap("#new-sheet", position={"x": 200, "y": 100}); pg.wait_for_timeout(400)
+                check(pg.is_hidden("#new-sheet"), "a tap outside the + sheet closes it")
+                pg.tap("#boards .home-switch button:has-text('Notes')"); pg.wait_for_timeout(1200)
+                shot(pg, "notes")
+                pg.tap("#notes-head .home-switch button:has-text('Projects')"); pg.wait_for_timeout(800)
+                check(pg.is_visible("#boards"), "Projects on the switch goes back to the boards")
             check(not errors, f"{w}px: no script errors ({errors})")
             ctx.close()
 
         ctx = b.new_context(viewport={"width": 390, "height": 860}, has_touch=True, is_mobile=True)
         pg = ctx.new_page(); errors = []; pg.on("pageerror", lambda e: errors.append(str(e)))
         pg.goto(url); pg.wait_for_timeout(1000)
-        pg.tap("#boards-grid .board >> text=All notes"); pg.wait_for_timeout(1500)
+        pg.tap("#boards .home-switch button:has-text('Notes')"); pg.wait_for_timeout(1500)
         TOP = "(s) => Math.round(document.querySelector(s).getBoundingClientRect().top)"
 
         # 3: no shift while slow pictures arrive

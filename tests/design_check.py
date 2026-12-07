@@ -220,7 +220,7 @@ def render(app_dir, extra_css=""):
                             continue
                         found.setdefault(key, f"{scheme} {W}px {state}: {x['sel'][:70]}")
                 read("boards")
-                pg.click(".board[data-project=all]"); pg.wait_for_timeout(500)
+                pg.click(".home-switch button:has-text('Notes')" if phone else ".board[data-project=all]"); pg.wait_for_timeout(500)
                 read("feed")
                 if phone:
                     pg.tap("#lb-open"); pg.wait_for_timeout(300); read("navigation sheet")
@@ -229,7 +229,9 @@ def render(app_dir, extra_css=""):
                     pg.click("#pills button:has-text('Alpha')"); pg.wait_for_timeout(400); read("project with topics")
                 pg.click(".card >> nth=0"); pg.wait_for_timeout(500); read("open note")
                 pg.click("#d-back" if phone else "#detail-close"); pg.wait_for_timeout(300)
-                pg.click("#lb-new" if phone else "#new-btn"); pg.wait_for_timeout(400); read("capture sheet")
+                if phone: pg.click("#lb-new"); pg.wait_for_timeout(400); read("new sheet"); pg.click("#nw-note")
+                else: pg.click("#new-btn")
+                pg.wait_for_timeout(400); read("capture sheet")
                 pg.click("#capture-cancel"); pg.wait_for_timeout(300)
                 if phone: pg.tap("#lb-open"); pg.wait_for_timeout(300); pg.tap("#ns-list .ns-row:has-text('New project')")
                 else: pg.click("#pills button:has-text('New project')")

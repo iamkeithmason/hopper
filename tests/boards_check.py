@@ -124,11 +124,16 @@ def main():
         ph.goto(url); ph.wait_for_timeout(800)
         check(ph.is_visible("#boards") and ph.text_content("#lb-where") == "Projects", "phone: opens on the boards and the bar says Projects")
         boards = ph.eval_on_selector_all("#boards-grid .board", "(bs) => bs.map((b) => [b.dataset.project, b.getBoundingClientRect().x, b.getBoundingClientRect().bottom])")
-        allb = next(x for x in boards if x[0] == "all")
-        check(allb[1] == min(x[1] for x in boards) and allb[2] == max(x[2] for x in boards), f"phone: All notes sits bottom left, by the thumb ({boards})")
-        nb, bar = box(ph, "#boards-new"), box(ph, "#lb-open")
-        check(nb and nb["y"] > allb[2] and nb["y"] + nb["height"] <= bar["y"], f"phone: ＋ New project sits between the boards and the bar ({nb})")
-        check(allb[2] <= bar["y"], "phone: the boards clear the bar")
+        # 7 Dec 2026 (Keith): on a phone All notes is the Notes side of a Projects | Notes switch, not a board, and New
+        # project moved into +.
+        first = next(x for x in boards if x[0] == "l")
+        check(all(x[0] != "all" for x in boards) and first[1] == min(x[1] for x in boards) and first[2] == max(x[2] for x in boards),
+              f"phone: no All notes board; the most recent project sits bottom left, by the thumb ({boards})")
+        sw, bar = box(ph, "#boards .home-switch .seg"), box(ph, "#lb-open")
+        check(ph.is_hidden("#boards-new") and sw and sw["y"] > first[2] and sw["y"] + sw["height"] <= bar["y"],
+              f"phone: Projects | Notes sits between the boards and the bar, in place of ＋ New project ({sw})")
+        check(ph.get_attribute("#boards .home-switch button:has-text('Projects')", "aria-pressed") == "true", "phone: the switch shows Projects")
+        check(first[2] <= bar["y"], "phone: the boards clear the bar")
         shot(ph, "phone-home")
         ph.tap('.board[data-project="l"]'); ph.wait_for_timeout(700)
         check(ph.text_content("#lb-where") == "Lurûn" and ph.is_hidden("#project-head"), "phone: a board opens its project; the bar names it")
