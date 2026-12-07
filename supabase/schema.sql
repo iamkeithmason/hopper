@@ -35,6 +35,7 @@
 -- 20261204213000_hopper_video_motion: attachments.video_motion (a clip's measured motion, frame sheets and motion read
 -- from hopper-motion), locking drops the read, hopper.motion_waiting(), settings.auto_motion and hopper.motion_sweep()
 -- with the hopper-motion-sweep cron job (3, 13, 23... past each hour).
+-- 20261207170000_hopper_sections: hopper.sections and hopper.note_sections (a project's own sections; below).
 --
 -- Extensions used (in schema extensions): vector, pg_net, pg_cron.
 -- Grants: every table and view here has access revoked from public, anon and authenticated.
@@ -174,6 +175,28 @@ create table hopper.topics (
   id uuid not null default gen_random_uuid() primary key,
   name text not null unique
 );
+
+-- A project's own sections (7 Dec 2026): its topic cards in place of the shared topics, filed by Keith, the tagger or an import.
+create table hopper.sections (
+  id uuid not null default gen_random_uuid() primary key,
+  project_id uuid not null references hopper.projects(id) on delete cascade,
+  name text not null check (length(btrim(name)) between 1 and 40),
+  position integer,
+  added_by text not null default 'keith' check (added_by in ('keith', 'import', 'ai')),
+  created_at timestamptz not null default now()
+);
+create unique index sections_project_name on hopper.sections (project_id, lower(name));
+
+create table hopper.note_sections (
+  note_id uuid not null references hopper.notes(id) on delete cascade,
+  section_id uuid not null references hopper.sections(id) on delete cascade,
+  confidence text check (confidence in ('high', 'medium', 'low')),
+  confirmed boolean not null default false,
+  added_by text not null default 'keith' check (added_by in ('keith', 'import', 'ai')),
+  created_at timestamptz not null default now(),
+  primary key (note_id, section_id)
+);
+create index note_sections_section on hopper.note_sections (section_id);
 
 create table hopper.people (
   id uuid not null default gen_random_uuid() primary key,

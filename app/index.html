@@ -134,6 +134,22 @@
   </form>
 </section>
 
+<!-- A project's own section: add, or (held) rename and delete -->
+<section id="new-section" class="overlay" hidden>
+  <form id="sec-form" class="sheet capture">
+    <div class="sheet-head"><h2 id="sec-head">New section</h2><button type="button" class="icon-btn close" data-close="new-section" aria-label="Close">✕</button></div>
+    <div class="capture">
+      <input id="sec-name" class="quiet title" maxlength="40" placeholder="Section name" autocomplete="off" required>
+      <p id="sec-note" class="muted"></p>
+    </div>
+    <div class="actions">
+      <button type="button" id="sec-delete" class="danger" hidden>Delete section</button>
+      <button type="button" id="sec-cancel" data-close="new-section">Cancel</button>
+      <button type="submit" class="primary" id="sec-go">Add</button>
+    </div>
+  </form>
+</section>
+
 <!-- Phone navigation sheet: grows upward from the search field, likeliest choices nearest the thumb -->
 <section id="nav-sheet" class="overlay" hidden>
   <div class="sheet nav-sheet">

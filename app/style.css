@@ -720,6 +720,10 @@ button.chip { font: inherit; color: inherit; }
 .tcard .t-name { display: block; margin-top: var(--space-4); font-size: var(--fs-label); line-height: var(--lh-label); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tcard .t-meta { display: block; font-size: var(--fs-caption); line-height: var(--lh-caption); color: var(--mid); }
 .tcard.on .tc { box-shadow: var(--ring-on); }
+/* Adding a section: an empty card in the cards' own shape, the plus centred. */
+.tcard.add .tc { place-items: center; background: none; box-shadow: var(--ring); }
+.tcard.add .plus { font-size: var(--fs-title); line-height: var(--lh-title); color: var(--mid); }
+.tcard.add .t-meta { color: var(--mid); }
 #home.on-boards #pills, #home.in-project #subpills { display: none; }
 @media (max-width: 699px) {
   .project-head { display: none; }
@@ -732,6 +736,7 @@ button.chip { font: inherit; color: inherit; }
   .lb-topics.cards .tcard, .lb-topics.cards .tcard .tc { width: var(--size-tcard); }
   .lb-topics.cards .tcard .tc { height: var(--size-tcard); box-shadow: var(--shadow-low); }
   .lb-topics.cards .tcard.on .tc { box-shadow: var(--ring-on); }
+  .lb-topics.cards .tcard.add .tc { box-shadow: var(--ring); }
   #home:has(.lb-topics.cards:not([hidden])) main { padding-bottom: calc(env(safe-area-inset-bottom) + var(--clear-bar-cards)); }
   #home:has(.lb-topics.cards:not([hidden])) .lbar::before { content: ""; position: absolute; z-index: -1; left: calc(-1 * var(--space-16)); right: calc(-1 * var(--space-12)); top: calc(-1 * var(--space-16)); bottom: calc(-1 * var(--space-12)); background: linear-gradient(to bottom, transparent, var(--bg) var(--space-24)); pointer-events: none; }
 }
