@@ -1,7 +1,7 @@
 -- Smart boards (7 Dec 2026): one-off tidy-up of guessed media. Older saves were guessed as an image or a web page when
 -- they arrived; Hopper's design reads have since seen that their own picture is an app's UI. Make those notes app
 -- screens, still marked as guessed. A medium someone stated is never changed, and notes with captured pages (portfolio
--- pages) stay web pages. hopper-design does the same after each new read from now on. 33 notes on 7 Dec 2026.
+-- pages) stay web pages. hopper-design does the same after each new read from now on. 33 notes on 7 Dec 2026 (applied as version 20261207162845).
 update hopper.notes n set medium = 'app-screen', medium_inferred = true
 where n.deleted_at is null
   and (n.medium is null or (n.medium_inferred and n.medium in ('image', 'web-page')))
