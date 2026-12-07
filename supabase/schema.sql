@@ -35,7 +35,7 @@
 -- 20261204213000_hopper_video_motion: attachments.video_motion (a clip's measured motion, frame sheets and motion read
 -- from hopper-motion), locking drops the read, hopper.motion_waiting(), settings.auto_motion and hopper.motion_sweep()
 -- with the hopper-motion-sweep cron job (3, 13, 23... past each hour).
--- 20261207170000_hopper_sections: hopper.sections and hopper.note_sections (a project's own sections; below).
+-- 20261207163805_hopper_sections: hopper.sections and hopper.note_sections (a project's own sections; below).
 --
 -- Extensions used (in schema extensions): vector, pg_net, pg_cron.
 -- Grants: every table and view here has access revoked from public, anon and authenticated.

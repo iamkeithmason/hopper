@@ -25,6 +25,7 @@ const PROJECTS = [
   { id: "l", name: "Lurûn", notes: 712, topics: 3, sections: 3, description: "Multi-decade worldbuilding chronicle.", cover: [PIC(1), PIC(2), PIC(3)] },
   { id: "e", name: "Essays", notes: 272, topics: 2, sections: 0, description: "Essay writing and its research bank.", cover: [PIC(1)] },
   { id: "i", name: "Intruder", notes: 23, topics: 0, sections: 0, description: "Past work, kept as context.", cover: [] },
+  { id: "o", name: "English life trails", notes: 1, topics: 3, sections: 0, description: "Walks.", cover: [PIC(1)] },
 ].map((p) => ({ ...p, last_activity: "2026-12-07", pinned: false }));
 let SECTIONS = [{ section_id: "s1", name: "2nd Age", notes: 58, cover: ["/icon-192.png", "/icon-512.png"] },
                 { section_id: "s2", name: "Tkarum", notes: 44, cover: [] }, { section_id: "s3", name: "Houses", notes: 0, cover: [] }];
@@ -39,7 +40,8 @@ window.fetch = async (url, o) => {
   const b = JSON.parse(o.body); let r = {}; window.CALLS.push(b);
   if (b.action === "projects") r = { projects: PROJECTS, all: { notes: 1804, cover: [PIC(2)] } };
   else if (b.action === "topics") r = b.project_id === "l" ? { sections: true, topics: SECTIONS }
-    : { sections: false, topics: b.project_id === "e" ? [{ name: "Theology", notes: 120, cover: [] }, { name: "History", notes: 40, cover: [] }] : [] };
+    : { sections: false, topics: b.project_id === "e" ? [{ name: "Theology", notes: 120, cover: ["/icon-192.png"] }, { name: "History", notes: 40, cover: [] }]
+      : b.project_id === "o" ? ["Family", "Philosophy", "Politics"].map((name) => ({ name, notes: 1, cover: ["/icon-192.png"] })) : [] };
   else if (b.action === "create_section") { SECTIONS = [...SECTIONS, { section_id: "s9", name: b.name, notes: 0, cover: [] }]; r = { ok: true }; }
   else if (b.action === "rename_section") { SECTIONS = SECTIONS.map((s) => s.section_id === b.section_id ? { ...s, name: b.name } : s); r = { ok: true }; }
   else if (b.action === "delete_section") { SECTIONS = SECTIONS.filter((s) => s.section_id !== b.section_id); r = { ok: true }; }
@@ -139,6 +141,11 @@ def main():
         pg.click('.board[data-project="e"]'); pg.wait_for_timeout(600)
         check(cardnames() == ["All topics", "Theology", "History", "Section"] and pg.inner_text("#topic-cards .tcard.add .t-meta") == "Make your own",
               f"a project without sections keeps the AI's topics and offers its own ({cardnames()})")
+        check(pg.locator("#topic-cards .tcard:has-text('Theology') .tc.solo img").count() == 1, "a topic card with one picture shows it whole, no empty tiles")
+        pg.goto(url); pg.wait_for_timeout(800)
+        check(pg.inner_text('.board[data-project="o"] .b-meta') == "1 note", "a one-note project's board doesn't count topics")
+        pg.click('.board[data-project="o"]'); pg.wait_for_timeout(600)
+        check(cardnames() == ["Section"], f"topics that hold every note in the project aren't shown, nor All topics ({cardnames()})")
         check(not errors, f"no script errors on a computer ({errors[:2]})")
 
         # ---- phone ----
@@ -156,7 +163,7 @@ def main():
         ph.goto(url); ph.wait_for_timeout(800)
         ph.tap('.board[data-project="i"]'); ph.wait_for_timeout(700)
         cards = ph.eval_on_selector_all("#lb-topics .tcard .t-name", "(c) => c.map((x) => x.textContent)")
-        check(ph.is_visible("#lb-topics") and cards == ["All topics", "Section"], f"phone: a project with no topics still offers ＋ Section ({cards})")
+        check(ph.is_visible("#lb-topics") and cards == ["Section"], f"phone: a project with no topics still offers ＋ Section ({cards})")
         last = ph.evaluate("Math.max(...[...document.querySelectorAll('#feed .card')].map((c) => c.getBoundingClientRect().bottom))")
         check(last <= box(ph, "#lb-topics")["y"] + 1, "phone: the newest notes clear the cards")
         check(not perr, f"phone: no script errors ({perr[:2]})")
