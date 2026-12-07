@@ -96,6 +96,9 @@
       <nav id="topic-cards" class="tshelf" aria-label="Topics"></nav>
     </section>
     <div id="view-banner" class="view-banner" hidden><span id="view-title"></span><span class="view-actions"><button id="view-empty" class="danger" hidden>Empty Bin</button><button id="view-exit">Back to notes</button></span></div>
+    <!-- Sorting into sections (7 Dec 2026): inside a project with sections, Unsorted | All, then the inbox or All sorted. -->
+    <div id="sort-head" class="sort-head" hidden></div>
+    <div id="sort-empty" class="sort-empty" hidden><div class="tick" aria-hidden="true">✓</div><h3>All sorted</h3><p class="muted">Every note in this project is in a section.</p><button type="button" id="sort-all" class="chip-btn">Show all notes</button></div>
     <p id="status" class="muted center"></p>
     <div id="pinned-wrap" hidden><h4 class="section-label">Pinned</h4><div id="pinned" class="feed"></div><h4 class="section-label">Others</h4></div>
     <div id="feed" class="feed"></div>
