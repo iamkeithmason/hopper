@@ -1,0 +1,26 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "broken-image",
+        "value": "*",
+        "files": [
+          "app/index.html"
+        ],
+        "createdAt": "2026-12-07T17:12:56.962Z",
+        "reason": "The gallery and map image nodes stay hidden until app.js assigns saved image URLs; the sign-in icon has a real asset."
+      },
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "app/style.css"
+        ],
+        "createdAt": "2026-12-07T17:30:32.135Z",
+        "reason": "These accents identify the why-saved excerpt, design-borrow annotation and book quotation; they are intentional content callouts, not card chrome, and were unchanged in this visual pass."
+      }
+    ]
+  }
+}
