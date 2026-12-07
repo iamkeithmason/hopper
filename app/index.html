@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-<meta name="theme-color" content="#ffffff">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#151413" media="(prefers-color-scheme: dark)">
 <meta name="robots" content="noindex, nofollow">
 <title>Hopper</title>
 <link rel="manifest" href="/manifest.webmanifest">
@@ -104,7 +105,7 @@
   <div id="lbar" class="lbar">
     <nav id="lb-topics" class="lb-topics" aria-label="Topics" hidden></nav>
     <div class="lb-row">
-    <button id="lb-new" class="lb-new" aria-label="New note"><svg><use href="#i-plus"/></svg></button>
+    <button id="lb-new" class="lb-new" aria-label="Drop in a note"><svg><use href="#i-plus"/></svg><span>Drop in</span></button>
     <button id="lb-open" class="lb-pill" aria-label="Search, projects and views"><svg><use href="#i-search"/></svg><span id="lb-where">All notes</span><span id="lb-hint">· Search, projects…</span></button>
     </div>
   </div>
