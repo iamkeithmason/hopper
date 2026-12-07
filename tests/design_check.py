@@ -219,10 +219,14 @@ def render(app_dir, extra_css=""):
                         if is_token(x["f"], x["val"], res["tokens"]):
                             continue
                         found.setdefault(key, f"{scheme} {W}px {state}: {x['sel'][:70]}")
+                read("boards")
+                pg.click(".board[data-project=all]"); pg.wait_for_timeout(500)
                 read("feed")
                 if phone:
                     pg.tap("#lb-open"); pg.wait_for_timeout(300); read("navigation sheet")
                     pg.tap("#ns-list .ns-row:has-text('Alpha')"); pg.wait_for_timeout(400); read("project with topics")
+                else:
+                    pg.click("#pills button:has-text('Alpha')"); pg.wait_for_timeout(400); read("project with topics")
                 pg.click(".card >> nth=0"); pg.wait_for_timeout(500); read("open note")
                 pg.click("#d-back" if phone else "#detail-close"); pg.wait_for_timeout(300)
                 pg.click("#lb-new" if phone else "#new-btn"); pg.wait_for_timeout(400); read("capture sheet")

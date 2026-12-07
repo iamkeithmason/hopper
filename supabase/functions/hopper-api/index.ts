@@ -1072,7 +1072,40 @@ Deno.serve(async (req: Request) => {
           from hopper.projects p left join hopper.note_projects np on np.project_id = p.id
           left join hopper.notes n on n.id = np.note_id and not n.archived and n.deleted_at is null
           group by p.id, p.name, p.pinned_at order by p.pinned_at nulls last, max(n.created_at) desc nulls last`;
-        return json({ projects: rows });
+        // Boards home (7 Dec 2026, Keith picked "A · Boards home"): each project is a board whose cover is its newest
+        // three pictures, with recent note titles in the spare places of a project with few pictures. All notes is the
+        // first board. Locked, archived and binned notes never reach a cover.
+        const live = await sql`
+          with live as (
+            select np.project_id, n.id, n.title, n.image_path, n.link_thumb, n.created_at, n.format
+            from hopper.note_projects np join hopper.note_cards n on n.id = np.note_id
+            where not n.is_locked and not n.archived and n.deleted_at is null),
+          ranked as (select *, row_number() over (partition by project_id, (image_path is not null or link_thumb is not null)
+                                                  order by created_at desc) as rn from live)
+          select * from ranked where rn <= 6 order by created_at desc`;
+        const allPics = await sql`select image_path, link_thumb from hopper.note_cards
+          where not is_locked and not archived and deleted_at is null and (image_path is not null or link_thumb is not null)
+          order by created_at desc limit 3`;
+        const [{ total }] = await sql`select count(*)::int as total from hopper.notes where not archived and deleted_at is null`;
+        const meta = await sql`
+          select p.id, p.description, count(distinct nt.topic_id) filter (where t.name <> 'Unsorted')::int as topics
+          from hopper.projects p left join hopper.note_projects np on np.project_id = p.id
+          left join hopper.note_topics nt on nt.note_id = np.note_id left join hopper.topics t on t.id = nt.topic_id
+          group by p.id, p.description`;
+        const urls = await signed([...live, ...allPics].map((r: any) => r.image_path));
+        const pic = (r: any) => (r.image_path ? urls[r.image_path] : r.link_thumb) ?? null;
+        const metaOf = new Map(meta.map((m: any) => [m.id, m]));
+        const cover = (id: string) => {
+          const mine = live.filter((r: any) => r.project_id === id);
+          const pics = mine.map(pic).filter(Boolean).slice(0, 3).map((image: string) => ({ image }));
+          const titles = mine.filter((r: any) => !r.image_path && !r.link_thumb && !badTitle(r.title))
+            .map((r: any) => ({ title: shorten(r.title, 60) }));
+          return [...pics, ...titles].slice(0, 3);
+        };
+        return json({
+          projects: rows.map((r: any) => ({ ...r, description: metaOf.get(r.id)?.description ?? null, topics: metaOf.get(r.id)?.topics ?? 0, cover: cover(r.id) })),
+          all: { notes: total, cover: allPics.map(pic).filter(Boolean).map((image: string) => ({ image })) },
+        });
       }
       case "create_project": {
         // HOP-84: a new project from the app, then the existing notes closest to it by meaning, for Keith to pick
@@ -1115,7 +1148,19 @@ Deno.serve(async (req: Request) => {
           join hopper.notes n on n.id = nt.note_id and n.deleted_at is null
           where np.project_id = ${b.project_id} and t.name <> 'Unsorted'
           group by t.name order by count(*) desc limit 12`;
-        return json({ topics: rows });
+        // Topic cards (boards home): each topic's newest four pictures in this project, unlocked and live notes only.
+        const pics = await sql`
+          select name, image_path, link_thumb from (
+            select t.name, n.image_path, n.link_thumb, row_number() over (partition by t.name order by n.created_at desc) as rn
+            from hopper.note_topics nt join hopper.topics t on t.id = nt.topic_id
+            join hopper.note_projects np on np.note_id = nt.note_id
+            join hopper.note_cards n on n.id = nt.note_id
+            where np.project_id = ${b.project_id} and not n.is_locked and not n.archived and n.deleted_at is null
+              and (n.image_path is not null or n.link_thumb is not null)) x
+          where rn <= 4`;
+        const urls = await signed(pics.map((r: any) => r.image_path));
+        return json({ topics: rows.map((t: any) => ({ ...t, cover: pics.filter((r: any) => r.name === t.name)
+          .map((r: any) => (r.image_path ? urls[r.image_path] : r.link_thumb) ?? null).filter(Boolean) })) });
       }
       case "feed": {
         const limit = Math.min(Number(b.limit ?? 40), 80);

@@ -13,6 +13,9 @@
   --size-bar: 52px;
   --clear-bar: calc(var(--space-12) + var(--size-bar) + var(--space-12));
   --clear-bar-topics: calc(var(--clear-bar) + var(--space-8) + 2 * var(--space-2) + 2 * var(--space-8) + var(--lh-label));
+  /* Topic cards above the bar: the bar's inner gap, the row's padding, a card and its two lines of text. */
+  --clear-bar-cards: calc(var(--clear-bar) + var(--space-8) + 2 * var(--space-4) + var(--size-tcard) + var(--space-4) + var(--lh-label) + var(--lh-caption) + var(--space-8));
+  --size-tcard: 88px;
   /* Radius: small parts (thumbnails, tinted labels), controls and panels, cards, sheets. Anything pill-shaped or
      round takes --radius-full, so it stays a pill whatever its height. */
   --radius-sm: 8px; --radius-md: 12px; --radius-card: 14px; --radius-sheet: 18px; --radius-full: 999px;
@@ -20,6 +23,7 @@
      --shadow-low the topic buttons above it, which sit in a scroller that would clip a deeper shadow;
      --shadow-pop lifts menus and pop-ups. */
   --ring: 0 0 0 1px var(--line); --shadow-low: 0 3px 10px rgba(0,0,0,.08); --shadow-float: 0 6px 18px rgba(0,0,0,.12); --shadow-pop: 0 8px 28px rgba(0,0,0,.22);
+  --ring-on: 0 0 0 2px var(--bg), 0 0 0 4px var(--ink); /* a chosen card (a topic card that is on) */
   /* Colour that isn't a surface: destructive text, the dim behind a sheet, the dark wash behind text on a picture. */
   /* Book covers for stacks (HOP-85): eight cloths a stack's cover is dyed in, chosen by a hash of the book, and the
      paper its title is printed on. Dark ink on the paper passes AA; the cloths only carry a pattern, never text. */
@@ -677,3 +681,59 @@ button.chip { font: inherit; color: inherit; }
 .seg button.on, .pills .seg button.on { background: var(--card); color: var(--ink); box-shadow: var(--shadow-low); }
 .pills .pills-end { margin-left: auto; position: sticky; right: 0; padding-left: var(--space-16); background: var(--bg); display: flex; align-items: center; }
 .ns-seg { padding: var(--space-4) var(--space-12) var(--space-8); }
+
+/* ---------- Boards home (7 Dec 2026) ----------
+   Projects as boards, after Pinterest's profile page: a cover of the newest three pictures (one large, two small),
+   recent note titles in the spare places, the project's cloth colour when it has neither. All notes is the first board.
+   On a phone the grid runs bottom-up like the feed: the most active boards sit by the thumb, New project just above
+   the bar. Inside a project, its topics are cards: above the bar on a phone, under the project's name on a computer. */
+.boards { padding: var(--space-8) 0 var(--space-24); }
+.boards-head { display: flex; align-items: baseline; gap: var(--space-12); margin: 0 0 var(--space-16); }
+.boards-head h2 { margin: 0; font-size: var(--fs-display); line-height: var(--lh-display); }
+.boards-head .muted { font-size: var(--fs-label); line-height: var(--lh-label); }
+.chip-btn { margin-left: auto; background: var(--ink); color: var(--bg); border-radius: var(--radius-full); padding: var(--space-8) var(--space-16); font-size: var(--fs-label); line-height: var(--lh-label); font-weight: 600; }
+.bgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: var(--space-24) var(--space-16); }
+.board { display: block; text-align: left; min-width: 0; color: inherit; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.bcover { display: grid; grid-template-columns: 2fr 1fr; grid-template-rows: 1fr 1fr; gap: var(--space-2); aspect-ratio: 3 / 2; border-radius: var(--radius-card); overflow: hidden; background: var(--line); }
+.bcover.solo { grid-template-columns: 1fr; grid-template-rows: 1fr; }
+.bcover > * { min-width: 0; min-height: 0; }
+.bcover > :first-child { grid-row: 1 / 3; }
+.bcover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.bcover .tt { background: var(--card); padding: var(--space-12); font-size: var(--fs-label); line-height: var(--lh-label); font-weight: 600; overflow-wrap: break-word; hyphens: auto; }
+.bcover .tt > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.cloth { background: var(--k); }
+.cloth.cl-0 { --k: var(--cloth-0); } .cloth.cl-1 { --k: var(--cloth-1); } .cloth.cl-2 { --k: var(--cloth-2); } .cloth.cl-3 { --k: var(--cloth-3); }
+.cloth.cl-4 { --k: var(--cloth-4); } .cloth.cl-5 { --k: var(--cloth-5); } .cloth.cl-6 { --k: var(--cloth-6); } .cloth.cl-7 { --k: var(--cloth-7); }
+.board .b-name { display: flex; align-items: center; gap: var(--space-4); margin: var(--space-6) 0 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.board .b-name svg { width: 1em; height: 1em; fill: currentColor; flex: none; }
+.board .b-meta { display: block; font-size: var(--fs-caption); line-height: var(--lh-caption); color: var(--mid); }
+/* Inside a project (computer) */
+.project-head { padding: var(--space-8) 0 var(--space-16); }
+.project-head h2 { margin: 0; font-size: var(--fs-display); line-height: var(--lh-display); }
+.project-head p { margin: var(--space-2) 0 var(--space-16); font-size: var(--fs-label); line-height: var(--lh-label); max-width: 720px; }
+.tshelf { display: flex; gap: var(--space-16); overflow-x: auto; scrollbar-width: none; padding: var(--space-4); margin: calc(-1 * var(--space-4)); }
+.tshelf::-webkit-scrollbar { display: none; }
+.tcard { flex: none; width: 112px; text-align: left; color: inherit; }
+.tcard .tc { width: 112px; height: 112px; border-radius: var(--radius-md); overflow: hidden; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: var(--space-2); background: var(--line); }
+.tcard .tc.solo { grid-template-columns: 1fr; grid-template-rows: 1fr; }
+.tcard .tc img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.tcard .t-name { display: block; margin-top: var(--space-4); font-size: var(--fs-label); line-height: var(--lh-label); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tcard .t-meta { display: block; font-size: var(--fs-caption); line-height: var(--lh-caption); color: var(--mid); }
+.tcard.on .tc { box-shadow: var(--ring-on); }
+#home.on-boards #pills, #home.in-project #subpills { display: none; }
+@media (max-width: 699px) {
+  .project-head { display: none; }
+  .boards { display: flex; flex-direction: column-reverse; padding: 0; }
+  .boards-head { margin: var(--space-16) 0 0; }
+  .boards-head h2 { display: none; }
+  .bgrid { grid-template-columns: 1fr 1fr; gap: var(--space-16) var(--space-10); }
+  /* Topic cards above the bar replace the topic chips; the feed clears them. */
+  .lb-topics.cards { gap: var(--space-10); padding: var(--space-4) var(--space-2); }
+  .lb-topics.cards .tcard, .lb-topics.cards .tcard .tc { width: var(--size-tcard); }
+  .lb-topics.cards .tcard .tc { height: var(--size-tcard); box-shadow: var(--shadow-low); }
+  .lb-topics.cards .tcard.on .tc { box-shadow: var(--ring-on); }
+  #home:has(.lb-topics.cards:not([hidden])) main { padding-bottom: calc(env(safe-area-inset-bottom) + var(--clear-bar-cards)); }
+  #home:has(.lb-topics.cards:not([hidden])) .lbar::before { content: ""; position: absolute; z-index: -1; left: calc(-1 * var(--space-16)); right: calc(-1 * var(--space-12)); top: calc(-1 * var(--space-16)); bottom: calc(-1 * var(--space-12)); background: linear-gradient(to bottom, transparent, var(--bg) var(--space-24)); pointer-events: none; }
+}
+.lb-topics.cards button.tcard { background: none; padding: 0; border-radius: 0; box-shadow: none; color: var(--ink); }
+#home.on-boards #feed, #home.on-boards #pinned-wrap, #home.on-boards #more, #home.on-boards #status { display: none; }

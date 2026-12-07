@@ -13,7 +13,7 @@ const sb = createClient(SUPABASE_URL, PUBLISHABLE_KEY, {
 
 const $ = (id) => document.getElementById(id);
 const state = { projects: [], project: null, topic: null, topics: [], q: "", archived: false, bin: false, binOffset: 0, oldest: null, loading: false, done: false, share: null, note: null, tagOptions: null,
-  stacked: (() => { try { return localStorage.getItem("hopper-stacked") === "1"; } catch { return false; } })(), stack: null };
+  stacked: (() => { try { return localStorage.getItem("hopper-stacked") === "1"; } catch { return false; } })(), stack: null, boards: null, all: null };
 
 // ---------- helpers ----------
 function el(tag, attrs = {}, ...kids) {
@@ -170,9 +170,12 @@ const device = () => (window.matchMedia("(max-width: 699px)").matches ? "phone" 
 function track(event, extra = {}) { api({ action: "event", event, device: device(), ...extra }).catch(() => {}); }
 
 async function loadProjects() {
-  const { projects } = await api({ action: "projects" });
-  state.projects = projects;
+  const { projects, all = null } = await api({ action: "projects" });
+  state.projects = projects; state.all = all;
+  // Boards home: Hopper opens on the project boards once there are projects to show.
+  if (state.boards === null) state.boards = projects.length > 0;
   renderPills();
+  if (state.boards && !$("boards").hidden) renderBoards();
 }
 
 // HOP-13: long-press a project pill (right-click on a computer) to pin it. Pinned pills come first, in the order they
@@ -189,7 +192,7 @@ function renderPills() {
     holdToPin(b, p);
     return b;
   };
-  nav.append(pill("All", null), ...state.projects.map(projectPill), el("button", { onclick: openProjects }, "All projects →"),
+  nav.append(el("button", { onclick: () => goBoards() }, "‹ Projects"), pill("All", null), ...state.projects.map(projectPill), el("button", { onclick: openProjects }, "All projects →"),
     el("button", { onclick: openNewProject }, "+ New project"), el("span", { class: "pills-end" }, stackSwitch()));
   renderBar();
 }
@@ -228,21 +231,95 @@ async function togglePin(p) {
 }
 
 async function pickProject(id) {
+  // From the boards, a project (or All notes) is a step the phone's back button undoes.
+  if (state.boards) { state.boards = false; history.pushState({ feed: true }, "", location.pathname); }
   state.project = id; state.topic = null; state.q = ""; $("q").value = "";
   renderPills();
   const sub = $("subpills");
   state.topics = [];
+  if (id) renderTopicCards();
   if (!id) { sub.hidden = true; } else {
     sub.hidden = false; sub.replaceChildren();
     const { topics } = await api({ action: "topics", project_id: id });
     if (state.project !== id) return; // picked another project while this one's topics loaded
     state.topics = topics;
+    renderTopicCards();
     const tp = (label, name) => el("button", { class: state.topic === name ? "on" : "", onclick: () => { track("topic", { project_id: state.project, topic: name }); state.topic = name; pickTopic(); } }, label);
     sub.append(tp("All topics", null), ...topics.map((t) => tp(t.name, t.name)));
   }
   resetFeed();
 }
-function pickTopic() { for (const b of $("subpills").children) b.classList.toggle("on", b.textContent === (state.topic ?? "All topics")); resetFeed(); }
+function pickTopic() { for (const b of $("subpills").children) b.classList.toggle("on", b.textContent === (state.topic ?? "All topics")); renderTopicCards(); resetFeed(); }
+
+// ---------- boards home (7 Dec 2026, Keith picked "A · Boards home") ----------
+// After Pinterest's profile page: Hopper opens on a grid of project boards, All notes first. A cover is the newest three
+// pictures, one large and two small; recent note titles fill a project with few pictures, and one with neither shows
+// its cloth colour (the book stacks' palette, from a hash of the name). Inside a project its topics are cards.
+function boardCover(items, key, cls = "bcover") {
+  const k = hashOf(key) % 8;
+  // A note title only fits the large place; a small one left over takes the cloth colour.
+  const slots = (items || []).slice(0, cls === "bcover" ? 3 : 4).map((x, i) => x.image
+    ? el("img", { src: x.image, alt: "", loading: "lazy", onerror: (e) => e.target.replaceWith(el("div", { class: `cloth cl-${k}` })) })
+    : i === 0 && x.title ? el("div", { class: "tt" }, el("span", {}, x.title)) : el("div", { class: `cloth cl-${k}` }));
+  if (!slots.length) return el("div", { class: `${cls} solo`, "aria-hidden": "true" }, el("div", { class: `cloth cl-${k}` }));
+  while (slots.length < (cls === "bcover" ? 3 : 4)) slots.push(el("div", { class: `cloth cl-${k}` }));
+  return el("div", { class: cls, "aria-hidden": "true" }, ...slots);
+}
+const plural = (n, w) => { n = Number(n) || 0; return `${n.toLocaleString("en-GB")} ${w}${n === 1 ? "" : "s"}`; };
+function boardFor(p) {
+  const b = el("button", { type: "button", class: "board", "data-project": p.id ?? "all",
+    title: p.id ? (p.pinned ? "Long-press or right-click to unpin" : "Long-press or right-click to pin") : null,
+    onclick: () => { if (b.held || justPinned()) { b.held = false; return; } track("board", { project_id: p.id ?? null }); pickProject(p.id ?? null); } },
+    boardCover(p.cover, p.name),
+    el("span", { class: "b-name" }, p.pinned ? icon("pinned") : null, p.name),
+    el("span", { class: "b-meta" }, [plural(p.notes || 0, "note"), p.topics ? plural(p.topics, "topic") : null].filter(Boolean).join(" · ")));
+  if (p.id) holdToPin(b, p);
+  return b;
+}
+function renderBoards() {
+  const boards = [{ name: "All notes", notes: state.all?.notes ?? 0, cover: state.all?.cover ?? [] }, ...state.projects];
+  const cells = boards.map(boardFor);
+  // On a phone the grid runs bottom-up like the feed: rows of two, first row lowest, so All notes lands bottom left by
+  // the thumb. An odd last row (now the top one) keeps its board on the left with a gap beside it.
+  let shown = cells;
+  if (flipped()) {
+    const rows = [];
+    for (let i = 0; i < cells.length; i += 2) rows.push(cells.slice(i, i + 2));
+    if (rows.at(-1).length === 1) rows.at(-1).push(el("span", { "aria-hidden": "true" }));
+    shown = rows.reverse().flat();
+  }
+  $("boards-meta").textContent = `${plural(state.projects.length, "project")} · most recent first`;
+  $("boards-grid").replaceChildren(...shown);
+}
+function showBoards(on) {
+  $("boards").hidden = !on;
+  $("home").classList.toggle("on-boards", on);
+  $("project-head").hidden = on || !state.project || state.archived || state.bin || !!state.stack || !!state.q;
+  $("home").classList.toggle("in-project", !$("project-head").hidden);
+  if (on) renderBoards();
+}
+function goBoards(push = true) {
+  if (!state.boards && push && history.state?.feed) { history.back(); return; } // the way in was a board: go back to it
+  state.boards = true; state.project = null; state.topic = null; state.topics = []; state.q = ""; $("q").value = "";
+  setView(null); renderPills(); resetFeed();
+}
+$("boards-new").addEventListener("click", openNewProject);
+function topicCards(onpick) {
+  const p = state.projects.find((x) => x.id === state.project);
+  const t = (name, label, meta, cover) => el("button", { type: "button", class: state.topic === name ? "tcard on" : "tcard",
+    "aria-pressed": String(state.topic === name), onclick: () => { track("topic", { project_id: state.project, topic: name }); onpick?.(); state.topic = name; pickTopic(); } },
+    boardCover((cover || []).map((image) => ({ image })), `${p?.name}|${label}`, "tc"), el("span", { class: "t-name" }, label), el("span", { class: "t-meta" }, meta));
+  return [t(null, "All topics", plural(p?.notes || 0, "note"), (p?.cover || []).filter((x) => x.image).map((x) => x.image)),
+    ...state.topics.map((x) => t(x.name, x.name, plural(x.notes, "note"), x.cover))];
+}
+function renderTopicCards() {
+  const p = state.projects.find((x) => x.id === state.project);
+  $("ph-name").textContent = p?.name ?? "";
+  $("ph-desc").textContent = [p?.description, p ? [plural(p.notes || 0, "note"), state.topics.length ? plural(state.topics.length, "topic") : null].filter(Boolean).join(" · ") : null].filter(Boolean).join(" · ");
+  $("topic-cards").replaceChildren(...(state.topics.length ? topicCards() : []));
+  $("topic-cards").hidden = !state.topics.length;
+  renderBar();
+}
 
 function openProjects() {
   track("sheet");
@@ -325,6 +402,7 @@ function setView(view) {
   ].filter(Boolean));
   $("view-empty").hidden = view !== "bin";
   $("pills").hidden = !!view; $("subpills").hidden = !!view || !state.project;
+  showBoards(!!state.boards && !view);
 }
 function setArchived(on) { setView(on ? "archived" : null); }
 function openView(view) { $("menu").hidden = true; state.project = null; state.topic = null; state.q = ""; $("q").value = ""; setView(view); resetFeed(); }
@@ -362,6 +440,8 @@ function openStack(s) {
   setView("stack"); resetFeed();
 }
 function setStacked(on) {
+  // Switching the view from the boards opens All notes in that view.
+  if (state.boards) { state.boards = false; history.pushState({ feed: true }, "", location.pathname); }
   state.stacked = on;
   try { localStorage.setItem("hopper-stacked", on ? "1" : "0"); } catch { /* private mode: this visit only */ }
   renderPills(); resetFeed();
@@ -509,6 +589,7 @@ let resizeTimer;
 addEventListener("resize", () => {
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
+    if (state.boards) renderBoards(); // a phone's boards run bottom-up
     for (const box of [$("pinned"), $("feed")]) {
       if (Number(box.dataset.cols) === colCount()) continue;
       const cards = [...box.querySelectorAll(":scope > .col > .card")].sort((a, b) => a.dataset.seq - b.dataset.seq);
@@ -519,7 +600,7 @@ addEventListener("resize", () => {
 
 async function loadPinned() {
   const wrap = $("pinned-wrap");
-  if (state.q || state.archived || state.bin || state.stack) { wrap.hidden = true; return; }
+  if (state.q || state.archived || state.bin || state.stack || state.boards) { wrap.hidden = true; return; }
   try {
     const { notes } = await api({ action: "feed", pinned: true, project_id: state.project, topic: state.topic, limit: 40 });
     const cards = notes.map(card);
@@ -549,7 +630,10 @@ function clearSkeletons(box, sk) {
 }
 
 function resetFeed() {
+  if (state.q || state.archived || state.bin || state.stack) state.boards = false;
+  showBoards(!!state.boards);
   renderBar();
+  if (state.boards) { window.scrollTo({ top: flipped() ? document.scrollingElement.scrollHeight : 0, behavior: "instant" }); return; }
   state.oldest = null; state.binOffset = 0; state.done = false; layout($("feed")); $("status").textContent = "";
   // On the flipped phone feed the newest notes are at the bottom, so a fresh board starts there.
   window.scrollTo({ top: flipped() ? document.scrollingElement.scrollHeight : 0, behavior: "instant" });
@@ -558,7 +642,7 @@ function resetFeed() {
 }
 
 async function loadMore() {
-  if (state.loading || state.done) return;
+  if (state.loading || state.done || state.boards) return;
   state.loading = true;
   const gen = $("feed").gen; // a reset while this batch loads makes it stale
   const feed = $("feed"), sk = holdBottom(() => showSkeletons(feed)), fresh = !hasCards(feed);
@@ -1762,6 +1846,8 @@ function binBanner(n) {
 function route() {
   const m = location.pathname.match(/^\/n\/([0-9a-f-]{36})$/);
   if (m) openNote(m[1], false); else if (!$("detail").hidden) closeDetail();
+  else if (booted && state.projects.length && !state.boards && !history.state?.feed && !history.state?.note) { goBoards(false); return; }
+  if (state.boards) { if ($("boards").hidden) resetFeed(); return; }
   if (!hasCards($("feed"))) resetFeed();
 }
 
@@ -1953,14 +2039,15 @@ function renderBar() {
   // Inside a project its topics float above the bar, so they're visible and one tap away.
   const row = $("lb-topics");
   row.hidden = !(p && state.topics.length && !state.archived && !state.bin && !state.q);
+  row.classList.add("cards");
   if (!row.hidden) {
-    const chip = (label, name) => el("button", { type: "button", class: state.topic === name ? "on" : "",
-      onclick: () => { track("topic", { project_id: state.project, topic: name }); state.topic = name; pickTopic(); } }, label);
-    row.replaceChildren(chip("All topics", null), ...state.topics.map((t) => chip(t.name, t.name)));
+    const was = row.scrollLeft;
+    row.replaceChildren(...topicCards());
+    row.scrollLeft = was;
   }
-  $("lb-where").textContent = state.stack ? coverTitle(state.stack.title) : state.bin ? "Bin" : state.archived ? "Archived"
+  $("lb-where").textContent = state.boards ? "Projects" : state.stack ? coverTitle(state.stack.title) : state.bin ? "Bin" : state.archived ? "Archived"
     : (p ? p.name + (state.topic ? ` · ${state.topic}` : "") : "All notes") + (state.stacked && !state.q ? " · Stacked" : "");
-  $("lb-hint").textContent = state.q ? `· “${state.q}”` : "· Search, projects…";
+  $("lb-hint").textContent = state.q ? `· “${state.q}”` : state.boards ? "· Search…" : "· Search, projects…";
 }
 function openNav() { track("sheet"); $("ns-q").value = ""; renderNav(); $("nav-sheet").hidden = false; }
 function closeNav() { $("nav-sheet").hidden = true; $("ns-q").blur(); }
@@ -1995,9 +2082,10 @@ function renderNav() {
     return b;
   };
   const projs = state.projects.filter((p) => match(p.name)).slice().reverse();
-  const all = match("All notes") ? row("All notes", "folder", normal && !state.project && !state.q, () => { closeNav(); setView(null); pickProject(null); }) : null;
+  const all = match("All notes") ? row("All notes", "folder", normal && !state.boards && !state.project && !state.q, () => { closeNav(); setView(null); pickProject(null); }) : null;
+  const boards = match("Projects") && state.projects.length ? row("Projects", "folder", normal && !!state.boards, () => { closeNav(); goBoards(); }) : null;
   const make = match("New project") ? row("New project", "plus", false, () => { closeNav(); openNewProject(); }) : null;
-  if (projs.length || all || make) kids.push(group("Projects · hold one to pin it"), make, ...projs.map(projectRow), all);
+  if (projs.length || all || make || boards) kids.push(group("Projects · hold one to pin it"), make, ...projs.map(projectRow), all, boards);
   if (!fl && normal && state.project && state.topics.length) {
     const chip = (label, name) => el("button", { type: "button", class: state.topic === name ? "on" : "",
       onclick: () => { track("topic", { project_id: state.project, topic: name }); closeNav(); leaveSearch(); state.topic = name; pickTopic(); } }, label);

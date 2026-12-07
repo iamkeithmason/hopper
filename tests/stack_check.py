@@ -82,6 +82,7 @@ def main():
         pg = ctx.new_page(); errors = []
         pg.on("pageerror", lambda e: errors.append(str(e)))
         pg.goto(url); pg.wait_for_timeout(800)
+        pg.click(".board[data-project=all]"); pg.wait_for_timeout(600)  # Hopper opens on the boards; the switch belongs to the feed
         check(not pg.evaluate(f"{feeds}.some((c) => c.stacked)") and pg.locator("#feed .card.stack").count() == 0,
               "Free is the default: no stacks asked for or shown")
         seg = pg.locator("#pills .pills-end .seg button")
@@ -103,6 +104,7 @@ def main():
         if shots: os.makedirs(shots, exist_ok=True); pg.screenshot(path=os.path.join(shots, "desktop-stacked.png"))
 
         pg.reload(); pg.wait_for_timeout(800)
+        pg.click(".board[data-project=all]"); pg.wait_for_timeout(600)
         check(pg.evaluate(f"{feeds}.at(-1).stacked === true") and pg.locator("#feed .card.stack").count() == 2, "Stacked is kept after a reload")
 
         lr = pg.locator('#feed .card.stack[data-stack="lordoftherings"]')
