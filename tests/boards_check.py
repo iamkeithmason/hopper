@@ -100,7 +100,7 @@ def main():
         check(pg.is_hidden("#boards") and pg.is_visible("#feed .card") and pg.evaluate(feeds)[-1].get("project_id") == "l", "a board opens its project's notes")
         check(pg.is_visible("#project-head") and pg.inner_text("#ph-name") == "Lurûn" and "worldbuilding" in pg.inner_text("#ph-desc")
               and "712 notes · 2 topics" in pg.inner_text("#ph-desc"), "the project's name, description and counts head the page")
-        tnames = pg.eval_on_selector_all("#topic-cards .tcard .t-name", "(c) => c.map((x) => x.textContent)")
+        tnames = pg.eval_on_selector_all("#topic-cards .tcard:not(.add) .t-name", "(c) => c.map((x) => x.textContent)")
         check(tnames == ["All topics", "2nd Age", "Tkarum"], f"its topics are cards, All topics first ({tnames})")
         check(pg.locator("#topic-cards .tcard").nth(1).locator("img").count() == 2 and pg.locator("#topic-cards .tcard").nth(2).locator(".cloth").count() == 1,
               "a topic card shows its pictures, or the cloth colour")
@@ -132,7 +132,7 @@ def main():
         shot(ph, "phone-home")
         ph.tap('.board[data-project="l"]'); ph.wait_for_timeout(700)
         check(ph.text_content("#lb-where") == "Lurûn" and ph.is_hidden("#project-head"), "phone: a board opens its project; the bar names it")
-        cards = ph.eval_on_selector_all("#lb-topics .tcard .t-name", "(c) => c.map((x) => x.textContent)")
+        cards = ph.eval_on_selector_all("#lb-topics .tcard:not(.add) .t-name", "(c) => c.map((x) => x.textContent)")
         check(ph.is_visible("#lb-topics") and cards == ["All topics", "2nd Age", "Tkarum"], f"phone: topic cards sit above the bar ({cards})")
         last = ph.evaluate("Math.max(...[...document.querySelectorAll('#feed .card')].map((c) => c.getBoundingClientRect().bottom))")
         check(last <= box(ph, "#lb-topics")["y"] + 1, f"phone: the newest notes clear the topic cards ({last} vs {box(ph, '#lb-topics')['y']})")

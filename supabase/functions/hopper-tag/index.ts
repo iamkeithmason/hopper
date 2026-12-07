@@ -1,7 +1,11 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.4";
 
-// Hopper tagging function, version 6.
+// Hopper tagging function, version 7.
+// v7 (7 Dec 2026): sections. A project can have its own sections (hopper.sections, Keith's or from a Pinterest
+// board); the model files a note into at most two sections of the projects it is in. Only the tagger's own unconfirmed
+// guesses (note_sections.added_by 'ai') are replaced. { ids, model, write: true, sections_only: true } writes sections
+// and nothing else, for filing a project's existing notes into new sections.
 // v6 (3 Dec 2026): book_page flags notes whose pictures are pages of a book kept for their words; the note's medium
 // becomes 'book-page' (inferred) and hopper-book transcribes it when settings.auto_book is on. Re-tagging only
 // replaces the tagger's own work guesses (note_works.added_by 'ai'), never hopper-book's or Keith's.
@@ -26,7 +30,7 @@ import postgres from "npm:postgres@3.4.4";
 // Guarded by a hashed invoke token. The API key comes from the HOPPER_API secret.
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false, max: 3 });
-const PROMPT_VERSION = 6;
+const PROMPT_VERSION = 7;
 const IMAGE_BUCKET = "hopper-images";
 const MODELS = ["claude-haiku-5-5", "claude-sonnet-5-5"];
 const API = "https://api.anthropic.com/v1";
@@ -53,13 +57,17 @@ const TOOL = {
       summary: { type: "string", description: "One plain line, under 20 words. For a sensitive note, describe the kind of content without repeating any secret." },
       confidence: { type: "string", enum: ["high", "medium", "low"] },
       book_page: { type: "boolean", description: "True if the note's images are mainly pages of a book kept for what they say (see BOOK PAGES)." },
+      sections: { type: "array", maxItems: 2, description: "Sections of the note's projects that it belongs in (see SECTIONS). Empty if none fits.",
+        items: { type: "object", properties: { project: { type: "string" }, section: { type: "string" }, confidence: { type: "string", enum: ["high", "medium", "low"] } },
+                 required: ["project", "section", "confidence"] } },
     },
     required: ["sensitive", "format", "topics", "people", "works", "projects", "period", "summary", "confidence", "book_page"],
   },
 };
 
 // Prompt text unchanged from v3 apart from the PAGE TEXT and IMAGES paragraphs.
-function systemPrompt(topics: string[], projects: { name: string; description: string; tells: string }[]) {
+type Sectioned = { project: string; sections: string[] };
+function systemPrompt(topics: string[], projects: { name: string; description: string; tells: string }[], sectioned: Sectioned[] = []) {
   return `You tag notes in one person's private notebook (imported from Google Keep or saved in the Hopper app). For each note, call record_tags exactly once and write nothing else.
 
 FORMAT
@@ -81,7 +89,10 @@ PERIOD: the period of the person or work only ("2nd century", "20th century"). L
 
 PROJECTS: most notes belong to no project. Assign one only when the note plainly matches a project's description or tells; a shared general subject is not enough. A project tag means the note is useful for the project, not that it was made for it: a note saved before a project began still belongs to it if it helps it. Use the exact project name. Game-design notes that fit no project get none. Theology reading with no essay in view gets none. When in doubt, assign none.
 ${projects.map((p) => `- ${p.name}: ${p.description} Tells: ${p.tells}`).join("\n")}
-
+${sectioned.length ? `
+SECTIONS: some projects are divided into the owner's own sections, listed below. When you give a note one of these projects, or it is already filed there, choose the one or two sections it belongs in, spelled exactly, with the project's name. Words in the title or "why saved" that name a section (for example "Lurûn · Tkarum") settle it. When no section fits, give none: never stretch one.
+${sectioned.map((s) => `- ${s.project}: ${s.sections.join("; ")}`).join("\n")}
+` : ""}
 PAGE TEXT: for a bookmark, text fetched from the linked page may follow the note. Use it to judge format, topic, person and work, but the owner saved the link, not the page: a bookmark stays a bookmark. A person who wrote the linked article counts as its author.
 
 IMAGES: attached images belong to the note. Read them as part of it.
@@ -185,6 +196,7 @@ async function saveTags(noteId: string, t: any, model: string) {
     await tx`delete from hopper.note_works where note_id = ${noteId} and confirmed = false and added_by = 'ai'`;
     // Only the model's own unconfirmed project guesses are replaced; tags filed by closeness or added by Keith stay.
     await tx`delete from hopper.note_projects where note_id = ${noteId} and confirmed = false and added_by = 'ai'`;
+    await tx`delete from hopper.note_sections where note_id = ${noteId} and confirmed = false and added_by = 'ai'`;
 
     // Keith has overruled the safety check on this note before: never lock it again.
     const [overruled] = await tx`select 1 from hopper.corrections where note_id = ${noteId} and facet = 'lock' and action = 'unlock' limit 1`;
@@ -266,7 +278,32 @@ async function saveTags(noteId: string, t: any, model: string) {
       await tx`insert into hopper.note_projects (note_id, project_id, confidence, confirmed, added_by)
                values (${noteId}, ${pr.id}, ${conf(p.confidence)}, false, 'ai') on conflict do nothing`;
     }
+    unknown.push(...await writeSections(tx, noteId, t.sections));
     return { saved: true, locked: false, unknown };
+  });
+}
+
+// Sections go only in projects the note is in now, and are never created here: only the owner's list counts.
+async function writeSections(tx: any, noteId: string, picks: any): Promise<string[]> {
+  const unknown: string[] = [];
+  for (const p of (Array.isArray(picks) ? picks : []).slice(0, 2)) {
+    const [s] = await tx`select s.id from hopper.sections s join hopper.projects pr on pr.id = s.project_id
+                         join hopper.note_projects np on np.project_id = pr.id and np.note_id = ${noteId}
+                         where lower(pr.name) = lower(${String(p?.project ?? "")}) and lower(s.name) = lower(${String(p?.section ?? "")})`;
+    if (!s) { unknown.push(`section:${p?.project} › ${p?.section}`); continue; }
+    await tx`insert into hopper.note_sections (note_id, section_id, confidence, confirmed, added_by)
+             values (${noteId}, ${s.id}, ${conf(p.confidence)}, false, 'ai') on conflict do nothing`;
+  }
+  return unknown;
+}
+
+// sections_only: replace the tagger's own section guesses and touch nothing else.
+async function saveSections(noteId: string, t: any) {
+  return await sql.begin(async (tx: any) => {
+    const [n] = await tx`select is_locked from hopper.notes where id = ${noteId} for update`;
+    if (!n || n.is_locked) return { saved: false, reason: "locked or missing" };
+    await tx`delete from hopper.note_sections where note_id = ${noteId} and confirmed = false and added_by = 'ai'`;
+    return { saved: true, locked: false, sections_only: true, unknown: await writeSections(tx, noteId, t.sections) };
   });
 }
 
@@ -381,7 +418,9 @@ Deno.serve(async (req: Request) => {
     if (!MODELS.includes(model)) return new Response("unknown model", { status: 400 });
     const topics = (await sql`select name from hopper.topics order by name`).map((r: any) => r.name);
     const projects = await sql`select name, description, tells from hopper.projects order by name`;
-    const system = systemPrompt(topics, projects as any);
+    const sectioned = await sql`select p.name as project, array_agg(s.name order by s.position nulls last, s.created_at, s.name) as sections
+                                from hopper.sections s join hopper.projects p on p.id = s.project_id group by p.name order by p.name`;
+    const system = systemPrompt(topics, projects as any, sectioned as any);
     const opts = { pages: body.pages !== false, images: body.images !== false };
 
     // Test mode (as v3): ad hoc notes, never stored. Pattern check first, model only if it passes.
@@ -425,12 +464,12 @@ Deno.serve(async (req: Request) => {
 
     const results = await Promise.all(loaded.notes.map(async (n: any) => {
       const r: any = await tagOne(await buildParams(n, loaded.links, loaded.atts, model, system, opts), key);
-      if (body.write === true && r.tags) r.write = await saveTags(n.id, r.tags, model);
+      if (body.write === true && r.tags) r.write = body.sections_only === true ? await saveSections(n.id, r.tags) : await saveTags(n.id, r.tags, model);
       return { id: n.id, keep_file: n.keep_file, ...r };
     }));
-    const embedded = body.write === true ? await embedAndFileMissing(results.map((r: any) => r.id), token) : 0;
+    const embedded = body.write === true && body.sections_only !== true ? await embedAndFileMissing(results.map((r: any) => r.id), token) : 0;
     // Book pages are transcribed straight away when the switch is on (the sweep catches any this misses).
-    if (body.write === true) {
+    if (body.write === true && body.sections_only !== true) {
       const books = (await sql`select n.id from hopper.notes_for_ai n where n.id = any(${results.map((r: any) => r.id)}::uuid[])
                                  and n.medium = 'book-page'
                                  and coalesce((select value from hopper.settings where key = 'auto_book'), 'off') = 'on'`).map((r: any) => r.id);

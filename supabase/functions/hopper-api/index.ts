@@ -34,6 +34,10 @@ import { decodeBase64 } from "jsr:@std/encoding@1/base64";
 // Desktop gallery (4 Dec 2026): "note" gives each image its swatches (the measured palette, largest share first), and
 // "same_look" { id, image_id? } returns the notes whose pictures look most like it: palette closeness, then shared
 // aesthetic tags and visual moves. Measured numbers only, no model call.
+// Sections (7 Dec 2026, hybrid topics): a project can have its own sections (hopper.sections), which replace the shared
+// tagger topics as its topic cards. "topics" returns a sectioned project's sections; "feed" and "stacked" read topic as
+// a section name there. "create_section" { project_id, name }, "rename_section" { section_id, name },
+// "delete_section" { section_id } (notes stay in the project), and "tag" { kind: "section", section_id } files a note.
 
 const URL_ = Deno.env.get("SUPABASE_URL")!;
 const ANON = Deno.env.get("SUPABASE_ANON_KEY")!;
@@ -1077,6 +1081,12 @@ async function bookFor(n: any) {
 // note joins only its own book's stack, never the works it mentions. Locked, archived and binned notes never stack.
 // Titles come from works and authors from the book read, never from a note's own words.
 const STACK_MIN_NOTES = 3;
+// A topic in a project with sections is one of its sections; elsewhere it is a shared tagger topic.
+const topicMatch = (project: string | null, topic: string | null) => sql`(${topic}::text is null or case
+  when ${project}::uuid is not null and exists (select 1 from hopper.sections s where s.project_id = ${project}::uuid)
+  then exists (select 1 from hopper.note_sections ns join hopper.sections s on s.id = ns.section_id
+               where ns.note_id = n.id and s.project_id = ${project}::uuid and lower(s.name) = lower(${topic}::text))
+  else exists (select 1 from hopper.note_topics nt join hopper.topics t on t.id = nt.topic_id where nt.note_id = n.id and t.name = ${topic}::text) end)`;
 async function stackGroups(project: string | null, topic: string | null) {
   const rows = await sql`
     with w as (
@@ -1088,7 +1098,7 @@ async function stackGroups(project: string | null, topic: string | null) {
       where n.deleted_at is null and not n.archived and not n.is_locked
         and (n.medium is distinct from 'book-page' or nw.added_by in ('reader', 'keith'))
         and (${project}::uuid is null or exists (select 1 from hopper.note_projects np where np.note_id = n.id and np.project_id = ${project}::uuid))
-        and (${topic}::text is null or exists (select 1 from hopper.note_topics nt join hopper.topics t on t.id = nt.topic_id where nt.note_id = n.id and t.name = ${topic}::text))
+        and ${topicMatch(project, topic)}
     ), g as (
       select key from w where key <> '' group by key
       having bool_or(kind = 'book' and added_by in ('reader', 'keith')) or count(distinct note_id) >= ${STACK_MIN_NOTES}
@@ -1157,7 +1167,8 @@ Deno.serve(async (req: Request) => {
           order by created_at desc limit 3`;
         const [{ total }] = await sql`select count(*)::int as total from hopper.notes where not archived and deleted_at is null`;
         const meta = await sql`
-          select p.id, p.description, count(distinct nt.topic_id) filter (where t.name <> 'Unsorted')::int as topics
+          select p.id, p.description, count(distinct nt.topic_id) filter (where t.name <> 'Unsorted')::int as topics,
+                 (select count(*)::int from hopper.sections s where s.project_id = p.id) as sections
           from hopper.projects p left join hopper.note_projects np on np.project_id = p.id
           left join hopper.note_topics nt on nt.note_id = np.note_id left join hopper.topics t on t.id = nt.topic_id
           group by p.id, p.description`;
@@ -1177,7 +1188,11 @@ Deno.serve(async (req: Request) => {
           return [...pics, ...titles].slice(0, 3);
         };
         return json({
-          projects: rows.map((r: any) => ({ ...r, description: metaOf.get(r.id)?.description ?? null, topics: metaOf.get(r.id)?.topics ?? 0, cover: cover(r.id) })),
+          // A project with sections counts its sections as its topics.
+          projects: rows.map((r: any) => {
+            const m: any = metaOf.get(r.id);
+            return { ...r, description: m?.description ?? null, topics: (m?.sections || m?.topics) ?? 0, sections: m?.sections ?? 0, cover: cover(r.id) };
+          }),
           all: { notes: total, cover: allPics.map(pic).filter(Boolean).map((image: string) => ({ image })) },
           boards: smart.map(({ bd, mine }) => ({ key: bd.key, name: bd.name, notes: mine.length,
             cover: mine.filter((r: any) => r.image_path || r.link_thumb).slice(0, 3).map(pic).filter(Boolean).map((image: string) => ({ image })) })),
@@ -1217,6 +1232,28 @@ Deno.serve(async (req: Request) => {
         return json({ ok: true, pinned: p.pinned });
       }
       case "topics": {
+        const own = await sql`select id, name from hopper.sections where project_id = ${b.project_id}::uuid
+                              order by position nulls last, created_at, name`;
+        if (own.length) {
+          // A sectioned project's cards are its sections, in Keith's order, empty ones too (he has just made them).
+          const counts = await sql`
+            select ns.section_id, count(*)::int as notes from hopper.note_sections ns join hopper.notes n on n.id = ns.note_id
+            where ns.section_id = any(${sql.array(own.map((s: any) => s.id))}::uuid[]) and n.deleted_at is null and not n.archived
+            group by ns.section_id`;
+          const pics = await sql`
+            select section_id, image_path, link_thumb from (
+              select ns.section_id, n.image_path, n.link_thumb, row_number() over (partition by ns.section_id order by n.created_at desc) as rn
+              from hopper.note_sections ns join hopper.note_cards n on n.id = ns.note_id
+              where ns.section_id = any(${sql.array(own.map((s: any) => s.id))}::uuid[])
+                and not n.is_locked and not n.archived and n.deleted_at is null
+                and (n.image_path is not null or n.link_thumb is not null)) x
+            where rn <= 4`;
+          const urls = await signed(pics.map((r: any) => r.image_path));
+          return json({ sections: true, topics: own.map((s: any) => ({
+            name: s.name, section_id: s.id, notes: counts.find((c: any) => c.section_id === s.id)?.notes ?? 0,
+            cover: pics.filter((r: any) => r.section_id === s.id).map((r: any) => (r.image_path ? urls[r.image_path] : r.link_thumb) ?? null).filter(Boolean),
+          })) });
+        }
         const rows = await sql`
           select t.name, count(*)::int as notes from hopper.note_topics nt
           join hopper.topics t on t.id = nt.topic_id
@@ -1235,7 +1272,7 @@ Deno.serve(async (req: Request) => {
               and (n.image_path is not null or n.link_thumb is not null)) x
           where rn <= 4`;
         const urls = await signed(pics.map((r: any) => r.image_path));
-        return json({ topics: rows.map((t: any) => ({ ...t, cover: pics.filter((r: any) => r.name === t.name)
+        return json({ sections: false, topics: rows.map((t: any) => ({ ...t, cover: pics.filter((r: any) => r.name === t.name)
           .map((r: any) => (r.image_path ? urls[r.image_path] : r.link_thumb) ?? null).filter(Boolean) })) });
       }
       case "feed": {
@@ -1260,7 +1297,7 @@ Deno.serve(async (req: Request) => {
             and (${pinned}::boolean is null or n.pinned = ${pinned}::boolean)
             and (${before}::timestamptz is null or n.created_at < ${before}::timestamptz)
             and (${project}::uuid is null or exists (select 1 from hopper.note_projects np where np.note_id = n.id and np.project_id = ${project}::uuid))
-            and (${topic}::text is null or exists (select 1 from hopper.note_topics nt join hopper.topics t on t.id = nt.topic_id where nt.note_id = n.id and t.name = ${topic}::text))
+            and ${topicMatch(project, topic)}
             and (${kind}::text is null or n.id = any(${sql.array(onKind)}::uuid[]))
           order by n.created_at desc limit ${limit}`;
         if (!stacked) return json({ notes: await cards(rows) });
@@ -1269,6 +1306,30 @@ Deno.serve(async (req: Request) => {
         const stacks = groups.filter((g) => (!before || +new Date(g.newest) < +new Date(before)) && +new Date(g.newest) >= last)
           .map(({ note_ids, ...g }) => ({ ...g, note_id: note_ids.length === 1 ? note_ids[0] : null }));
         return json({ notes: await cards(rows), stacks });
+      }
+      case "create_section":
+      case "rename_section": {
+        const name = String(b.name ?? "").replace(/\s+/g, " ").trim();
+        if (!name || name.length > 40) return json({ error: "Give the section a name of up to 40 characters." }, 400);
+        const [target] = b.action === "rename_section"
+          ? await sql`select id, project_id from hopper.sections where id = ${b.section_id ?? null}::uuid`
+          : await sql`select null::uuid as id, id as project_id from hopper.projects where id = ${b.project_id ?? null}::uuid`;
+        if (!target) return json({ error: "not found" }, 404);
+        const [clash] = await sql`select name from hopper.sections where project_id = ${target.project_id} and lower(name) = lower(${name})
+                                    and id is distinct from ${target.id}::uuid`;
+        if (clash) return json({ error: `This project already has a section called ${clash.name}.` }, 409);
+        const [s] = target.id
+          ? await sql`update hopper.sections set name = ${name} where id = ${target.id} returning id, name, project_id`
+          : await sql`insert into hopper.sections (project_id, name, position)
+                      values (${target.project_id}, ${name}, (select coalesce(max(position), 0) + 1 from hopper.sections where project_id = ${target.project_id}))
+                      returning id, name, project_id`;
+        return json({ ok: true, section: s });
+      }
+      case "delete_section": {
+        // The section goes; its notes stay in the project (and in any other section).
+        const [s] = await sql`delete from hopper.sections where id = ${b.section_id ?? null}::uuid returning id`;
+        if (!s) return json({ error: "not found" }, 404);
+        return json({ ok: true });
       }
       case "stack": {
         // One stack's notes, newest first (HOP-85).
@@ -1365,6 +1426,14 @@ Deno.serve(async (req: Request) => {
           union all select 'topic', t.name, nt.confidence, null, null, null from hopper.note_topics nt join hopper.topics t on t.id = nt.topic_id where nt.note_id = ${n.id}
           union all select 'person', p.name, np.confidence, np.confirmed, null, null from hopper.note_people np join hopper.people p on p.id = np.person_id where np.note_id = ${n.id}
           union all select 'work', w.title, nw.confidence, null, null, null from hopper.note_works nw join hopper.works w on w.id = nw.work_id where nw.note_id = ${n.id}`;
+        // Sections: the note's own, and every section of its projects to choose from.
+        const sections = await sql`
+          select s.id, s.name, p.id as project_id, p.name as project,
+                 ns.note_id is not null as filed, ns.confirmed, ns.added_by, ns.confidence
+          from hopper.sections s join hopper.projects p on p.id = s.project_id
+          join hopper.note_projects np on np.project_id = p.id and np.note_id = ${n.id}
+          left join hopper.note_sections ns on ns.section_id = s.id and ns.note_id = ${n.id}
+          order by p.name, s.position nulls last, s.created_at, s.name`;
         const links = await sql`select url, page_title, page_text, thumbnail_url, captured_on, page_height_px_at_1440, videos_on_page, layout_read,
                                   kind, transcript_summary, (transcript is not null) as has_transcript, fetch_status
                                 from hopper.note_links where note_id = ${n.id} order by (layout_read is null), url`;
@@ -1394,6 +1463,8 @@ Deno.serve(async (req: Request) => {
               good_for: n.set_read.good_reference_for ?? [], borrow: n.set_read.how_to_borrow || null,
             } : null,
             tags,
+            sections: sections.map((s: any) => ({ id: s.id, name: s.name, project_id: s.project_id, project: s.project, filed: s.filed,
+              confirmed: s.filed ? s.confirmed : null, added_by: s.added_by ?? null, confidence: s.confidence ?? null })),
             links: links.map(({ layout_read, ...l }: any) => ({ ...l, page_read: pageReadFor(layout_read) })),
             // Each image says where it came from: a page's screenshot (first screens, whole page) or figure, or neither.
             images: atts.map((a: any) => ({ id: a.id, url: urls[a.storage_path] ?? null, caption: a.caption, design: designFor(a.design_read),
@@ -1534,6 +1605,23 @@ Deno.serve(async (req: Request) => {
         const [n] = await sql`select id, is_locked, deleted_at from hopper.notes where id = ${b.id}`;
         if (!n || n.is_locked) return json({ error: "not available" }, 404);
         if (n.deleted_at) return IN_BIN();
+        if (kind === "section") {
+          // Sections are named per project, so they go by id. Keith's choice is confirmed and the tagger never undoes it.
+          const [s] = await sql`select s.id, s.name, s.project_id from hopper.sections s where s.id = ${b.section_id ?? null}::uuid`;
+          if (!s) return json({ error: "No such section" }, 404);
+          if (op === "add" || op === "confirm") {
+            await sql.begin(async (tx: any) => {
+              await tx`insert into hopper.note_projects (note_id, project_id, confidence, confirmed, added_by) values (${n.id}, ${s.project_id}, 'high', true, 'keith')
+                       on conflict (note_id, project_id) do update set confirmed = true, confidence = 'high'`;
+              await tx`insert into hopper.note_sections (note_id, section_id, confidence, confirmed, added_by) values (${n.id}, ${s.id}, 'high', true, 'keith')
+                       on conflict (note_id, section_id) do update set confirmed = true, confidence = 'high'`;
+            });
+          } else if (op === "remove") await sql`delete from hopper.note_sections where note_id = ${n.id} and section_id = ${s.id}`;
+          else return json({ error: "bad op" }, 400);
+          await sql`insert into hopper.corrections (note_id, facet, action, old_value, new_value)
+                    values (${n.id}, 'section', ${op}, ${op === "remove" ? s.name : null}::text, ${op === "remove" ? null : s.name}::text)`;
+          return json({ ok: true });
+        }
         const T: Record<string, { link: string; ref: string; tbl: string; col: string }> = {
           project: { link: "note_projects", ref: "project_id", tbl: "projects", col: "name" },
           topic: { link: "note_topics", ref: "topic_id", tbl: "topics", col: "name" },

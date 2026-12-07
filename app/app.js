@@ -201,13 +201,15 @@ function renderPills() {
 // pill: no pill opens for a moment after a long-press.
 let pinPressAt = 0;
 const justPinned = () => Date.now() - pinPressAt < 1200;
-function holdToPin(b, p) {
+function holdToPin(b, p) { holdFor(b, () => togglePin(p)); }
+// A long press on a touch screen, or a right-click, runs fn once; the click that ends a long press is ignored (b.held).
+function holdFor(b, fn) {
   let timer = null, start = null;
   const cancel = () => { clearTimeout(timer); timer = null; };
   b.addEventListener("pointerdown", (e) => {
     if (e.pointerType === "mouse") return; // a mouse pins with right-click
     b.held = false; start = [e.clientX, e.clientY];
-    timer = setTimeout(() => { b.held = true; timer = null; pinPressAt = Date.now(); togglePin(p); }, 550);
+    timer = setTimeout(() => { b.held = true; timer = null; pinPressAt = Date.now(); fn(); }, 550);
   });
   b.addEventListener("pointermove", (e) => { if (timer && Math.hypot(e.clientX - start[0], e.clientY - start[1]) > 8) cancel(); });
   for (const ev of ["pointerup", "pointercancel", "pointerleave"]) b.addEventListener(ev, cancel);
@@ -216,7 +218,7 @@ function holdToPin(b, p) {
     e.preventDefault();
     if (b.held) return;
     if (timer) { cancel(); b.held = true; pinPressAt = Date.now(); } // touch: the browser's own long-press got there first
-    togglePin(p);
+    fn();
   });
 }
 
@@ -236,20 +238,27 @@ async function pickProject(id) {
   state.project = id; state.kind = null; state.topic = null; state.q = ""; $("q").value = "";
   renderPills();
   const sub = $("subpills");
-  state.topics = [];
+  state.topics = []; state.sectioned = false;
   if (id) renderTopicCards();
   if (!id) { sub.hidden = true; } else {
     sub.hidden = false; sub.replaceChildren();
-    const { topics } = await api({ action: "topics", project_id: id });
+    await loadTopics(id);
     if (state.project !== id) return; // picked another project while this one's topics loaded
-    state.topics = topics;
-    renderTopicCards();
-    const tp = (label, name) => el("button", { class: state.topic === name ? "on" : "", onclick: () => { track("topic", { project_id: state.project, topic: name }); state.topic = name; pickTopic(); } }, label);
-    sub.append(tp("All topics", null), ...topics.map((t) => tp(t.name, t.name)));
   }
   resetFeed();
 }
-function pickTopic() { for (const b of $("subpills").children) b.classList.toggle("on", b.textContent === (state.topic ?? "All topics")); renderTopicCards(); resetFeed(); }
+// A project's topic cards: its own sections when it has any (7 Dec 2026, Keith chose hybrid topics), otherwise the
+// shared topics the AI gives notes.
+async function loadTopics(id) {
+  const { topics, sections } = await api({ action: "topics", project_id: id });
+  if (state.project !== id) return;
+  state.topics = topics; state.sectioned = !!sections;
+  renderTopicCards();
+  const tp = (label, name) => el("button", { class: state.topic === name ? "on" : "", onclick: () => { track("topic", { project_id: state.project, topic: name }); state.topic = name; pickTopic(); } }, label);
+  $("subpills").replaceChildren(tp(allLabel(), null), ...topics.map((t) => tp(t.name, t.name)));
+}
+const allLabel = () => (state.sectioned ? "All sections" : "All topics");
+function pickTopic() { for (const b of $("subpills").children) b.classList.toggle("on", b.textContent === (state.topic ?? allLabel())); renderTopicCards(); resetFeed(); }
 
 // ---------- boards home (7 Dec 2026, Keith picked "A · Boards home") ----------
 // After Pinterest's profile page: Hopper opens on a grid of project boards, All notes first. A cover is the newest three
@@ -272,7 +281,7 @@ function boardFor(p) {
     onclick: () => { if (b.held || justPinned()) { b.held = false; return; } track("board", { project_id: p.id ?? null }); pickProject(p.id ?? null); } },
     boardCover(p.cover, p.name),
     el("span", { class: "b-name" }, p.pinned ? icon("pinned") : null, p.name),
-    el("span", { class: "b-meta" }, [plural(p.notes || 0, "note"), p.topics ? plural(p.topics, "topic") : null].filter(Boolean).join(" · ")));
+    el("span", { class: "b-meta" }, [plural(p.notes || 0, "note"), p.topics ? plural(p.topics, p.sections ? "section" : "topic") : null].filter(Boolean).join(" · ")));
   if (p.id) holdToPin(b, p);
   return b;
 }
@@ -334,18 +343,65 @@ function goBoards(push = true) {
 $("boards-new").addEventListener("click", openNewProject);
 function topicCards(onpick) {
   const p = state.projects.find((x) => x.id === state.project);
-  const t = (name, label, meta, cover) => el("button", { type: "button", class: state.topic === name ? "tcard on" : "tcard",
-    "aria-pressed": String(state.topic === name), onclick: () => { track("topic", { project_id: state.project, topic: name }); onpick?.(); state.topic = name; pickTopic(); } },
-    boardCover((cover || []).map((image) => ({ image })), `${p?.name}|${label}`, "tc"), el("span", { class: "t-name" }, label), el("span", { class: "t-meta" }, meta));
-  return [t(null, "All topics", plural(p?.notes || 0, "note"), (p?.cover || []).filter((x) => x.image).map((x) => x.image)),
-    ...state.topics.map((x) => t(x.name, x.name, plural(x.notes, "note"), x.cover))];
+  const t = (name, label, meta, cover, section) => {
+    const b = el("button", { type: "button", class: state.topic === name ? "tcard on" : "tcard", "data-section": section?.section_id ?? null,
+      title: section ? "Long-press or right-click to rename" : null, "aria-pressed": String(state.topic === name),
+      onclick: () => { if (b.held) { b.held = false; return; } track("topic", { project_id: state.project, topic: name }); onpick?.(); state.topic = name; pickTopic(); } },
+      boardCover((cover || []).map((image) => ({ image })), `${p?.name}|${label}`, "tc"), el("span", { class: "t-name" }, label), el("span", { class: "t-meta" }, meta));
+    if (section) holdFor(b, () => openSection(section));
+    return b;
+  };
+  // Adding a section is the last card. The first one turns the project's shared topics into its own sections.
+  const add = el("button", { type: "button", class: "tcard add", onclick: () => { onpick?.(); openSection(null); } },
+    el("div", { class: "tc solo", "aria-hidden": "true" }, el("span", { class: "plus" }, "＋")),
+    el("span", { class: "t-name" }, "Section"), el("span", { class: "t-meta" }, state.sectioned ? "Add one" : "Make your own"));
+  return [t(null, allLabel(), plural(p?.notes || 0, "note"), (p?.cover || []).filter((x) => x.image).map((x) => x.image)),
+    ...state.topics.map((x) => t(x.name, x.name, plural(x.notes, "note"), x.cover, state.sectioned ? x : null)), add];
 }
+
+// New section, or rename / delete a held one. Deleting keeps the notes in the project.
+function openSection(sec) {
+  state.editSection = sec;
+  const p = state.projects.find((x) => x.id === state.project);
+  $("sec-head").textContent = sec ? "Rename section" : `New section in ${p?.name ?? "this project"}`;
+  $("sec-name").value = sec?.name ?? "";
+  $("sec-note").textContent = sec ? `${plural(sec.notes, "note")}. Deleting the section keeps them in ${p?.name ?? "the project"}.`
+    : state.sectioned ? "Hopper files new notes into sections by their name." : "Your own sections replace the AI's topics here. Hopper files new notes into them by their name.";
+  $("sec-go").textContent = sec ? "Save" : "Add";
+  $("sec-delete").hidden = !sec;
+  $("new-section").hidden = false;
+  $("sec-name").focus();
+}
+$("sec-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const name = $("sec-name").value.trim(), sec = state.editSection, id = state.project;
+  if (!name) { toast("Give it a name"); return; }
+  $("sec-go").disabled = true;
+  try {
+    await api(sec ? { action: "rename_section", section_id: sec.section_id, name } : { action: "create_section", project_id: id, name });
+    closeOverlay("new-section");
+    if (sec && state.topic === sec.name) state.topic = name;
+    await Promise.all([loadTopics(id), loadProjects()]);
+    if (!sec) toast(`Added ${name}`);
+  } catch (err) { toast(err.message); } finally { $("sec-go").disabled = false; }
+});
+$("sec-delete").addEventListener("click", async () => {
+  const sec = state.editSection, id = state.project;
+  if (!sec) return;
+  try {
+    await api({ action: "delete_section", section_id: sec.section_id });
+    closeOverlay("new-section");
+    if (state.topic === sec.name) { state.topic = null; resetFeed(); }
+    await Promise.all([loadTopics(id), loadProjects()]);
+    toast(`Deleted ${sec.name}`);
+  } catch (err) { toast(err.message); }
+});
 function renderTopicCards() {
   const p = state.projects.find((x) => x.id === state.project);
   $("ph-name").textContent = p?.name ?? "";
-  $("ph-desc").textContent = [p?.description, p ? [plural(p.notes || 0, "note"), state.topics.length ? plural(state.topics.length, "topic") : null].filter(Boolean).join(" · ") : null].filter(Boolean).join(" · ");
-  $("topic-cards").replaceChildren(...(state.topics.length ? topicCards() : []));
-  $("topic-cards").hidden = !state.topics.length;
+  $("ph-desc").textContent = [p?.description, p ? [plural(p.notes || 0, "note"), state.topics.length ? plural(state.topics.length, state.sectioned ? "section" : "topic") : null].filter(Boolean).join(" · ") : null].filter(Boolean).join(" · ");
+  $("topic-cards").replaceChildren(...(p ? topicCards() : []));
+  $("topic-cards").hidden = !p;
   renderBar();
 }
 
@@ -811,10 +867,13 @@ function setEditorChrome(n) {
 // HOP-42: a tag chip is a way in. Tapping it closes the note and shows everything else with that tag: a project
 // opens its feed, a topic opens within the note's project (or as a search when the note has none), and a person or
 // work runs a search. Editing moves behind the pencil: in edit mode chips show confirm and remove, and "+ Tag".
+// A note's sections show as chips too (kind "section"), and go by id since each project names its own.
+const sectionTags = (n) => (n.sections || []).filter((s) => s.filed).map((s) => ({ kind: "section", name: s.name, section: s,
+  confidence: s.confidence, confirmed: s.confirmed }));
 function chipsFor(n) {
   const editing = !!state.tagEdit;
   const wrap = el("div", { class: `chips ${editing ? "editing" : ""}` });
-  for (const t of n.tags || []) {
+  for (const t of [...(n.tags || []), ...sectionTags(n)]) {
     const unsure = t.confidence === "low" && !t.confirmed;
     // Project tags filed by closeness can be confirmed too; confirming makes the note an anchor for that project.
     const confirmable = unsure || (t.kind === "project" && t.added_by === "rule" && !t.confirmed);
@@ -838,12 +897,13 @@ function setTagEdit(on) { state.tagEdit = on; redrawChips(); }
 async function goTag(n, t) {
   const projectOf = (name) => state.projects.find((p) => p.name === name);
   const home = t.kind === "project" ? projectOf(t.name)
+    : t.kind === "section" ? state.projects.find((p) => p.id === t.section.project_id)
     : t.kind === "topic" ? (n.tags || []).filter((x) => x.kind === "project").map((x) => projectOf(x.name)).find(Boolean) : null;
   if (history.state?.note) history.back(); else { await closeDetail(); history.replaceState({}, "", "/"); }
   setView(null);
   if (home) {
     await pickProject(home.id);
-    if (t.kind === "topic") { state.topic = t.name; pickTopic(); }
+    if (t.kind === "topic" || t.kind === "section") { state.topic = t.name; pickTopic(); }
   } else {
     state.project = null; state.topic = null; renderPills(); $("subpills").hidden = true;
     $("q").value = t.name; state.q = t.name; resetFeed();
@@ -853,8 +913,9 @@ async function goTag(n, t) {
 async function tagOp(t, op) {
   const n = state.note;
   try {
-    await api({ action: "tag", id: n.id, kind: t.kind, name: t.name, op });
-    if (op === "remove") n.tags = n.tags.filter((x) => !(x.kind === t.kind && x.name === t.name));
+    await api({ action: "tag", id: n.id, kind: t.kind, name: t.name, section_id: t.section?.id, op });
+    if (t.section) Object.assign(t.section, op === "remove" ? { filed: false } : { confirmed: true, confidence: "high" });
+    else if (op === "remove") n.tags = n.tags.filter((x) => !(x.kind === t.kind && x.name === t.name));
     if (op === "confirm") { t.confirmed = true; t.confidence = "high"; }
     redrawChips();
     refreshCard(n.id, cardFromNote(n));
@@ -872,6 +933,10 @@ function renderTagList(q) {
   const n = state.note, have = new Set((n.tags || []).map((t) => `${t.kind}:${t.name}`));
   const match = (s) => s.toLowerCase().includes(q.toLowerCase());
   const list = $("tag-list"); list.replaceChildren();
+  // Sections first: the sections of this note's projects it isn't in yet.
+  const secs = (n.sections || []).filter((s) => !s.filed && (match(s.name) || match(s.project)));
+  if (secs.length) list.append(el("div", { class: "group" }, "Sections"), ...secs.map((s) => el("button", { onclick: () => addSection(s) },
+    s.name, el("span", { class: "muted" }, ` · ${s.project}`))));
   for (const [kind, label, names] of [["project", "Projects", state.tagOptions.projects], ["topic", "Topics", state.tagOptions.topics]]) {
     const items = names.filter((x) => match(x) && !have.has(`${kind}:${x}`));
     if (!items.length) continue;
@@ -879,6 +944,15 @@ function renderTagList(q) {
   }
 }
 $("tag-filter").addEventListener("input", () => renderTagList($("tag-filter").value));
+async function addSection(s) {
+  const n = state.note;
+  try {
+    await api({ action: "tag", id: n.id, kind: "section", section_id: s.id, op: "add" });
+    Object.assign(s, { filed: true, confirmed: true, confidence: "high" });
+    redrawChips();
+    closeOverlay("tag-sheet");
+  } catch (e) { toast(e.message); }
+}
 async function addTag(kind, name) {
   const n = state.note;
   try {
@@ -2072,7 +2146,7 @@ function renderBar() {
   const p = state.projects.find((x) => x.id === state.project);
   // Inside a project its topics float above the bar, so they're visible and one tap away.
   const row = $("lb-topics");
-  row.hidden = !(p && state.topics.length && !state.archived && !state.bin && !state.q);
+  row.hidden = !(p && !state.archived && !state.bin && !state.q);
   row.classList.add("cards");
   if (!row.hidden) {
     const was = row.scrollLeft;
@@ -2129,7 +2203,7 @@ function renderNav() {
     const chip = (label, name) => el("button", { type: "button", class: state.topic === name ? "on" : "",
       onclick: () => { track("topic", { project_id: state.project, topic: name }); closeNav(); leaveSearch(); state.topic = name; pickTopic(); } }, label);
     const p = state.projects.find((x) => x.id === state.project);
-    kids.push(group(`Topics in ${p?.name ?? "this project"}`), el("div", { class: "ns-chips" }, chip("All topics", null), ...state.topics.map((t) => chip(t.name, t.name))));
+    kids.push(group(`${state.sectioned ? "Sections" : "Topics"} in ${p?.name ?? "this project"}`), el("div", { class: "ns-chips" }, chip(allLabel(), null), ...state.topics.map((t) => chip(t.name, t.name))));
   }
   if (!fl && state.q) kids.push(row(`Clear search “${state.q}”`, "close", false, () => { closeNav(); leaveSearch(); resetFeed(); }));
   if (f) kids.push(el("button", { type: "submit", form: "ns-form", class: "ns-row go" }, icon("search"), el("span", { class: "ns-name" }, `Search notes for “${f}”`)));
