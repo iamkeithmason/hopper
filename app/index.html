@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-<meta name="theme-color" content="#1c1b19">
+<meta name="theme-color" content="#ffffff">
 <meta name="robots" content="noindex, nofollow">
 <title>Hopper</title>
 <link rel="manifest" href="/manifest.webmanifest">
@@ -63,10 +63,14 @@
 <section id="home" class="screen" hidden>
   <header id="top">
     <div class="bar">
+      <div class="brand-lockup" aria-label="Hopper">
+        <img src="/icon-192.png" alt="" width="32" height="32">
+        <span class="brand-word">Hopper</span>
+      </div>
       <form id="search-form" role="search">
-        <input id="q" type="search" placeholder="Search by meaning…" autocomplete="off" enterkeyhint="search">
+        <input id="q" type="search" placeholder="Search your collection by meaning…" autocomplete="off" enterkeyhint="search">
       </form>
-      <button id="new-btn" class="icon-btn" aria-label="New note"><svg><use href="#i-plus"/></svg></button>
+      <button id="new-btn" class="icon-btn capture-btn" type="button" aria-label="Drop in a note"><svg><use href="#i-plus"/></svg><span>Drop in</span></button>
       <button id="menu-btn" class="icon-btn" aria-label="Menu"><svg><use href="#i-more"/></svg></button>
     </div>
     <nav id="pills" class="pills" aria-label="Projects"></nav>
