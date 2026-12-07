@@ -1,6 +1,6 @@
 """Smart boards (7 Dec 2026): Hopper groups notes by what they are (app screens, type and lettering, colour palettes...)
 from its own reads of each picture, so a bulk import never has to be filed by hand. They sit on the boards home after
-the projects (above them on a phone, where the boards run bottom-up and projects stay by the thumb).
+the projects; on a phone, one swipeable shelf just above the bar.
 
 Checks that the smart boards show with their counts, that one opens its notes (the feed asks for that kind, with no
 pinned row and no stacks) under a head that says Hopper gathered them, that the bar and the phone's navigation sheet
@@ -132,12 +132,17 @@ def main():
         ph = b.new_page(viewport={"width": W, "height": H}, has_touch=True, is_mobile=True, device_scale_factor=2 if SHOTS else 1)
         perr = []; ph.on("pageerror", lambda e: perr.append(str(e)))
         ph.goto(url); ph.wait_for_timeout(800)
-        kb, pb = ph.locator("#kinds").bounding_box(), ph.locator("#boards-grid").bounding_box()
-        check(kb["y"] + kb["height"] <= pb["y"] + 1, "phone: smart boards sit above the projects, which stay by the thumb")
+        kb, pb, bar = ph.locator("#kinds").bounding_box(), ph.locator("#boards-grid").bounding_box(), ph.locator("#lb-open").bounding_box()
+        check(kb["y"] >= pb["y"] + pb["height"] - 1 and kb["y"] + kb["height"] <= bar["y"], "phone: smart boards are a shelf between the projects and the bar")
+        tiles = ph.eval_on_selector_all("#kinds-grid .board", "(bs) => bs.map((b) => Math.round(b.getBoundingClientRect().top))")
+        check(len(set(tiles)) == 1 and ph.evaluate("document.getElementById('kinds-grid').scrollWidth > innerWidth"), f"phone: one row that swipes sideways ({tiles})")
+        check(ph.evaluate("innerWidth >= document.documentElement.scrollWidth"), "phone: the shelf never widens the page")
         shot(ph, "phone-home")
         if SHOTS:  # the boards above the fold; scrolling up hides the bar, so come back down after
             ph.evaluate("window.scrollTo(0, 0)"); ph.wait_for_timeout(200); shot(ph, "phone-home-top")
             ph.evaluate("window.scrollTo(0, document.scrollingElement.scrollHeight)"); ph.wait_for_timeout(400)
+        else:
+            ph.evaluate("window.scrollTo(0, document.scrollingElement.scrollHeight)"); ph.wait_for_timeout(300)
         ph.tap('.board[data-kind="type"]'); ph.wait_for_timeout(700)
         check(ph.text_content("#lb-where") == "Type and lettering" and ph.evaluate(feeds)[-1].get("kind") == "type", "phone: a smart board opens; the bar names it")
         ph.tap("#lb-open"); ph.wait_for_timeout(300)
