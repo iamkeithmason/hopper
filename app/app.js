@@ -252,7 +252,10 @@ async function pickProject(id) {
 async function loadTopics(id) {
   const { topics, sections } = await api({ action: "topics", project_id: id });
   if (state.project !== id) return;
-  state.topics = topics; state.sectioned = !!sections;
+  // The AI's topics show only where they divide the project: one that holds every note (all of a one-note project's
+  // topics, say) is left out. Keith's own sections always show.
+  const total = state.projects.find((x) => x.id === id)?.notes || 0;
+  state.topics = sections ? topics : topics.filter((t) => !(t.notes >= total)); state.sectioned = !!sections;
   renderTopicCards();
   const tp = (label, name) => el("button", { class: state.topic === name ? "on" : "", onclick: () => { track("topic", { project_id: state.project, topic: name }); state.topic = name; pickTopic(); } }, label);
   $("subpills").replaceChildren(tp(allLabel(), null), ...topics.map((t) => tp(t.name, t.name)));
@@ -271,6 +274,8 @@ function boardCover(items, key, cls = "bcover") {
     ? el("img", { src: x.image, alt: "", loading: "lazy", onerror: (e) => e.target.replaceWith(el("div", { class: `cloth cl-${k}` })) })
     : i === 0 && x.title ? el("div", { class: "tt" }, el("span", {}, x.title)) : el("div", { class: `cloth cl-${k}` }));
   if (!slots.length) return el("div", { class: `${cls} solo`, "aria-hidden": "true" }, el("div", { class: `cloth cl-${k}` }));
+  // A topic card with one picture shows it whole, not beside three empty tiles.
+  if (cls === "tc" && (items || []).filter((x) => x.image).length === 1 && items[0].image) return el("div", { class: `${cls} solo`, "aria-hidden": "true" }, slots[0]);
   while (slots.length < (cls === "bcover" ? 3 : 4)) slots.push(el("div", { class: `cloth cl-${k}` }));
   return el("div", { class: cls, "aria-hidden": "true" }, ...slots);
 }
@@ -281,7 +286,7 @@ function boardFor(p) {
     onclick: () => { if (b.held || justPinned()) { b.held = false; return; } track("board", { project_id: p.id ?? null }); pickProject(p.id ?? null); } },
     boardCover(p.cover, p.name),
     el("span", { class: "b-name" }, p.pinned ? icon("pinned") : null, p.name),
-    el("span", { class: "b-meta" }, [plural(p.notes || 0, "note"), p.topics ? plural(p.topics, p.sections ? "section" : "topic") : null].filter(Boolean).join(" · ")));
+    el("span", { class: "b-meta" }, [plural(p.notes || 0, "note"), p.topics && (p.sections || p.topics < p.notes) ? plural(p.topics, p.sections ? "section" : "topic") : null].filter(Boolean).join(" · ")));
   if (p.id) holdToPin(b, p);
   return b;
 }
@@ -355,8 +360,10 @@ function topicCards(onpick) {
   const add = el("button", { type: "button", class: "tcard add", onclick: () => { onpick?.(); openSection(null); } },
     el("div", { class: "tc solo", "aria-hidden": "true" }, el("span", { class: "plus" }, "＋")),
     el("span", { class: "t-name" }, "Section"), el("span", { class: "t-meta" }, state.sectioned ? "Add one" : "Make your own"));
-  return [t(null, allLabel(), plural(p?.notes || 0, "note"), (p?.cover || []).filter((x) => x.image).map((x) => x.image)),
-    ...state.topics.map((x) => t(x.name, x.name, plural(x.notes, "note"), x.cover, state.sectioned ? x : null)), add];
+  // "All" is only a choice when there is something else to choose.
+  const all = state.topics.length ? t(null, allLabel(), plural(p?.notes || 0, "note"), (p?.cover || []).filter((x) => x.image).map((x) => x.image)) : null;
+  return [all,
+    ...state.topics.map((x) => t(x.name, x.name, plural(x.notes, "note"), x.cover, state.sectioned ? x : null)), add].filter(Boolean);
 }
 
 // New section, or rename / delete a held one. Deleting keeps the notes in the project.
