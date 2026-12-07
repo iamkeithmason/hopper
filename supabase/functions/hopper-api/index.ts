@@ -37,7 +37,7 @@ import { decodeBase64 } from "jsr:@std/encoding@1/base64";
 // Sections (7 Dec 2026, hybrid topics): a project can have its own sections (hopper.sections), which replace the shared
 // tagger topics as its topic cards. "topics" returns a sectioned project's sections; "feed" and "stacked" read topic as
 // a section name there. "create_section" { project_id, name }, "rename_section" { section_id, name },
-// "delete_section" { section_id } (notes stay in the project), and "tag" { kind: "section", section_id } files a note.
+// "delete_section" { section_id } (notes stay in the project); "delete_project" { project_id, preview?, bin_notes? }, and "tag" { kind: "section", section_id } files a note.
 
 const URL_ = Deno.env.get("SUPABASE_URL")!;
 const ANON = Deno.env.get("SUPABASE_ANON_KEY")!;
@@ -1223,6 +1223,28 @@ Deno.serve(async (req: Request) => {
           id: r.id, title: displayTitle(r.title, r.head, r.summary, r.format) ?? r.title ?? "Untitled", summary: r.summary ?? null,
         }));
         return json({ project: p, suggestions });
+      }
+      case "delete_project": {
+        // Delete a project (7 Dec 2026). Its notes stay in Hopper, in All notes and any other project; its sections and
+        // filing go with it. With bin_notes, notes in no other project move to the Bin (restorable for BIN_DAYS).
+        // preview: true says what would happen and changes nothing.
+        const [p] = await sql`select id, name from hopper.projects where id = ${b.project_id ?? null}::uuid`;
+        if (!p) return json({ error: "not found" }, 404);
+        const only = await sql`
+          select n.id from hopper.notes n join hopper.note_projects np on np.note_id = n.id and np.project_id = ${p.id}
+          where n.deleted_at is null
+            and not exists (select 1 from hopper.note_projects o where o.note_id = n.id and o.project_id <> ${p.id})`;
+        const [{ notes }] = await sql`select count(*)::int as notes from hopper.note_projects np join hopper.notes n on n.id = np.note_id
+                                      where np.project_id = ${p.id} and n.deleted_at is null`;
+        if (b.preview) return json({ name: p.name, notes, only_here: only.length });
+        const ids = only.map((r: any) => r.id);
+        await sql.begin(async (tx: any) => {
+          if (b.bin_notes && ids.length) await tx`update hopper.notes set deleted_at = now() where id = any(${sql.array(ids)}::uuid[]) and deleted_at is null`;
+          await tx`delete from hopper.projects where id = ${p.id}`;
+          await tx`insert into hopper.corrections (note_id, facet, action, old_value, new_value)
+                   values (null, 'project', 'delete_project', ${p.name}, ${b.bin_notes ? `binned ${ids.length}` : null}::text)`;
+        });
+        return json({ ok: true, binned: b.bin_notes ? ids.length : 0 });
       }
       case "pin_project": {
         // Pin or unpin a project pill. Pinning again keeps the original place in the pinned order.

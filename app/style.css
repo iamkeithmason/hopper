@@ -80,6 +80,11 @@ textarea { resize: vertical; }
 .signin-box h1 .wordmark { height: var(--space-40); margin: 0 auto; }
 .bar .wordmark { margin: 0 var(--space-10) 0 var(--space-4); }
 .wm-phone { display: none; }
+.wm-home { color: inherit; }
+.bar .wm-home { display: flex; align-items: center; flex: none; }
+.ph-top { display: flex; align-items: center; gap: var(--space-8); }
+.pd-bin { font-weight: 400; display: flex; gap: var(--space-10); align-items: flex-start; margin-top: var(--space-12); font-size: var(--fs-label); line-height: var(--lh-label); }
+.pd-bin input { width: auto; margin-top: var(--space-2); }
 .signin-box h1 { margin: var(--space-10) 0 var(--space-24); font-size: var(--fs-display); line-height: var(--lh-display); }
 .signin-box form { display: grid; gap: var(--space-10); text-align: left; }
 .signin-box #code-form { margin-top: var(--space-16); }
