@@ -18,6 +18,7 @@
   /* Topic cards above the bar: the bar's inner gap, the row's padding, a card and its two lines of text. */
   --clear-bar-cards: calc(var(--clear-bar) + var(--space-8) + 2 * var(--space-4) + var(--size-tcard) + var(--space-4) + var(--lh-label) + var(--lh-caption) + var(--space-8));
   --size-tcard: 88px;
+  --size-tcard-drop: 64px; /* section cards while a note is dragged onto one, on a phone */
   /* Radius: small parts (thumbnails, tinted labels), controls and panels, cards, sheets. Anything pill-shaped or
      round takes --radius-full, so it stays a pill whatever its height. */
   --radius-sm: 8px; --radius-md: 12px; --radius-card: 14px; --radius-sheet: 18px; --radius-full: 999px;
@@ -817,4 +818,42 @@ button.chip { font: inherit; color: inherit; }
   .kgrid .bcover > :not(:first-child) { display: none; }
   .kgrid .b-name { display: block; font-size: var(--fs-label); line-height: var(--lh-label); } /* one line, ellipsis (block, so text-overflow applies) */
   .kgrid .b-meta { display: none; }
+}
+
+/* Sorting notes into sections (7 Dec 2026): Unsorted | All above a project's inbox, guess chips, dragging onto a section. */
+.sort-head { display: flex; align-items: center; gap: var(--space-16); flex-wrap: wrap; padding: var(--space-8) 0 var(--space-12); }
+.sort-head .seg { display: inline-flex; }
+.sh-hint { font-size: var(--fs-caption); line-height: var(--lh-caption); color: var(--mid); }
+.sort-empty { text-align: center; padding: var(--space-40) var(--space-16); }
+.sort-empty .tick { width: var(--space-40); height: var(--space-40); margin: 0 auto var(--space-12); border-radius: var(--radius-full); display: grid; place-items: center; background: var(--brand-ink); color: var(--card); font-size: var(--fs-title); line-height: var(--lh-title); }
+.sort-empty h3 { margin: 0 0 var(--space-4); font-size: var(--fs-title); line-height: var(--lh-title); }
+.sort-empty p { margin: 0 0 var(--space-16); }
+.sort-empty .chip-btn { margin-left: 0; }
+.card .c-guess { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: var(--space-4); margin: 0 var(--space-8) var(--space-8); padding: var(--space-4) var(--space-10); border-radius: var(--radius-full); background: var(--bg); box-shadow: var(--ring); font-size: var(--fs-caption); line-height: var(--lh-caption); color: var(--ink); max-width: calc(100% - 2 * var(--space-8)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card .c-guess .arr { color: var(--mid); }
+@media (hover: hover) { .card .c-guess:hover { background: var(--brand-ink); color: var(--card); box-shadow: none; } .card .c-guess:hover .arr { color: inherit; } }
+.project-head.sorting { position: sticky; top: var(--stick); z-index: 9; background: var(--bg); }
+#home:has(header#top.hide) .project-head.sorting { top: var(--stick-hidden); }
+.card.filing { opacity: 0; scale: 0.85; transition: opacity var(--dur-exit) var(--ease-exit), scale var(--dur-exit) var(--ease-exit); }
+.card.dragging { opacity: 0.3; }
+.drag-ghost { position: fixed; left: 0; top: 0; z-index: 50; pointer-events: none; margin: 0; transform-origin: 0 0; box-shadow: var(--shadow-pop); border-radius: var(--radius-card); }
+body.sorting-drag { user-select: none; cursor: grabbing; }
+body.sorting-drag .toast { visibility: hidden; }
+.tcard.drop .tc { scale: 1.08; box-shadow: var(--ring-on); }
+@media (prefers-reduced-motion: no-preference) {
+  .tcard .tc { transition: scale var(--dur-state) var(--ease-out); }
+  .tcard.got .tc { animation: got var(--dur-enter) var(--ease-out); }
+}
+@keyframes got { 40% { scale: 1.1; } }
+@media (max-width: 699px) {
+  .sort-head { justify-content: space-between; padding: var(--space-8) var(--space-2) var(--space-4); margin-bottom: var(--space-16); }
+  .sh-hint { flex: 1 0 100%; order: -1; }
+  body:has(.lb-topics.cards:not([hidden])) .toast { bottom: calc(env(safe-area-inset-bottom) + var(--clear-bar-cards)); }
+  /* While a note is dragged, the section row opens into a grid of every section, so none is off to the side. */
+  body.sorting-drag .lb-topics.cards { flex-wrap: wrap; overflow: visible; row-gap: var(--space-8); white-space: normal; }
+  body.sorting-drag .lb-topics.cards .tcard:not([data-section]) { display: none; }
+  body.sorting-drag .lb-topics.cards .tcard, body.sorting-drag .lb-topics.cards .tcard .tc { width: var(--size-tcard-drop); }
+  body.sorting-drag .lb-topics.cards .tcard .tc { height: var(--size-tcard-drop); }
+  body.sorting-drag .lb-topics.cards .tcard .t-meta { display: none; }
+  body.sorting-drag .lb-topics.cards .tcard .t-name { font-size: var(--fs-caption); line-height: var(--lh-caption); }
 }

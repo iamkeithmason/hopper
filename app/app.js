@@ -235,7 +235,7 @@ async function togglePin(p) {
 async function pickProject(id) {
   // From the boards, a project (or All notes) is a step the phone's back button undoes.
   if (state.boards) { state.boards = false; history.pushState({ feed: true }, "", location.pathname); }
-  state.project = id; state.kind = null; state.topic = null; state.q = ""; $("q").value = "";
+  state.project = id; state.kind = null; state.topic = null; state.q = ""; $("q").value = ""; state.sortView = "unsorted"; state.unsorted = null;
   renderPills();
   const sub = $("subpills");
   state.topics = []; state.sectioned = false;
@@ -463,6 +463,124 @@ function renderTopicCards() {
   $("topic-cards").replaceChildren(...(p ? topicCards() : []));
   $("topic-cards").hidden = !p;
   renderBar();
+  renderSortHead();
+}
+
+// ---------- sorting notes into sections (7 Dec 2026, Keith chose "Build it as shown") ----------
+// Inside a project with sections, with no section picked, the feed is an inbox: the notes in none of its sections.
+// Each carries Hopper's guess as a chip ("→ Tkarum?"), from how close in meaning it is to each section's notes; a tap
+// files it there, or drag the note onto any section card. A filed note leaves the inbox, its section's count and cover
+// change at once, and Undo puts it back. All shows every note, sorted or not; an empty inbox says All sorted.
+const inProjectFeed = () => !!(state.project && state.sectioned && !state.topic && !state.archived && !state.bin && !state.q && !state.kind && !state.stack && !state.boards);
+const sorting = () => inProjectFeed() && state.sortView === "unsorted";
+function renderSortHead() {
+  const h = $("sort-head"), ph = $("project-head");
+  const on = inProjectFeed();
+  h.hidden = !on;
+  $("sort-empty").hidden = !(on && sorting() && state.unsorted === 0);
+  ph.classList.toggle("sorting", on && sorting());
+  if (!on) return;
+  const n = state.unsorted ?? 0;
+  const seg = (v, label) => el("button", { type: "button", class: state.sortView === v ? "on" : "", "aria-pressed": String(state.sortView === v),
+    onclick: () => { if (state.sortView === v) return; state.sortView = v; resetFeed(); } }, label);
+  h.replaceChildren(...[
+    el("div", { class: "seg", role: "group", "aria-label": "Show" }, seg("unsorted", n ? `Unsorted · ${n.toLocaleString("en-GB")}` : "Unsorted"), seg("all", "All")),
+    sorting() && n ? el("span", { class: "sh-hint" }, flipped() ? "Tap a guess, or hold a note and drag it to a section" : "Click a guess, or drag a note to a section") : null,
+  ].filter(Boolean));
+  // On a computer the section cards stay in view while you scroll the inbox, so any note can reach one.
+  const shelf = $("topic-cards"), top = $("top")?.offsetHeight || 0;
+  ph.style.setProperty("--stick", `${top - shelf.offsetTop}px`);
+  ph.style.setProperty("--stick-hidden", `${-shelf.offsetTop}px`);
+}
+$("sort-all").addEventListener("click", () => { state.sortView = "all"; resetFeed(); });
+function guessChip(n) {
+  if (!n.suggest) return null;
+  return el("button", { type: "button", class: "c-guess", title: `File in ${n.suggest.name}`,
+    onclick: (e) => { e.stopPropagation(); fileNote(n, n.suggest, e.currentTarget.closest(".card")); } },
+    el("span", { class: "arr", "aria-hidden": "true" }, "→"), `${n.suggest.name}?`);
+}
+async function fileNote(n, sec, c) {
+  const id = state.project;
+  // Straight away: the card leaves and the section card counts it and shows its picture; the server follows.
+  c?.classList.add("filing");
+  const t = state.topics.find((x) => x.section_id === sec.section_id);
+  if (t) { t.notes += 1; if (n.image) t.cover = [n.image, ...(t.cover || [])].slice(0, 4); }
+  state.unsorted = Math.max(0, (state.unsorted ?? 1) - 1);
+  renderTopicCards();
+  for (const b of document.querySelectorAll(`.tcard[data-section="${sec.section_id}"]`)) { b.classList.remove("got"); void b.offsetWidth; b.classList.add("got"); }
+  setTimeout(() => {
+    c?.remove();
+    // The page of the inbox is used up but more notes wait: bring the next ones.
+    if (sorting() && !hasCards($("feed")) && state.unsorted) resetFeed();
+  }, 260);
+  toast(`Filed in ${sec.name}`, { label: "Undo", onclick: () => unfile(n, sec) });
+  try { await api({ action: "tag", id: n.id, kind: "section", section_id: sec.section_id, op: "add" }); }
+  catch (e) { toast(e.message); if (state.project === id) { await loadTopics(id); resetFeed(); } }
+}
+async function unfile(n, sec) {
+  const id = state.project;
+  try { await api({ action: "tag", id: n.id, kind: "section", section_id: sec.section_id, op: "remove" }); }
+  catch (e) { toast(e.message); return; }
+  if (state.project !== id) return;
+  await loadTopics(id);
+  resetFeed();
+}
+// Drag a note onto a section card. With a mouse it starts after a small move; on a touch screen after a short hold,
+// so an ordinary swipe still scrolls. On a phone the section row opens into a grid of every section meanwhile.
+function dragToSection(c, n) {
+  let start = null, ghost = null, over = null, timer = null;
+  const target = (x, y) => document.elementsFromPoint(x, y).map((e) => e.closest?.(".tcard[data-section]")).find(Boolean) || null;
+  const begin = () => {
+    const r = c.getBoundingClientRect();
+    ghost = c.cloneNode(true); ghost.classList.add("drag-ghost"); ghost.removeAttribute("data-id");
+    ghost.style.width = `${r.width}px`;
+    document.body.append(ghost); c.classList.add("dragging"); document.body.classList.add("sorting-drag");
+    navigator.vibrate?.(10);
+  };
+  const follow = (x, y) => {
+    // The note shrinks to a small tile beside the pointer, so the section card under it stays in sight.
+    const k = Math.min(1, 96 / ghost.offsetWidth), gx = Math.min(x + 14, innerWidth - 104);
+    const gy = flipped() ? y - 14 - ghost.offsetHeight * k : y + 14;
+    ghost.style.transform = `translate(${gx}px, ${gy}px) scale(${k}) rotate(-3deg)`;
+  };
+  const move = (e) => {
+    if (!start) return;
+    const far = Math.hypot(e.clientX - start.x, e.clientY - start.y);
+    if (!ghost) {
+      if (e.pointerType === "mouse" && far > 8) begin();
+      else if (e.pointerType !== "mouse" && far > 10) { stop(); return; } // a swipe: let it scroll
+      if (!ghost) return;
+    }
+    e.preventDefault();
+    follow(e.clientX, e.clientY);
+    const t = target(e.clientX, e.clientY);
+    if (t !== over) { over?.classList.remove("drop"); over = t; over?.classList.add("drop"); }
+  };
+  const stop = () => {
+    clearTimeout(timer); start = null;
+    removeEventListener("pointermove", move); removeEventListener("pointerup", end); removeEventListener("pointercancel", stop);
+    if (!ghost) return;
+    over?.classList.remove("drop"); ghost.remove(); ghost = null; over = null;
+    c.classList.remove("dragging"); document.body.classList.remove("sorting-drag");
+  };
+  const end = () => {
+    const sec = ghost && over && state.topics.find((x) => x.section_id === over.dataset.section);
+    if (ghost) { // the drop isn't also a click that opens the note
+      const eat = (ev) => { ev.stopPropagation(); ev.preventDefault(); };
+      addEventListener("click", eat, { capture: true, once: true });
+      setTimeout(() => removeEventListener("click", eat, { capture: true }), 400);
+    }
+    stop();
+    if (sec) fileNote(n, sec, c);
+  };
+  c.addEventListener("pointerdown", (e) => {
+    if (!sorting() || e.button > 0 || e.target.closest(".c-guess")) return;
+    start = { x: e.clientX, y: e.clientY };
+    if (e.pointerType !== "mouse") timer = setTimeout(() => { if (start) { begin(); follow(start.x, start.y); } }, 320);
+    addEventListener("pointermove", move, { passive: false }); addEventListener("pointerup", end); addEventListener("pointercancel", stop);
+  });
+  c.addEventListener("contextmenu", (e) => { if (sorting()) e.preventDefault(); });
+  c.addEventListener("touchmove", (e) => { if (ghost) e.preventDefault(); }, { passive: false });
 }
 
 function openProjects() {
@@ -598,6 +716,12 @@ function stackSwitch(pick = (on) => { if (state.stacked !== on) setStacked(on); 
 
 // ---------- feed ----------
 function card(n) {
+  const c = cardOnly(n);
+  // In a project's Unsorted inbox a card carries Hopper's guess at a section, and can be dragged onto one.
+  if (sorting() && !n.locked) { const s = guessChip(n); if (s) c.append(s); dragToSection(c, n); }
+  return c;
+}
+function cardOnly(n) {
   // Cards in the Bin say when they'll be erased.
   const erase = n.erases_at ? el("div", { class: "c-erase" }, `Erased ${fmtDate(n.erases_at)}`) : null;
   if (n.locked) return el("div", { class: "card locked", "data-id": n.id, onclick: (e) => openNote(n.id, true, e.currentTarget) }, inlineIcon("lock", "Locked"), fmtDate(n.created_at), n.title ? el("div", {}, n.title) : null, erase);
@@ -777,6 +901,7 @@ function resetFeed() {
   if (state.q || state.archived || state.bin || state.stack) { state.boards = false; state.kind = null; }
   showBoards(!!state.boards);
   renderBar();
+  renderSortHead();
   if (state.boards) { window.scrollTo({ top: flipped() ? document.scrollingElement.scrollHeight : 0, behavior: "instant" }); return; }
   state.oldest = null; state.binOffset = 0; state.done = false; layout($("feed")); $("status").textContent = "";
   // On the flipped phone feed the newest notes are at the bottom, so a fresh board starts there.
@@ -825,7 +950,9 @@ async function loadMore() {
       }
     } else {
       const stacked = state.stacked && !state.archived && !state.kind;
-      const { notes, stacks = [] } = await api({ action: "feed", project_id: state.project, kind: state.kind, topic: state.topic, before: state.oldest, archived: state.archived, pinned: state.archived ? undefined : false, stacked, limit: 40 });
+      const inbox = sorting();
+      const { notes, stacks = [], unsorted } = await api({ action: "feed", project_id: state.project, kind: state.kind, topic: state.topic, before: state.oldest, archived: state.archived, pinned: state.archived ? undefined : false, stacked: stacked && !inbox, unsorted: inbox || undefined, limit: 40 });
+      if (inbox && unsorted != null && $("feed").gen === gen) { state.unsorted = unsorted; renderSortHead(); }
       // Stacks take the place of their newest note, by date among the cards.
       const items = [...notes.map((n) => ({ at: n.created_at, make: () => card(n) })), ...stacks.map((s) => ({ at: s.newest, make: () => stackCard(s) }))]
         .sort((a, b) => new Date(b.at) - new Date(a.at)).map((x) => x.make());

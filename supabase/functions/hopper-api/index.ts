@@ -37,7 +37,8 @@ import { decodeBase64 } from "jsr:@std/encoding@1/base64";
 // Sections (7 Dec 2026, hybrid topics): a project can have its own sections (hopper.sections), which replace the shared
 // tagger topics as its topic cards. "topics" returns a sectioned project's sections; "feed" and "stacked" read topic as
 // a section name there. "create_section" { project_id, name }, "rename_section" { section_id, name },
-// "delete_section" { section_id } (notes stay in the project); "delete_project" { project_id, preview?, bin_notes? }, and "tag" { kind: "section", section_id } files a note.
+// "delete_section" { section_id } (notes stay in the project); "feed" { unsorted: true } is a sectioned project's inbox
+// (notes in none of its sections, each with a guessed section as suggest) and returns the count as unsorted; "delete_project" { project_id, preview?, bin_notes? }, and "tag" { kind: "section", section_id } files a note.
 
 const URL_ = Deno.env.get("SUPABASE_URL")!;
 const ANON = Deno.env.get("SUPABASE_ANON_KEY")!;
@@ -1087,6 +1088,26 @@ const topicMatch = (project: string | null, topic: string | null) => sql`(${topi
   then exists (select 1 from hopper.note_sections ns join hopper.sections s on s.id = ns.section_id
                where ns.note_id = n.id and s.project_id = ${project}::uuid and lower(s.name) = lower(${topic}::text))
   else exists (select 1 from hopper.note_topics nt join hopper.topics t on t.id = nt.topic_id where nt.note_id = n.id and t.name = ${topic}::text) end)`;
+// Hopper's guess at a section for unsorted notes: the section whose filed notes are, on average, closest in meaning
+// (their embeddings' centroid), offered only when it beats the runner-up by GUESS_MARGIN. On Lurûn's 148 filed notes
+// (7 Dec 2026, leaving each note out) that guessed right 85% of the time for about half the notes; below the margin it
+// was nearer a coin toss, so those notes get no chip and are dragged instead. Sections need two notes. No model call.
+const GUESS_MARGIN = 0.01;
+async function sectionGuesses(project: string, ids: string[]) {
+  if (!ids.length) return new Map();
+  const rows = await sql`
+    with c as (
+      select ns.section_id, extensions.avg(e.embedding) as v
+      from hopper.note_sections ns join hopper.sections s on s.id = ns.section_id join hopper.note_embeddings e on e.note_id = ns.note_id
+      where s.project_id = ${project}::uuid group by ns.section_id having count(*) >= 2),
+    r as (
+      select e.note_id, c.section_id, e.embedding <=> c.v as d, row_number() over (partition by e.note_id order by e.embedding <=> c.v) as rn
+      from hopper.note_embeddings e cross join c where e.note_id = any(${sql.array(ids)}::uuid[]))
+    select r1.note_id, s.id as section_id, s.name, coalesce(r2.d - r1.d, 1) as margin
+    from r r1 join hopper.sections s on s.id = r1.section_id left join r r2 on r2.note_id = r1.note_id and r2.rn = 2
+    where r1.rn = 1`;
+  return new Map(rows.filter((r: any) => r.margin >= GUESS_MARGIN).map((r: any) => [r.note_id, { section_id: r.section_id, name: r.name }]));
+}
 async function stackGroups(project: string | null, topic: string | null) {
   const rows = await sql`
     with w as (
@@ -1309,19 +1330,35 @@ Deno.serve(async (req: Request) => {
         const pinned = b.pinned === undefined ? null : Boolean(b.pinned);
         // Stacked view (HOP-85): notes in a stack leave the feed, and each stack comes back with the page that holds
         // its newest note, for the app to place among the cards by date. The Pinned row is never stacked.
-        const stacked = Boolean(b.stacked) && !archived && pinned !== true && !kind;
+        const stacked = Boolean(b.stacked) && !b.unsorted && !archived && pinned !== true && !kind;
         const groups = stacked ? await stackGroups(project, topic) : [];
         const hide = [...new Set(groups.flatMap((g) => g.note_ids))];
+        // Sorting into sections (7 Dec 2026): unsorted brings a sectioned project's inbox, the notes in none of its
+        // sections, with how many there are and Hopper's guess at a section for each.
+        const [sec] = project ? await sql`select exists (select 1 from hopper.sections s where s.project_id = ${project}::uuid) as yes` : [{ yes: false }];
+        const unsorted = Boolean(b.unsorted) && sec.yes && !topic && !kind && !archived ? project : null;
         const rows = await sql`
           select n.* from hopper.note_cards n
           where n.archived = ${archived} and n.deleted_at is null
             and not (n.id = any(${sql.array(hide)}::uuid[]))
+            and (${unsorted}::uuid is null or not exists (select 1 from hopper.note_sections ns join hopper.sections s on s.id = ns.section_id
+                                                          where ns.note_id = n.id and s.project_id = ${unsorted}::uuid))
             and (${pinned}::boolean is null or n.pinned = ${pinned}::boolean)
             and (${before}::timestamptz is null or n.created_at < ${before}::timestamptz)
             and (${project}::uuid is null or exists (select 1 from hopper.note_projects np where np.note_id = n.id and np.project_id = ${project}::uuid))
             and ${topicMatch(project, topic)}
             and (${kind}::text is null or n.id = any(${sql.array(onKind)}::uuid[]))
           order by n.created_at desc limit ${limit}`;
+        if (unsorted) {
+          const [{ total }] = await sql`select count(*)::int as total from hopper.notes n
+            where not n.archived and n.deleted_at is null
+              and exists (select 1 from hopper.note_projects np where np.note_id = n.id and np.project_id = ${unsorted}::uuid)
+              and not exists (select 1 from hopper.note_sections ns join hopper.sections s on s.id = ns.section_id
+                              where ns.note_id = n.id and s.project_id = ${unsorted}::uuid)`;
+          const guesses = await sectionGuesses(unsorted, rows.map((r: any) => r.id));
+          const notes = (await cards(rows)).map((c: any) => ({ ...c, suggest: guesses.get(c.id) ?? null }));
+          return json({ notes, unsorted: total });
+        }
         if (!stacked) return json({ notes: await cards(rows) });
         // A full page ends at its oldest note; the last page takes every older stack too.
         const last = rows.length === limit ? +new Date(rows[rows.length - 1].created_at) : -Infinity;
