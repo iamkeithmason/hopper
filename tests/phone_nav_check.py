@@ -86,7 +86,7 @@ def main():
 
         pg.tap("#ns-list .ns-row:has-text('Alpha')"); pg.wait_for_timeout(400)
         check(pg.is_hidden("#nav-sheet") and pg.text_content("#lb-where") == "Alpha", "picking a project closes the sheet and the bar says Alpha")
-        chips = pg.eval_on_selector_all("#lb-topics .tcard .t-name", "(c) => c.map((x) => x.textContent)")
+        chips = pg.eval_on_selector_all("#lb-topics .tcard:not(.add) .t-name", "(c) => c.map((x) => x.textContent)")
         check(pg.is_visible("#lb-topics") and chips == ["All topics", "Lore", "Names"], f"its topics show above the bar as cards ({chips})")
         check(box(pg, "#lb-topics")["y"] < box(pg, "#lb-open")["y"], "the topic row sits just above the bar")
         shot(pg, "project")
