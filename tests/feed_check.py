@@ -113,7 +113,9 @@ def main():
             heights = pg.evaluate("[...document.querySelectorAll('#feed > .col')].map((c) => c.offsetHeight)")
             unsized = pg.evaluate("[...document.querySelectorAll('#feed .c-media img')].filter((i) => !i.style.aspectRatio).length")
             spread = max(heights) - min(heights)
-            check(spread < 400, f"{w}x{h}: columns end within 400px of each other ({spread}px, {heights})")
+            # within about one tall card: 1.75 column widths (400px when columns were 230 wide; wider since 7 Dec 2026)
+            limit = round(1.75 * pg.evaluate("document.querySelector('#feed > .col').offsetWidth"))
+            check(spread < limit, f"{w}x{h}: columns end within {limit}px of each other ({spread}px, {heights})")
             check(unsized == 0, f"{w}x{h}: every image had its size reserved before placing ({unsized} not)")
             clipped = pg.evaluate("""[...document.querySelectorAll('#feed .hover')].filter((o) => {
               const box = o.getBoundingClientRect(), pad = parseFloat(getComputedStyle(o).paddingTop);

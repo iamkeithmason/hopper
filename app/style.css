@@ -122,13 +122,16 @@ header#top.hide { transform: translateY(-100%); }
 .pills.sub button.on { background: var(--brand-ink); color: var(--card); }
 
 /* feed: masonry, columns filled by app.js (shortest column first, cards never move) */
-main { padding: var(--space-6) var(--space-8) var(--space-40); }
+/* The mosaic's gutter (7 Dec 2026, Keith: roomier): between columns, between cards and, on a phone, at the screen's
+   edge. 12px on phones and narrow windows, 16px from 1000px wide. */
+:root { --gutter: var(--space-12); }
+@media (min-width: 1000px) { :root { --gutter: var(--space-16); } }
+main { padding: var(--space-6) var(--gutter) var(--space-40); }
 @media (min-width: 700px) { main, header#top { padding-left: var(--space-16); padding-right: var(--space-16); } }
-.feed { display: flex; align-items: flex-start; gap: var(--space-8); }
+.feed { display: flex; align-items: flex-start; gap: var(--gutter); }
 .feed > .col { flex: 1 1 0; min-width: 0; }
-@media (min-width: 1000px) { .feed { gap: var(--space-12); } }
 .card { break-inside: avoid; margin: 0 0 var(--space-8); background: var(--card); border-radius: var(--radius-card); overflow: hidden; box-shadow: var(--shadow); cursor: pointer; position: relative; display: block; width: 100%; text-align: left; }
-@media (min-width: 1000px) { .card { margin-bottom: var(--space-12); } }
+.feed .card { margin-bottom: var(--gutter); }
 .card img { display: block; width: 100%; height: auto; background: var(--chip); }
 .card .c-text { padding: var(--space-10) var(--space-12) var(--space-12); }
 .card .c-title { font-weight: 600; font-size: var(--fs-body); line-height: var(--lh-body); margin: 0 0 var(--space-2); }
@@ -539,8 +542,7 @@ button.chip { font: inherit; color: inherit; }
 
 /* Skeleton cards (loading): grey placeholders the shape of cards, in the board's own columns, so the board appears at
    once and the real cards land where the placeholders were. Under reduced motion they stay still. */
-.skel { margin: 0 0 var(--space-8); border-radius: var(--radius-card); overflow: hidden; background: var(--card); box-shadow: var(--shadow); }
-@media (min-width: 1000px) { .skel { margin-bottom: var(--space-12); } }
+.skel { margin: 0 0 var(--gutter); border-radius: var(--radius-card); overflow: hidden; background: var(--card); box-shadow: var(--shadow); }
 .skel .sk-media, .skel .sk-line, .d-skel .sk-line { background: var(--chip); }
 .skel .sk-line { height: 10px; margin: var(--space-10) var(--space-12) 0; border-radius: var(--radius-card); }
 .skel .sk-line.short { width: 55%; margin-bottom: var(--space-12); }
@@ -809,7 +811,7 @@ button.chip { font: inherit; color: inherit; }
   .kinds .boards-head .muted { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .kinds .boards-head h3 { font-size: var(--fs-label); line-height: var(--lh-label); }
   /* bleeds to the screen's edges: out by main's own side padding, no further, or the page scrolls sideways */
-  .kgrid { display: flex; overflow-x: auto; scrollbar-width: none; gap: var(--space-10); margin: 0 calc(-1 * var(--space-8)); padding: 0 var(--space-8); }
+  .kgrid { display: flex; overflow-x: auto; scrollbar-width: none; gap: var(--space-10); margin: 0 calc(-1 * var(--gutter)); padding: 0 var(--gutter); }
   .kgrid::-webkit-scrollbar { display: none; }
   .kgrid .board { flex: none; width: 96px; }
   .kgrid .bcover { grid-template-columns: 1fr; grid-template-rows: 1fr; aspect-ratio: 1; }
