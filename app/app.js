@@ -2391,7 +2391,18 @@ $("capture-form").addEventListener("paste", (e) => {
 $("capture-form").addEventListener("dragover", (e) => { if ([...e.dataTransfer.types].includes("Files")) { e.preventDefault(); $("capture-form").classList.add("dragging"); } });
 $("capture-form").addEventListener("dragleave", (e) => { if (!$("capture-form").contains(e.relatedTarget)) $("capture-form").classList.remove("dragging"); });
 $("capture-form").addEventListener("drop", (e) => { $("capture-form").classList.remove("dragging"); if (e.dataTransfer.files?.length) { e.preventDefault(); addCaptureImages(e.dataTransfer.files); } });
-$("new-btn").addEventListener("click", () => openCapture());
+// + on a computer opens a small menu under it, Note or Project, like the phone's + (Keith, 8 Dec 2026).
+function newMenu(open) {
+  const m = $("new-menu"), b = $("new-btn");
+  if (open) { const r = b.getBoundingClientRect(); m.style.right = `${Math.round(document.documentElement.clientWidth - r.right)}px`; m.style.top = `${Math.round(r.bottom + 8)}px`; $("menu").hidden = true; }
+  m.hidden = !open; b.setAttribute("aria-expanded", String(open));
+  if (open) $("nm-note").focus();
+}
+$("new-btn").addEventListener("click", (e) => { e.stopPropagation(); newMenu($("new-menu").hidden); });
+$("nm-note").addEventListener("click", () => { newMenu(false); openCapture(); });
+$("nm-project").addEventListener("click", () => { newMenu(false); openNewProject(); });
+addEventListener("click", (e) => { if (!$("new-menu").hidden && !e.target.closest("#new-menu")) newMenu(false); });
+addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("new-menu").hidden) { newMenu(false); $("new-btn").focus(); } });
 $("capture-cancel").addEventListener("click", closeCapture);
 $("capture").addEventListener("click", (e) => { if (e.target.id === "capture") closeCapture(); });
 $("capture-form").addEventListener("submit", async (e) => {
