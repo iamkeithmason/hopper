@@ -1,0 +1,2 @@
+Fraunces (Undercase Type, https://github.com/undercasetype/Fraunces) and IBM Plex Mono (IBM, https://github.com/IBM/plex)
+are licensed under the SIL Open Font License, Version 1.1 (https://openfontlicense.org). Latin subsets as served by Google Fonts.

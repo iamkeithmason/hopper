@@ -96,7 +96,7 @@ def main():
         calls = lambda a: pg.evaluate(f"() => CALLS.filter((c) => c.action === '{a}')")
         cardnames = lambda: pg.eval_on_selector_all("#topic-cards .tcard .t-name", "(c) => c.map((x) => x.textContent)")
         pg.goto(url); pg.wait_for_timeout(800)
-        check(pg.inner_text('.board[data-project="l"] .b-meta') == "712 notes · 3 sections" and pg.inner_text('.board[data-project="e"] .b-meta') == "272 notes · 2 topics",
+        check(pg.text_content('.board[data-project="l"] .b-meta') == "712 notes · 3 sections" and pg.text_content('.board[data-project="e"] .b-meta') == "272 notes · 2 topics",
               "a board counts sections when the project has them, topics otherwise")
         pg.click('.board[data-project="l"]'); pg.wait_for_timeout(600)
         check(cardnames() == ["All sections", "2nd Age", "Tkarum", "Houses", "Section"], f"a sectioned project's cards are its sections, then ＋ Section ({cardnames()})")
@@ -143,7 +143,7 @@ def main():
               f"a project without sections keeps the AI's topics and offers its own ({cardnames()})")
         check(pg.locator("#topic-cards .tcard:has-text('Theology') .tc.solo img").count() == 1, "a topic card with one picture shows it whole, no empty tiles")
         pg.goto(url); pg.wait_for_timeout(800)
-        check(pg.inner_text('.board[data-project="o"] .b-meta') == "1 note", "a one-note project's board doesn't count topics")
+        check(pg.text_content('.board[data-project="o"] .b-meta') == "1 note", "a one-note project's board doesn't count topics")
         pg.click('.board[data-project="o"]'); pg.wait_for_timeout(600)
         check(cardnames() == ["Section"], f"topics that hold every note in the project aren't shown, nor All topics ({cardnames()})")
         check(not errors, f"no script errors on a computer ({errors[:2]})")
