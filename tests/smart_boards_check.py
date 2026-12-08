@@ -97,7 +97,7 @@ def main():
         check(pg.is_visible("#kinds") and pg.evaluate(knames)[:2] == ["App screens", "Illustration"], f"smart boards show after the projects ({pg.evaluate(knames)})")
         kb, pb = pg.locator("#kinds").bounding_box(), pg.locator("#boards-grid").bounding_box()
         check(kb["y"] > pb["y"] + pb["height"] - 1, "on a computer they come after the project boards")
-        check(pg.inner_text('.board[data-kind="app"] .b-meta') == "59 notes", "each smart board counts its notes")
+        check(pg.text_content('.board[data-kind="app"] .b-meta') == "59 notes", "each smart board counts its notes")
         check(pg.locator('.board[data-kind="book"] .bcover.solo .cloth').count() == 1, "a board with no pictures shows a cloth colour")
         body = pg.inner_text("body")
         check("null" not in body and "undefined" not in body, "no null or undefined text")

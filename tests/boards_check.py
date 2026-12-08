@@ -91,7 +91,7 @@ def main():
         check(pg.locator('.board[data-project="t"] .bcover > .tt:first-child').count() == 1 and "Trial ideas" in pg.inner_text('.board[data-project="t"] .bcover'),
               "a project with no pictures shows a recent note title in the large place")
         check(pg.locator('.board[data-project="i"] .bcover.solo .cloth').count() == 1, "a project with neither shows its cloth colour")
-        check(pg.inner_text(f"{lb} .b-meta") == "712 notes · 2 topics" and pg.inner_text('.board[data-project="i"] .b-meta') == "23 notes",
+        check(pg.text_content(f"{lb} .b-meta") == "712 notes · 2 topics" and pg.text_content('.board[data-project="i"] .b-meta') == "23 notes",  # text, not the caps it is shown in
               "each board counts its notes and topics")
         check(pg.get_attribute("#boards .home-switch button:has-text('Projects')", "aria-pressed") == "true", "the Projects | Notes switch ends the boards' head row, on Projects")
         body = pg.inner_text("body")

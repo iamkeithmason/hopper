@@ -71,7 +71,7 @@
       <form id="search-form" role="search">
         <input id="q" type="search" placeholder="Search by meaning…" autocomplete="off" enterkeyhint="search">
       </form>
-      <button id="new-btn" class="icon-btn" aria-label="New note"><svg><use href="#i-plus"/></svg></button>
+      <button id="new-btn" class="icon-btn" aria-label="New" aria-haspopup="menu" aria-expanded="false" aria-controls="new-menu"><svg><use href="#i-plus"/></svg></button>
       <button id="menu-btn" class="icon-btn" aria-label="Menu"><svg><use href="#i-more"/></svg></button>
     </div>
     <nav id="pills" class="pills" aria-label="Projects"></nav>
@@ -116,6 +116,11 @@
     <button id="lb-new" class="lb-new" aria-label="New note"><svg><use href="#i-plus"/></svg></button>
     <button id="lb-open" class="lb-pill" aria-label="Search, projects and views"><svg><use href="#i-search"/></svg><span id="lb-where">All notes</span><span id="lb-hint">· Search, projects…</span></button>
     </div>
+  </div>
+  <!-- + on a computer asks for a note or a project, as the phone's + does (Keith, 8 Dec 2026); New project left the head row. -->
+  <div id="new-menu" class="menu new-menu" role="menu" aria-label="New" hidden>
+    <button type="button" id="nm-note" class="new-row" role="menuitem"><svg><use href="#i-edit"/></svg><span><b>Note</b><span class="muted">Words, a link or pictures</span></span></button>
+    <button type="button" id="nm-project" class="new-row" role="menuitem"><svg><use href="#i-folder"/></svg><span><b>Project</b><span class="muted">A board for a piece of work</span></span></button>
   </div>
   <div id="menu" class="menu" hidden>
     <button id="all-projects-btn">All projects</button>
@@ -211,7 +216,7 @@
   <button id="v-close" class="v-close" type="button" aria-label="Close"><svg><use href="#i-close"/></svg></button>
 </div>
 <section id="detail" class="overlay" hidden>
-  <article id="d-sheet" class="sheet tall detail">
+  <article id="d-sheet" class="sheet tall detail" role="dialog" aria-modal="true" aria-label="Note">
     <!-- Desktop gallery (wide screens): the note's pictures on a stage left of the note, with zoom. -->
     <div id="d-stage" class="stage" hidden>
       <div id="s-view" class="s-view">

@@ -78,6 +78,7 @@ def main():
             pg.goto(url); pg.wait_for_timeout(800)
             pg.click("#new-btn:visible, #lb-new:visible"); pg.wait_for_timeout(200)
             if pg.is_visible("#nw-note"): pg.click("#nw-note"); pg.wait_for_timeout(200)  # phone: + asks note or project
+            if pg.is_visible("#nm-note"): pg.click("#nm-note"); pg.wait_for_timeout(200)  # computer: so does its +
             check(pg.is_hidden("#c-preview"), f"{w}: a new note opens with no preview")
             check(pg.is_visible("label:has(#c-file)"), f"{w}: the Image button shows on the sheet")
 
@@ -116,6 +117,7 @@ def main():
 
             pg.click("#new-btn:visible, #lb-new:visible"); pg.wait_for_timeout(200)
             if pg.is_visible("#nw-note"): pg.click("#nw-note"); pg.wait_for_timeout(200)  # phone: + asks note or project
+            if pg.is_visible("#nm-note"): pg.click("#nm-note"); pg.wait_for_timeout(200)  # computer: so does its +
             check(pg.evaluate(thumbs) == 0, f"{w}: the next new note starts with no images")
             pg.set_input_files("#c-file", [os.path.join(tmp, "pic0.png")]); pg.wait_for_timeout(200)
             pg.click("#capture-save"); pg.wait_for_timeout(800)

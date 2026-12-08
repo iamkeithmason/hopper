@@ -142,7 +142,7 @@ def main():
                 pg.mouse.wheel(0, 400); pg.wait_for_timeout(400)
                 check(not pg.eval_on_selector("#wm-phone", "(e) => e.classList.contains('hide')"), "it comes back heading down towards the newest")
                 check(pg.get_attribute("#notes-head .home-switch button:has-text('Notes')", "aria-pressed") == "true"
-                      and "newest first" in pg.inner_text("#notes-meta"), "every note: the switch shows Notes, newest first")
+                      and "newest first" in pg.text_content("#notes-meta"), "every note: the switch shows Notes, newest first")
                 pg.tap("#wm-phone"); pg.wait_for_timeout(600)
                 check(pg.is_visible("#boards"), "the pinned wordmark still goes home")
                 # the band behind the wordmark is solid to below it, so a board's text scrolled under it can't show through

@@ -237,7 +237,7 @@ def render(app_dir, extra_css=""):
                 pg.click(".card >> nth=0"); pg.wait_for_timeout(500); read("open note")
                 pg.click("#d-back" if phone else "#detail-close"); pg.wait_for_timeout(300)
                 if phone: pg.click("#lb-new"); pg.wait_for_timeout(400); read("new sheet"); pg.click("#nw-note")
-                else: pg.click("#new-btn")
+                else: pg.click("#new-btn"); pg.mouse.move(0, 0); pg.wait_for_timeout(300); read("new menu"); pg.click("#nm-note")  # pointer off +, whose hover grows it
                 pg.wait_for_timeout(400); read("capture sheet")
                 pg.click("#capture-cancel"); pg.wait_for_timeout(300)
                 if phone: pg.tap("#lb-open"); pg.wait_for_timeout(300); pg.tap("#ns-list .ns-row:has-text('New project')")
