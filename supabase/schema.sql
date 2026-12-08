@@ -16,6 +16,7 @@
 -- 20261121091324_hopper_page_reads: design_sweep also runs for captured pages waiting for a page read (note_links.layout_read).
 -- 20261125173617_hopper_assistant_filing: note_projects.added_by also allows 'assistant' (projects Claude sets through the MCP).
 -- 20261125174922_hopper_pin_projects: projects.pinned_at (pinned project pills, HOP-13).
+-- 20261208203000_hopper_project_style: projects.ink and projects.icon (project inks and icons, Overprint).
 -- 20261125181300_hopper_capture_route (run by hand in the SQL editor, so not in schema_migrations): notes.capture_route and notes.capture_device,
 -- hopper.route_for_source(), the notes_capture_route insert trigger, a backfill of capture_route from source,
 -- and the view hopper.capture_counts_weekly.
@@ -168,7 +169,9 @@ create table hopper.projects (
   name text not null unique,
   description text,
   tells text,
-  is_live boolean not null default true
+  is_live boolean not null default true,
+  ink text,  -- a Risograph ink key (8 Dec 2026), see 20261208203000_hopper_project_style
+  icon text  -- a Phosphor icon name, drawn from app/icons/ph
 );
 
 create table hopper.topics (
