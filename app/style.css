@@ -866,3 +866,35 @@ body.sorting-drag .toast { visibility: hidden; }
   body.sorting-drag .lb-topics.cards .tcard .t-meta { display: none; }
   body.sorting-drag .lb-topics.cards .tcard .t-name { font-size: var(--fs-caption); line-height: var(--lh-caption); }
 }
+
+/* Through the hopper (8 Dec 2026, Keith): while Hopper's sweeps have work waiting, a progress bar beside the project
+   count (on a phone, its own line just above the bar); a note whose own steps still wait ends with its checkpoints. */
+.hstat { display: inline-flex; flex-direction: column; gap: var(--space-4); min-width: 0; align-self: center;
+  font-size: var(--fs-caption); line-height: var(--lh-caption); color: var(--cover-mid); }
+.hstat[hidden] { display: none; }
+.hstat b { font-weight: 600; color: var(--ink); }
+.hs-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hs-bar { display: block; height: var(--space-6); border-radius: var(--radius-full); background: var(--line); overflow: hidden; }
+.hs-bar i { display: block; height: 100%; border-radius: var(--radius-full); background: var(--brand-orange); animation: hs-breathe var(--dur-shimmer) ease-in-out infinite; }
+@keyframes hs-breathe { 50% { opacity: .6; } }
+.thru { margin: var(--space-24) 0 var(--space-8); padding-top: var(--space-12); border-top: 1px solid var(--line);
+  font-size: var(--fs-caption); line-height: var(--lh-caption); color: var(--cover-mid); }
+.thru .thru-lab { margin: 0 0 var(--space-12); font-size: var(--fs-caption); line-height: var(--lh-caption); text-transform: uppercase; letter-spacing: var(--caps); font-weight: 600; }
+.thru .steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(var(--steps), minmax(0, 1fr)); }
+.thru .step { position: relative; display: flex; flex-direction: column; align-items: center; gap: var(--space-4); text-align: center; overflow-wrap: anywhere; }
+/* The line joining each checkpoint to the one before it, behind the circles. */
+.thru .step + .step::before { content: ""; position: absolute; top: calc(var(--space-10) - 1px); right: 50%; width: 100%; height: 2px; background: var(--ink); }
+.thru .step.wait + .step::before { background: var(--line); }
+.thru .step .c { position: relative; width: var(--space-20); height: var(--space-20); border-radius: var(--radius-full); display: grid; place-items: center;
+  box-sizing: border-box; background: var(--ink); color: var(--bg); font-size: var(--fs-caption); line-height: var(--lh-caption); font-weight: 600; }
+.thru .step.wait .c { background: var(--bg); border: 2px solid var(--brand-orange); animation: hs-ring var(--dur-shimmer) ease-in-out infinite; }
+@keyframes hs-ring { 50% { border-color: var(--line); } }
+.thru .step .c svg { width: 1em; height: 1em; fill: currentColor; }
+.thru .step .t { color: var(--ink); font-weight: 500; }
+.thru .step.wait .s { color: var(--ink); }
+@media (prefers-reduced-motion: reduce) { .hs-bar i, .thru .step.wait .c { animation: none; } }
+@media (max-width: 699px) {
+  #boards > .boards-head { flex-wrap: wrap; row-gap: var(--space-8); }
+  .hstat { order: 9; width: 100%; }
+  .hstat .hs-more { display: none; }
+}
