@@ -361,7 +361,7 @@ function boardFor(p) {
     p.id && !(p.cover || []).length ? inkCover(p) : boardCover(p.cover, p.name),
     el("span", { class: "b-name" }, p.pinned ? icon("pinned") : null, p.id ? projIcon(p) : null, p.name),
     el("span", { class: "b-meta" }, [plural(p.notes || 0, "note"), p.topics && (p.sections || p.topics < p.notes) ? plural(p.topics, p.sections ? "section" : "topic") : null].filter(Boolean).join(" · ")));
-  if (p.id) holdToPin(b, p);
+  if (p.id) { holdToPin(b, p); b.style.setProperty("--pc", `var(--riso-${inkOf(p)})`); } // its ink, for the cover and the hover plate
   return b;
 }
 // A project with nothing to show yet: its icon large on a halftone of its ink.
