@@ -39,11 +39,17 @@ STUB = STUB.replace(
     # Book pages (3 Dec 2026): a page with its words and a highlight, and a book Hopper is asking about.
     'images: [{ id: "p1", url: "data:image/gif;base64,R0lGODlhAQABAAAAACw=", text: "First paragraph.\\n\\nSecond paragraph.", page_label: "12", highlights: ["First"] }], '
     'book: { status: "ask", book: null, page: "12", candidates: [{ title: "Walden", author: "Thoreau", year: "1854", confidence: "medium", basis: "The passage." }], '
-    'others: [{ id: "o1", title: "Walden, Economy", page: "3" }] }'
+    'others: [{ id: "o1", title: "Walden, Economy", page: "3" }] }, '
+    # Through the hopper (8 Dec 2026): checkpoints, one still waiting.
+    'through: [{ key: "saved", label: "Saved", done: true, at: "2026-12-08T14:05:00Z" }, { key: "filed", label: "Filed", done: true }, '
+    '{ key: "design", label: "Design read", done: false, hours: 50 }]'
 ).replace(
     # A new project (HOP-84) and the notes Hopper suggests for it.
     'if (b.action === "projects")',
-    'if (b.action === "create_project") r = { project: { id: "n", name: b.name }, suggestions: [{ id: "s1", title: "Kiln notes", summary: "Firing temperatures" }, { id: "s2", title: "Glaze test", summary: null }] };\n  else if (b.action === "projects")', 1)
+    'if (b.action === "create_project") r = { project: { id: "n", name: b.name }, suggestions: [{ id: "s1", title: "Kiln notes", summary: "Firing temperatures" }, { id: "s2", title: "Glaze test", summary: null }] };\n  else if (b.action === "projects")', 1).replace(
+    # Through the hopper (8 Dec 2026): a step still waiting, so the boards home shows its progress bar.
+    'if (b.action === "projects")',
+    'if (b.action === "status") r = { waiting: true, steps: [{ key: "design", label: "Design read", unit: "picture", done: 475, total: 1003, waiting: 528, hours: 88 }] };\n  else if (b.action === "projects")', 1)
 
 # Read in the page: every visible element's values per family, plus every custom property resolved as a token.
 READ = r"""() => {
