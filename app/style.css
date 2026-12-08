@@ -885,7 +885,7 @@ body.sorting-drag .toast { visibility: hidden; }
 /* The line joining each checkpoint to the one before it, behind the circles. */
 .thru .step + .step::before { content: ""; position: absolute; top: calc(var(--space-10) - 1px); right: 50%; width: 100%; height: 2px; background: var(--ink); }
 .thru .step.wait + .step::before { background: var(--line); }
-.thru .step .c { position: relative; width: var(--space-20); height: var(--space-20); border-radius: var(--radius-full); display: grid; place-items: center;
+.thru .step .c { position: relative; z-index: 1; width: var(--space-20); height: var(--space-20); border-radius: var(--radius-full); display: grid; place-items: center;
   box-sizing: border-box; background: var(--ink); color: var(--bg); font-size: var(--fs-caption); line-height: var(--lh-caption); font-weight: 600; }
 .thru .step.wait .c { background: var(--bg); border: 2px solid var(--brand-orange); animation: hs-ring var(--dur-shimmer) ease-in-out infinite; }
 @keyframes hs-ring { 50% { border-color: var(--line); } }
