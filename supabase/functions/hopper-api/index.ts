@@ -407,6 +407,26 @@ async function pageMeta(url: string): Promise<PageMeta> {
 // it lands in. Semantic-only hits under SEM_FLOOR are left out: gte-small scores noise at 0.80 to 0.82 (Keith chose 0.82).
 const KW = { title: 0.2, tag: 0.15, summary: 0.1, body: 0.05 };
 const SEM_FLOOR = 0.82;
+// Search by looks (8 Dec 2026): the query also becomes a CLIP vector (the Vercel app's /api/embed) and is matched
+// against every picture's look vector (hopper.look_vectors), so "misty ruins" finds pictures of misty ruins whether or
+// not a read mentions them. CLIP scores text against pictures low (0.2 to 0.35): a note's best picture must reach
+// LOOK_FLOOR, and its look score is mapped onto the semantic scale (LOOK_FLOOR lands on SEM_FLOOR) so both rank together.
+// If the embedding call fails or is slow, search goes on without looks.
+const LOOK_FLOOR = 0.26;
+const LOOK_SCALE = 1.2;
+async function lookVec(q: string): Promise<string | null> {
+  try {
+    const [cfg] = await sql`select (select value from hopper.settings where key = 'shot_url') as shot_url,
+      (select decrypted_secret from vault.decrypted_secrets where name = 'hopper_shot_token') as tok`;
+    if (!cfg?.shot_url || !cfg?.tok) return null;
+    const r = await fetch(String(cfg.shot_url).replace(/\/api\/shot$/, "/api/embed"), {
+      method: "POST", signal: AbortSignal.timeout(12000),
+      headers: { "content-type": "application/json", "x-shot-token": cfg.tok }, body: JSON.stringify({ texts: [q] }) });
+    const j = await r.json().catch(() => ({}));
+    const v = r.ok ? j?.vectors?.[0] : null;
+    return Array.isArray(v) && v.length ? JSON.stringify(v) : null;
+  } catch (_) { return null; }
+}
 // Smart boards (7 Dec 2026): Hopper groups notes by what they are, from its own reads, so Keith files nothing. A note
 // sits on a board when at least a third of its read pictures (its own, a page's figures and first screens) are of that
 // board's kinds, or when its medium says so (a stated or inferred app-screen, print-page, book-page or video). A note
@@ -1411,7 +1431,7 @@ Deno.serve(async (req: Request) => {
       case "search": {
         const q = String(b.q ?? "").trim();
         if (!q) return json({ notes: [] });
-        const vec = await embed(q);
+        const [vec, lv] = await Promise.all([embed(q), lookVec(q)]);
         // HOP-34, as in hopper-mcp's search_notes: whole-word keyword hits weighted by field and added to the semantic
         // score; semantic-only hits under SEM_FLOOR left out.
         const word = wordPattern(q);
@@ -1440,19 +1460,28 @@ Deno.serve(async (req: Request) => {
                    or exists (select 1 from hopper.note_works nw join hopper.works w on w.id = nw.work_id where nw.note_id = n.id and w.title ~* ${word})
                    or exists (select 1 from hopper.note_people np join hopper.people p on p.id = np.person_id where np.note_id = n.id and p.name ~* ${word}))
             order by bonus desc limit 100),
-          cand as (select note_id from sem union select note_id from kw union select unnest(${sql.array(boardIds)}::uuid[])),
+          look as (${lv
+            ? sql`select v.note_id, max(-(v.embedding <#> ${lv}::extensions.vector)) as look
+                  from (select note_id, embedding from hopper.look_vectors order by embedding <#> ${lv}::extensions.vector limit 300) v
+                  group by v.note_id`
+            : sql`select null::uuid as note_id, null::float8 as look where false`}),
+          cand as (select note_id from sem union select note_id from kw union select note_id from look where look >= ${LOOK_FLOOR}
+                   union select unnest(${sql.array(boardIds)}::uuid[])),
           hits as (
-            select c.note_id, coalesce(1 - (e.embedding <=> ${vec}::extensions.vector), 0) + coalesce(k.bonus, 0) as score,
-                   coalesce(1 - (e.embedding <=> ${vec}::extensions.vector), 0) as sem, k.bonus
-            from cand c left join hopper.note_embeddings e on e.note_id = c.note_id left join kw k on k.note_id = c.note_id)
-          select n.*, h.score, h.sem, h.bonus from hits h join hopper.note_cards n on n.id = h.note_id
+            select c.note_id,
+                   greatest(coalesce(1 - (e.embedding <=> ${vec}::extensions.vector), 0) + coalesce(k.bonus, 0),
+                            case when l.look >= ${LOOK_FLOOR} then ${SEM_FLOOR} + (l.look - ${LOOK_FLOOR}) * ${LOOK_SCALE} else 0 end) as score,
+                   coalesce(1 - (e.embedding <=> ${vec}::extensions.vector), 0) as sem, k.bonus, l.look
+            from cand c left join hopper.note_embeddings e on e.note_id = c.note_id left join kw k on k.note_id = c.note_id
+                        left join look l on l.note_id = c.note_id)
+          select n.*, h.score, h.sem, h.bonus, h.look from hits h join hopper.note_cards n on n.id = h.note_id
           where not n.is_locked and n.deleted_at is null
-            and (h.bonus is not null or h.sem >= ${SEM_FLOOR} or h.note_id = any(${sql.array(boardIds)}::uuid[]))
+            and (h.bonus is not null or h.sem >= ${SEM_FLOOR} or h.look >= ${LOOK_FLOOR} or h.note_id = any(${sql.array(boardIds)}::uuid[]))
           order by h.score desc limit ${200 + boardIds.length}`;
         let found = rows;
         if (named) {
           const on = new Set(boardIds);
-          const plain = (r: any) => r.bonus !== null || r.sem >= SEM_FLOOR;
+          const plain = (r: any) => r.bonus !== null || r.sem >= SEM_FLOOR || r.look >= LOOK_FLOOR;
           if (!named.rest) {
             // Only the board's name: the whole board, newest first as on the board itself, then other close matches.
             const mine = rows.filter((r: any) => on.has(r.id)).sort((a: any, z: any) => +new Date(z.created_at) - +new Date(a.created_at));
@@ -1612,7 +1641,10 @@ Deno.serve(async (req: Request) => {
         if (!lock && n.is_locked && !canUnlock(n)) return json({ error: "This note was locked by the safety check. It opens with the master password, which comes later." }, 403);
         await sql`update hopper.notes set is_locked = ${lock}::boolean, lock_source = ${lock ? "user" : null}::text,
                   lock_reason = ${lock ? "Locked by Keith" : null}::text, edited_at = now() where id = ${b.id}`;
-        if (lock) await sql`delete from hopper.note_embeddings where note_id = ${b.id}`;
+        if (lock) {
+          await sql`delete from hopper.note_embeddings where note_id = ${b.id}`;
+          await sql`delete from hopper.look_vectors where note_id = ${b.id}`;
+        }
         if (!lock && n.is_locked && n.lock_source !== "user") {
           // Overruling the safety check: logged, never locked by it again, and tagged afresh.
           await sql`insert into hopper.corrections (note_id, facet, action, old_value, new_value)
