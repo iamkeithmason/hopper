@@ -222,6 +222,9 @@ function contextText(a: any, m: { width: number; height: number; palette: { hex:
   if (a.image_role && ROLE_TEXT[a.image_role]) parts.push(`This image is ${ROLE_TEXT[a.image_role]}.`);
   if (a.rendered_width_at_1440) parts.push(`On the page it rendered ${a.rendered_width_at_1440} x ${a.rendered_height_at_1440 ?? "?"} px in a 1440 px wide window.`);
   if (a.caption_on_page) parts.push(`Caption beside it on the page: ${String(a.caption_on_page).slice(0, 400)}`);
+  // A moodboard picture was kept for its style, so a landscape or plain photo still counts as a reference (Haiku,
+  // stricter than Opus, marked half of them ordinary snapshots in the 8 Dec trial).
+  if (a.moodboard) parts.push("This image was saved to a moodboard for its look and mood, so treat it as illustration or photography kept for its style: is_reference true, and give mood, palette and aesthetic tags.");
   if (m.sampled) {
     parts.push(`Image size: ${m.width} x ${m.height}. Mean lightness (L*): ${m.lightness}.`);
     parts.push(`Measured palette:\n${m.palette.map((p) => `- ${p.hex} (${p.share}%)`).join("\n")}`);
