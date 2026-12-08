@@ -904,9 +904,13 @@ function cardOnly(n) {
   const media = n.image ? el("div", { class: "c-media" },
     el("img", { src: n.image, alt: "", onerror: (e) => { e.target.closest(".card")?.classList.remove("has-media"); e.target.parentNode.replaceWith(hover); } }),
     feedClip(n), mediaMark(n.media), hover) : null;
-  return el("div", { class: `card ${n.format || ""} ${colourClass(n.color)}${media ? " has-media" : ""}`, "data-id": n.id, onclick: (e) => openNote(n.id, true, e.currentTarget) },
+  const c = el("div", { class: `card ${n.format || ""} ${colourClass(n.color)}${media ? " has-media" : ""}`, "data-id": n.id, onclick: (e) => openNote(n.id, true, e.currentTarget) },
     n.pinned ? (() => { const s = icon("pinned"); s.classList.add("pin-mark"); return s; })() : null,
     media, text, media ? null : hover, erase);
+  // Hover lifts the card off a plate of its first project's ink, as the project boards do (Keith, 8 Dec 2026).
+  const home = (n.projects || []).map(projectNamed).find(Boolean);
+  if (home) c.style.setProperty("--pc", `var(--riso-${inkOf(home)})`);
+  return c;
 }
 
 // ---------- clips in the feed ----------
