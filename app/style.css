@@ -25,7 +25,7 @@
   --clear-wordmark: calc(var(--space-10) + var(--lh-title) + var(--space-12)); /* phone: room under the pinned wordmark */
   --clear-bar-topics: calc(var(--clear-bar) + var(--space-8) + 2 * var(--space-2) + 2 * var(--space-8) + var(--lh-label));
   /* Topic cards above the bar: the bar's inner gap, the row's padding, a card and its two lines of text. */
-  --clear-bar-cards: calc(var(--clear-bar) + var(--space-8) + 2 * var(--space-4) + var(--size-tcard) + var(--space-4) + var(--lh-label) + var(--lh-caption) + var(--space-8));
+  --clear-bar-cards: calc(var(--clear-bar) + var(--space-8) + 2 * var(--space-6) + var(--size-tcard) + var(--space-4) + var(--lh-label) + var(--lh-caption) + var(--space-8));
   --size-tcard: 88px;
   --size-tcard-drop: 64px; /* section cards while a note is dragged onto one, on a phone */
   /* Radius: small parts (thumbnails, tinted labels), controls and panels, cards, sheets. Anything pill-shaped or
@@ -789,7 +789,9 @@ button.chip { font: inherit; color: inherit; }
 .project-head { padding: var(--space-8) 0 var(--space-16); }
 .project-head h2 { margin: 0; font-family: var(--font-display); font-variation-settings: "opsz" 72; font-weight: 600; font-size: var(--fs-display); line-height: var(--lh-display); }
 .project-head p { margin: var(--space-2) 0 var(--space-16); font-size: var(--fs-label); line-height: var(--lh-label); max-width: 720px; }
-.tshelf { display: flex; gap: var(--space-16); overflow-x: auto; scrollbar-width: none; padding: var(--space-4); margin: calc(-1 * var(--space-4)); }
+/* Room round the cards for the chosen card's ring (4px) and a card growing under a dragged note, so the scroller
+   never clips them (Keith, 8 Dec); the negative margin keeps the cards on the page's edge. */
+.tshelf { display: flex; gap: var(--space-16); overflow-x: auto; scrollbar-width: none; padding: var(--space-8); margin: calc(-1 * var(--space-8)); scroll-padding-inline: var(--space-8); }
 .tshelf::-webkit-scrollbar { display: none; }
 .tcard { flex: none; width: 112px; text-align: left; color: inherit; }
 .tcard .tc { width: 112px; height: 112px; border-radius: var(--radius-md); overflow: hidden; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: var(--space-2); background: var(--line); }
@@ -810,7 +812,7 @@ button.chip { font: inherit; color: inherit; }
   .boards-head h2 { display: none; }
   .bgrid { grid-template-columns: 1fr 1fr; gap: var(--space-16) var(--gutter); }
   /* Topic cards above the bar replace the topic chips; the feed clears them. */
-  .lb-topics.cards { gap: var(--space-10); padding: var(--space-4) var(--space-2); }
+  .lb-topics.cards { gap: var(--space-10); padding: var(--space-6); margin-inline: calc(-1 * var(--space-6)); scroll-padding-inline: var(--space-6); } /* room for the chosen card's ring at the scroller's edge */
   .lb-topics.cards .tcard, .lb-topics.cards .tcard .tc { width: var(--size-tcard); }
   .lb-topics.cards .tcard .tc { height: var(--size-tcard); box-shadow: var(--shadow-low); }
   .lb-topics.cards .tcard.on .tc { box-shadow: var(--ring-on); }
