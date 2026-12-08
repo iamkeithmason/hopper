@@ -724,8 +724,10 @@ button.chip { font: inherit; color: inherit; }
 .boards-head h2 { margin: 0; font-size: var(--fs-display); line-height: var(--lh-display); }
 .boards-head .muted { font-size: var(--fs-label); line-height: var(--lh-label); }
 .chip-btn { margin-left: auto; background: var(--card); color: var(--brand-ink); border: 1px solid var(--line); border-radius: var(--radius-full); padding: var(--space-8) var(--space-16); font-size: var(--fs-label); line-height: var(--lh-label); font-weight: 600; }
-.bgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: var(--space-24) var(--space-16); }
-.board { display: block; text-align: left; min-width: 0; color: inherit; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+/* Project boards share the notes' grid (8 Dec 2026, Keith): as many columns as the mosaic (--cols, set by app.js) and
+   the same gutter between them. */
+.bgrid { display: grid; grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr)); gap: var(--space-24) var(--gutter); }
+.board { display: block; padding: 0; text-align: left; min-width: 0; color: inherit; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 .bcover { display: grid; grid-template-columns: 2fr 1fr; grid-template-rows: 1fr 1fr; gap: var(--space-2); aspect-ratio: 3 / 2; border-radius: var(--radius-card); overflow: hidden; background: var(--line); box-shadow: var(--shadow); transition: box-shadow var(--dur-state) var(--ease-out); }
 #boards-grid .board[data-project="all"] .bcover .cloth { background: var(--brand-blue); }
 @media (hover: hover) and (pointer: fine) {
@@ -767,7 +769,7 @@ button.chip { font: inherit; color: inherit; }
   .boards { display: flex; flex-direction: column-reverse; padding: 0; }
   .boards-head { margin: var(--space-16) 0 0; }
   .boards-head h2 { display: none; }
-  .bgrid { grid-template-columns: 1fr 1fr; gap: var(--space-16) var(--space-10); }
+  .bgrid { grid-template-columns: 1fr 1fr; gap: var(--space-16) var(--gutter); }
   /* Topic cards above the bar replace the topic chips; the feed clears them. */
   .lb-topics.cards { gap: var(--space-10); padding: var(--space-4) var(--space-2); }
   .lb-topics.cards .tcard, .lb-topics.cards .tcard .tc { width: var(--size-tcard); }
@@ -786,7 +788,15 @@ button.chip { font: inherit; color: inherit; }
 .kinds { margin-top: var(--space-32); }
 .kinds .boards-head h3 { margin: 0; font-size: var(--fs-title); line-height: var(--lh-title); }
 .kgrid { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: var(--space-16); }
-.home-switch, .notes-head { display: none; } /* phone only: the Projects | Notes switch */
+/* Projects | Notes (7 Dec 2026; on computers too from 8 Dec, Keith): ends the boards' head row, and heads every note. */
+.home-switch { display: inline-flex; margin-left: auto; flex: none; }
+.boards-head .chip-btn + .home-switch { margin-left: var(--space-12); }
+.home-switch:empty { display: none; }
+.notes-stack { margin-left: auto; }
+.notes-stack + .home-switch { margin-left: var(--space-12); }
+@media (min-width: 700px) { body.all-notes #pills { display: none; } }
+@media (max-width: 699px) { .notes-stack { display: none; } .notes-stack + .home-switch { margin-left: auto; } }
+.notes-head:not([hidden]) { display: flex; align-items: center; margin: var(--space-8) 0 var(--gutter); }
 #status .linkish { font: inherit; color: var(--ink); text-decoration: underline; text-underline-offset: 2px; padding: 0; background: none; }
 @media (max-width: 699px) {
   #boards > .boards-head { order: 0; } #kinds { order: 1; } #boards-grid { order: 2; }
@@ -795,13 +805,10 @@ button.chip { font: inherit; color: inherit; }
   .kinds .boards-head { margin: 0 0 var(--space-12); gap: var(--space-8); min-width: 0; }
   /* Projects | Notes (7 Dec 2026): ends the row by the bar on the boards and on every note; New project moved into +. */
   #boards-new { display: none; }
-  .home-switch { display: inline-flex; margin-left: auto; flex: none; }
-  .notes-head:not([hidden]) { display: flex; align-items: center; margin: var(--space-16) 0 0; }
+  .notes-head:not([hidden]) { margin: var(--space-16) 0 0; }
   #boards > .boards-head { align-items: center; }
-  .seg { display: inline-flex; background: var(--chip); border-radius: var(--radius-full); padding: var(--space-2); }
-  .seg button { border-radius: var(--radius-full); padding: var(--space-6) var(--space-14); font-size: var(--fs-label); line-height: var(--lh-label); font-weight: 600; color: var(--mid); background: none; }
-  .seg button[aria-pressed="true"] { background: var(--card); color: var(--ink); box-shadow: var(--shadow-low); }
-  .home-switch:empty, .notes-head .home-switch:empty { display: none; }
+  .home-switch .seg button { padding: var(--space-6) var(--space-14); background: none; }
+  .home-switch .seg button[aria-pressed="true"] { background: var(--card); box-shadow: var(--shadow-low); }
   /* the + sheet */
   .new-sheet { display: flex; flex-direction: column; gap: var(--space-4); padding: 0 var(--space-8) calc(env(safe-area-inset-bottom) + var(--space-16)); }
   .new-row { min-height: 64px; }

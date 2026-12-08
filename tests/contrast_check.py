@@ -123,7 +123,7 @@ def main():
             for r in pg.evaluate(AUDIT, "#boards"):
                 total += 1
                 if not r["ok"]: fails.append((mode, "boards", r))
-            pg.click(".board[data-project=all]"); pg.wait_for_timeout(600)
+            pg.click(".home-switch button:has-text('Notes') >> visible=true"); pg.wait_for_timeout(600)
             for r in pg.evaluate(AUDIT, "#feed"):
                 total += 1
                 if not r["ok"]: fails.append((mode, "feed", r))

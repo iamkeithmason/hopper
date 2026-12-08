@@ -64,14 +64,15 @@ def main():
         pg = b.new_page(viewport={"width": 1440, "height": 900})
         errors = []; pg.on("pageerror", lambda e: errors.append(str(e)))
         pg.goto(url); pg.wait_for_timeout(800)
-        # Hopper opens on the project boards; the pill row belongs to the feed, so open All notes first.
-        pg.click(".board[data-project=all]"); pg.wait_for_timeout(400)
+        # Hopper opens on the project boards; the pill row belongs to a project's feed (every note has its own head row
+        # since 8 Dec 2026), so open Beta first.
+        pg.click(".board[data-project=b]"); pg.wait_for_timeout(400)
         check(pg.evaluate(order)[0] == "‹ Projects", "the pill row starts with the way back to the boards")
         check(pg.evaluate(order)[2:5] == ["Alpha", "Beta", "Coracle"], f"pills start in activity order ({pg.evaluate(order)})")
         pg.click("#pills button:has-text('Coracle')", button="right"); pg.wait_for_timeout(400)
         check(pg.evaluate(order)[2] == "Coracle", f"right-click pins Coracle to the front ({pg.evaluate(order)})")
         check(pg.evaluate(pinned) == ["Coracle"], "Coracle carries the pin mark")
-        check(pg.evaluate(opened) == "All", "right-click doesn't open the project")
+        check(pg.evaluate(opened) == "Beta", "right-click doesn't open the project")
         check("Pinned Coracle" in (pg.text_content("#toast") or ""), "a toast says it was pinned")
         pg.click("#pills button:has-text('Beta')", button="right"); pg.wait_for_timeout(400)
         check(pg.evaluate(order)[2:5] == ["Coracle", "Beta", "Alpha"], f"a second pin goes after the first ({pg.evaluate(order)})")
@@ -82,9 +83,9 @@ def main():
         # Boards pin the same way: right-click a board.
         pg.click("#pills button:has-text('Projects')"); pg.wait_for_timeout(400)
         boards = "() => [...document.querySelectorAll('#boards-grid .board .b-name')].map((b) => b.textContent.trim())"
-        check(pg.is_visible("#boards") and pg.evaluate(boards)[:4] == ["All notes", "Beta", "Alpha", "Coracle"], f"‹ Projects goes back to the boards ({pg.evaluate(boards)})")
+        check(pg.is_visible("#boards") and pg.evaluate(boards)[:3] == ["Beta", "Alpha", "Coracle"], f"‹ Projects goes back to the boards ({pg.evaluate(boards)})")
         pg.click(".board[data-project=c]", button="right"); pg.wait_for_timeout(400)
-        check(pg.evaluate(boards)[1:3] == ["Beta", "Coracle"] and pg.is_visible(".board[data-project=c] .b-name svg") and pg.is_visible("#boards"),
+        check(pg.evaluate(boards)[0:2] == ["Beta", "Coracle"] and pg.is_visible(".board[data-project=c] .b-name svg") and pg.is_visible("#boards"),
               f"right-click on a board pins it (after Beta, pinned first) without opening it ({pg.evaluate(boards)})")
         check(not errors, f"no script errors ({errors[:2]})")
 
