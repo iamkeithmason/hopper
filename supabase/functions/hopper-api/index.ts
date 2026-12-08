@@ -7,6 +7,7 @@ import { decodeBase64 } from "jsr:@std/encoding@1/base64";
 // Every request must carry a Supabase Auth access token for the owner's email (hopper.settings 'owner_email').
 // Locked notes never return their body, summary or tags: only id, title, date and the lock.
 // "pin_project" { project_id, pinned } pins a project pill to the front of the row (HOP-13).
+// "style_project" { project_id, ink?, icon? | auto } sets a project's ink and icon, or lets Hopper choose (8 Dec 2026).
 // POST body: { action: "projects" | "create_project" | "topics" | "feed" | "search" | "note" | "capture" | "bin" | "restore" | "empty_bin" | "event", ... }
 // "capture" also takes, from the invoke token only, projects: exact project names to file the note in (hopper-mcp).
 // "capture" records its route (HOP-43): route "share" or "new" from the app, "extension" (with the browser's user_agent)
@@ -1247,6 +1248,54 @@ async function stackGroups(project: string | null, topic: string | null) {
 }
 
 // Folds a name for duplicate checks: case, accents, spaces, hyphens and underscores don't count.
+// Project inks and icons (8 Dec 2026, "A · Overprint"): 16 Risograph inks and a Phosphor duotone icon per project.
+// Hopper picks both when a project is made, with Claude Haiku from the project's name and description only (never its
+// notes); Keith can change them with "style_project". The app holds the icons (app/icons/ph) and the ink colours.
+const INKS = ["blue", "orange", "green", "teal", "federal-blue", "burgundy", "purple", "bright-red", "sunflower", "flat-gold",
+  "hunter-green", "brick", "aqua", "fluorescent-pink", "medium-blue", "marine-red"];
+// The model chooses from these: wide enough for most projects, short enough to keep a pick well under a penny.
+const PICK_ICONS = ("acorn airplane anchor archive atom baby backpack barbell basketball bed beer-stein bell bicycle binoculars bird boat "
+  + "bone book book-open bookmark books bowl-food brain bridge briefcase broadcast bug buildings cake calculator calendar camera "
+  + "campfire car castle-turret cat chalkboard-teacher chat-circle chef-hat church city clipboard-text cloud code coffee coins "
+  + "compass cookie cpu crown cube detective diamond dice-five dna dog door drop ear egg envelope eye factory feather film-strip "
+  + "fire fish flag flask flower flower-lotus football game-controller gear ghost gift globe-hemisphere-west graduation-cap "
+  + "guitar hammer hand-heart handshake headphones heart hourglass house identification-card island key lamp leaf lightbulb "
+  + "lighthouse lightning magic-wand magnifying-glass map-pin map-trifold martini mask-happy medal megaphone microphone "
+  + "moon-stars mountains music-notes newspaper notebook package paint-brush palette paw-print pen-nib pencil-simple-line "
+  + "person-simple-hike piano-keys pizza plant planet potted-plant printer puzzle-piece question rocket ruler sailboat scales "
+  + "scissors scroll shield shopping-bag skull snowflake sparkle spiral stack stamp star storefront student sun sunglasses "
+  + "sword target tent test-tube tooth tray tree tree-evergreen trophy truck umbrella users-three van wall waves wine wrench yarn").split(" ");
+const ICON_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const hashOf = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
+// A fallback when the model can't be reached: steady for a given name, so a project never changes look on its own.
+const styleFromName = (name: string) => ({ ink: INKS[hashOf(name) % INKS.length], icon: "stack" });
+async function pickStyle(name: string, description: string | null, taken: string[] = []): Promise<{ ink: string; icon: string; by: string }> {
+  const key = Deno.env.get("HOPPER_API");
+  const fallback = { ...styleFromName(name), by: "name" };
+  if (!key) return fallback;
+  try {
+    const res = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST", signal: AbortSignal.timeout(8000),
+      headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "claude-haiku-5-5", max_tokens: 200,
+        system: "You choose a Risograph ink and an icon for a project in a personal notebook app with a print-shop look. "
+          + "Pick the icon that best stands for what the project is about, and an ink whose feeling suits it. "
+          + "Prefer inks other projects don't already use.",
+        tools: [{ name: "set_style", description: "Set the project's ink and icon.", input_schema: { type: "object", required: ["ink", "icon"],
+          properties: { ink: { type: "string", enum: INKS }, icon: { type: "string", enum: PICK_ICONS } } } }],
+        tool_choice: { type: "tool", name: "set_style" },
+        messages: [{ role: "user", content: `<project>\nName: ${name}\nDescription: ${description ?? ""}\n</project>\n`
+          + `<inks_in_use>${taken.join(", ") || "none"}</inks_in_use>` }],
+      }),
+    });
+    if (!res.ok) return fallback;
+    const out = (await res.json()).content?.find((c: any) => c.type === "tool_use")?.input ?? {};
+    const ink = INKS.includes(out.ink) ? out.ink : fallback.ink;
+    const icon = PICK_ICONS.includes(out.icon) ? out.icon : fallback.icon;
+    return { ink, icon, by: "hopper" };
+  } catch { return fallback; }
+}
 const fold = (s: unknown) => String(s ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[\s_-]+/g, " ").trim();
 
 async function embed(text: string) {
@@ -1268,10 +1317,10 @@ Deno.serve(async (req: Request) => {
       case "projects": {
         // Pinned projects first, in the order they were pinned (HOP-13); then by most recent note.
         const rows = await sql`
-          select p.id, p.name, count(n.id)::int as notes, max(n.created_at) as last_activity, p.pinned_at is not null as pinned
+          select p.id, p.name, count(n.id)::int as notes, max(n.created_at) as last_activity, p.pinned_at is not null as pinned, p.ink, p.icon
           from hopper.projects p left join hopper.note_projects np on np.project_id = p.id
           left join hopper.notes n on n.id = np.note_id and not n.archived and n.deleted_at is null
-          group by p.id, p.name, p.pinned_at order by p.pinned_at nulls last, max(n.created_at) desc nulls last`;
+          group by p.id, p.name, p.pinned_at, p.ink, p.icon order by p.pinned_at nulls last, max(n.created_at) desc nulls last`;
         // Boards home (7 Dec 2026, Keith picked "A · Boards home"): each project is a board whose cover is its newest
         // three pictures, with recent note titles in the spare places of a project with few pictures. All notes is the
         // first board. Locked, archived and binned notes never reach a cover.
@@ -1329,7 +1378,12 @@ Deno.serve(async (req: Request) => {
         const all = await sql`select name from hopper.projects`;
         const clash = all.find((x: any) => fold(x.name) === fold(name));
         if (clash) return json({ error: `There's already a project called ${clash.name}.` }, 409);
-        const [p] = await sql`insert into hopper.projects (name, description) values (${name}, ${description}) returning id, name, description`;
+        const taken = (await sql`select ink from hopper.projects where ink is not null`).map((r: any) => r.ink);
+        const [[p], style] = await Promise.all([
+          sql`insert into hopper.projects (name, description) values (${name}, ${description}) returning id, name, description`,
+          pickStyle(name, description, taken)]);
+        await sql`update hopper.projects set ink = ${style.ink}, icon = ${style.icon} where id = ${p.id}`;
+        Object.assign(p, { ink: style.ink, icon: style.icon });
         const vec = await embed(`${name}. ${description}`);
         const rows = await sql`
           select n.id, n.title, n.summary, n.format, left(n.body, 300) as head,
@@ -1366,6 +1420,21 @@ Deno.serve(async (req: Request) => {
                    values (null, 'project', 'delete_project', ${p.name}, ${b.bin_notes ? `binned ${ids.length}` : null}::text)`;
         });
         return json({ ok: true, binned: b.bin_notes ? ids.length : 0 });
+      }
+      case "style_project": {
+        // { project_id, ink?, icon? } sets either; { project_id, auto: true } asks Hopper to choose both again.
+        const [p] = await sql`select id, name, description, ink, icon from hopper.projects where id = ${b.project_id ?? null}::uuid`;
+        if (!p) return json({ error: "No such project." }, 404);
+        let ink = p.ink, icon = p.icon;
+        if (b.auto) {
+          const taken = (await sql`select ink from hopper.projects where ink is not null and id <> ${p.id}`).map((r: any) => r.ink);
+          ({ ink, icon } = await pickStyle(p.name, p.description, taken));
+        } else {
+          if (b.ink !== undefined) { if (!INKS.includes(b.ink)) return json({ error: "Unknown ink." }, 400); ink = b.ink; }
+          if (b.icon !== undefined) { if (!ICON_RE.test(String(b.icon)) || String(b.icon).length > 40) return json({ error: "Unknown icon." }, 400); icon = b.icon; }
+        }
+        const [q] = await sql`update hopper.projects set ink = ${ink}, icon = ${icon} where id = ${p.id} returning id, ink, icon`;
+        return json({ project: q });
       }
       case "pin_project": {
         // Pin or unpin a project pill. Pinning again keeps the original place in the pinned order.

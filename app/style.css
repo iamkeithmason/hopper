@@ -25,7 +25,7 @@
   --clear-wordmark: calc(var(--space-10) + var(--lh-title) + var(--space-12)); /* phone: room under the pinned wordmark */
   --clear-bar-topics: calc(var(--clear-bar) + var(--space-8) + 2 * var(--space-2) + 2 * var(--space-8) + var(--lh-label));
   /* Topic cards above the bar: the bar's inner gap, the row's padding, a card and its two lines of text. */
-  --clear-bar-cards: calc(var(--clear-bar) + var(--space-8) + 2 * var(--space-4) + var(--size-tcard) + var(--space-4) + var(--lh-label) + var(--lh-caption) + var(--space-8));
+  --clear-bar-cards: calc(var(--clear-bar) + var(--space-8) + 2 * var(--space-6) + var(--size-tcard) + var(--space-4) + var(--lh-label) + var(--lh-caption) + var(--space-8));
   --size-tcard: 88px;
   --size-tcard-drop: 64px; /* section cards while a note is dragged onto one, on a phone */
   /* Radius: small parts (thumbnails, tinted labels), controls and panels, cards, sheets. Anything pill-shaped or
@@ -41,6 +41,12 @@
      paper its title is printed on. Dark ink on the paper passes AA; the cloths only carry a pattern, never text. */
   --cloth-0: #6e2a2a; --cloth-1: #2f4a3a; --cloth-2: #23344f; --cloth-3: #8a5d14; --cloth-4: #4b2d48; --cloth-5: #1f4d4f; --cloth-6: #8f4322; --cloth-7: #3d4246;
   --cover-paper: #efe9dc; --cover-ink: #1c1b19; --cover-mid: #575653;
+  /* Project inks (8 Dec 2026): the 16 Risograph inks a project's icon is printed in (screen matches, not official
+     values; blue and orange are Hopper's own). Only shapes take an ink, never text: the outline over it carries contrast. */
+  --riso-blue: #0078bf; --riso-orange: #ff6c2f; --riso-green: #00a95c; --riso-teal: #00838a; --riso-federal-blue: #3d5588;
+  --riso-burgundy: #914e72; --riso-purple: #765ba7; --riso-bright-red: #f15060; --riso-sunflower: #ffb511; --riso-flat-gold: #bb8b41;
+  --riso-hunter-green: #407060; --riso-brick: #a75154; --riso-aqua: #5ec8e5; --riso-fluorescent-pink: #ff48b0;
+  --riso-medium-blue: #3255a4; --riso-marine-red: #d2515e;
   --danger: #c4462f; --stage: #161514; --scrim: rgba(0,0,0,.4); --scrim-ink: rgba(20,19,17,.7); --on-scrim: #fff;
   /* Motion (design guardrails): press feedback. See the press rules after the base styles. */
   /* Type (design guardrails, 26 Nov 2026): six sizes on a 1.125 step from the 15px body, each paired with its line
@@ -789,7 +795,9 @@ button.chip { font: inherit; color: inherit; }
 .project-head { padding: var(--space-8) 0 var(--space-16); }
 .project-head h2 { margin: 0; font-family: var(--font-display); font-variation-settings: "opsz" 72; font-weight: 600; font-size: var(--fs-display); line-height: var(--lh-display); }
 .project-head p { margin: var(--space-2) 0 var(--space-16); font-size: var(--fs-label); line-height: var(--lh-label); max-width: 720px; }
-.tshelf { display: flex; gap: var(--space-16); overflow-x: auto; scrollbar-width: none; padding: var(--space-4); margin: calc(-1 * var(--space-4)); }
+/* Room round the cards for the chosen card's ring (4px) and a card growing under a dragged note, so the scroller
+   never clips them (Keith, 8 Dec); the negative margin keeps the cards on the page's edge. */
+.tshelf { display: flex; gap: var(--space-16); overflow-x: auto; scrollbar-width: none; padding: var(--space-8); margin: calc(-1 * var(--space-8)); scroll-padding-inline: var(--space-8); }
 .tshelf::-webkit-scrollbar { display: none; }
 .tcard { flex: none; width: 112px; text-align: left; color: inherit; }
 .tcard .tc { width: 112px; height: 112px; border-radius: var(--radius-md); overflow: hidden; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: var(--space-2); background: var(--line); }
@@ -810,7 +818,7 @@ button.chip { font: inherit; color: inherit; }
   .boards-head h2 { display: none; }
   .bgrid { grid-template-columns: 1fr 1fr; gap: var(--space-16) var(--gutter); }
   /* Topic cards above the bar replace the topic chips; the feed clears them. */
-  .lb-topics.cards { gap: var(--space-10); padding: var(--space-4) var(--space-2); }
+  .lb-topics.cards { gap: var(--space-10); padding: var(--space-6); margin-inline: calc(-1 * var(--space-6)); scroll-padding-inline: var(--space-6); } /* room for the chosen card's ring at the scroller's edge */
   .lb-topics.cards .tcard, .lb-topics.cards .tcard .tc { width: var(--size-tcard); }
   .lb-topics.cards .tcard .tc { height: var(--size-tcard); box-shadow: var(--shadow-low); }
   .lb-topics.cards .tcard.on .tc { box-shadow: var(--ring-on); }
@@ -944,3 +952,34 @@ body.sorting-drag .toast { visibility: hidden; }
   .hstat { order: 9; width: 100%; }
   .hstat .hs-more { display: none; }
 }
+
+/* Project inks and icons (8 Dec 2026, "A · Overprint"): two plates, like a riso pull. The icon's light shape prints in
+   the project's ink and its outline in the text's own colour, knocked a touch out of register. Icons take the size of
+   the text beside them. */
+.pi { width: 1em; height: 1em; flex: none; overflow: visible; vertical-align: -0.125em; }
+.pi .pf { fill: var(--pc); }
+.pi .pl { fill: currentColor; transform: translate(7px, 5px); }
+.chip .pi, .pills button .pi { margin-right: var(--space-2); }
+.pills button:has(.pi) { display: inline-flex; align-items: center; gap: var(--space-4); }
+.ns-row .pi { width: 1em; height: 1em; }
+.ns-name .t-icon { margin-left: var(--space-4); }
+#lb-where .pi { margin-right: var(--space-6); }
+/* A project with nothing to show yet: its icon large on a halftone of its ink. */
+.bcover.ink-cover { display: grid; place-items: center; background-color: var(--card);
+  background-image: radial-gradient(color-mix(in srgb, var(--pc) 55%, transparent) 1px, transparent 1.5px); background-size: var(--space-6) var(--space-6); }
+.pi.big { width: 40%; height: auto; aspect-ratio: 1; color: var(--ink); }
+.ph-look { display: inline-grid; place-items: center; font-size: var(--fs-display); line-height: var(--lh-display); padding: 0; background: none; border: 0; color: var(--ink); cursor: pointer; }
+@media (hover: hover) { .ph-look:hover .pi { scale: 1.08; } }
+.look-sheet .lk-top { display: flex; align-items: center; gap: var(--space-16); margin: var(--space-4) 0 var(--space-16); }
+.look-sheet .lk-big { display: inline-grid; place-items: center; width: 64px; height: 64px; }
+.look-sheet .lk-big .pi.big { width: 100%; }
+.look-sheet .lk-name { font-family: var(--font-display); font-size: var(--fs-title); line-height: var(--lh-title); font-weight: 600; }
+.look-sheet .lk-label { margin: var(--space-12) 0 var(--space-6); font-family: var(--font-slug); font-size: var(--fs-caption); line-height: var(--lh-caption); text-transform: uppercase; letter-spacing: var(--caps); color: var(--soft); }
+.lk-inks { display: flex; flex-wrap: wrap; gap: var(--space-8); }
+.lk-ink { width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--radius-full); background-color: var(--pc); box-shadow: var(--ring); cursor: pointer; }
+.lk-ink[aria-checked="true"] { box-shadow: var(--ring-on); }
+.look-sheet #lk-q { width: 100%; border-radius: var(--radius-full); padding: var(--space-10) var(--space-16); background: var(--card); margin-bottom: var(--space-8); }
+.lk-icons { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: var(--space-4); max-height: 264px; overflow-y: auto; padding: var(--space-4); }
+.lk-icon { display: grid; place-items: center; aspect-ratio: 1; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink); font-size: var(--fs-title); line-height: var(--lh-title); cursor: pointer; }
+.lk-icon.on { background: var(--chip); box-shadow: var(--ring-on); }
+@media (hover: hover) { .lk-icon:hover { background: var(--chip); } }

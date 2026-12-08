@@ -34,6 +34,27 @@ function inlineIcon(name, label) {
   if (label) { s.setAttribute("role", "img"); s.setAttribute("aria-label", label); } else s.setAttribute("aria-hidden", "true");
   return s;
 }
+// Project inks and icons (8 Dec 2026, Keith picked "A · Overprint"): each project prints a Phosphor duotone icon
+// (app/icons/ph, MIT) in one of 16 Risograph inks, two plates like a riso pull: the icon's light shape in the
+// project's ink, its outline in the page's ink a touch out of register. hopper-api picks both when a project is made;
+// one not picked yet takes an ink from its name (the same rule as the server) and a plain stack.
+const INKS = [["blue", "Blue"], ["orange", "Orange"], ["green", "Green"], ["teal", "Teal"], ["federal-blue", "Federal blue"],
+  ["burgundy", "Burgundy"], ["purple", "Purple"], ["bright-red", "Bright red"], ["sunflower", "Sunflower"], ["flat-gold", "Flat gold"],
+  ["hunter-green", "Hunter green"], ["brick", "Brick"], ["aqua", "Aqua"], ["fluorescent-pink", "Fluorescent pink"],
+  ["medium-blue", "Medium blue"], ["marine-red", "Marine red"]];
+const nameHash = (s) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
+const inkOf = (p) => p?.ink || INKS[nameHash(p?.name || "") % INKS.length][0];
+const iconOf = (p) => p?.icon || "stack";
+function projIcon(p, cls) {
+  const NS = "http://www.w3.org/2000/svg", s = document.createElementNS(NS, "svg");
+  s.setAttribute("viewBox", "0 0 256 256"); s.setAttribute("class", cls ? `pi ${cls}` : "pi"); s.setAttribute("aria-hidden", "true");
+  s.style.setProperty("--pc", `var(--riso-${inkOf(p)})`);
+  for (const [id, c] of [["f", "pf"], ["l", "pl"]]) {
+    const u = document.createElementNS(NS, "use"); u.setAttribute("href", `/icons/ph/${iconOf(p)}.svg#${id}`); u.setAttribute("class", c); s.append(u);
+  }
+  return s;
+}
+const projectNamed = (name) => state.projects.find((p) => p.name === name);
 const fmtDate = (d) => new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 const fmtTime = (d) => new Date(d).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 // A toast can carry one action button (the "Add note" after a share); it then stays up longer, and a tap on the
@@ -241,7 +262,7 @@ function renderPills() {
       title: p.pinned ? "Long-press or right-click to unpin" : "Long-press or right-click to pin",
       // A long-press that pinned the project doesn't also open it.
       onclick: () => { if (b.held || justPinned()) { b.held = false; return; } track("pill", { project_id: p.id }); pickProject(p.id); } },
-      p.pinned ? icon("pinned") : null, p.name);
+      p.pinned ? icon("pinned") : null, projIcon(p), p.name);
     holdToPin(b, p);
     return b;
   };
@@ -337,11 +358,17 @@ function boardFor(p) {
   const b = el("button", { type: "button", class: "board", "data-project": p.id ?? "all",
     title: p.id ? (p.pinned ? "Long-press or right-click to unpin" : "Long-press or right-click to pin") : null,
     onclick: () => { if (b.held || justPinned()) { b.held = false; return; } track("board", { project_id: p.id ?? null }); pickProject(p.id ?? null); } },
-    boardCover(p.cover, p.name),
-    el("span", { class: "b-name" }, p.pinned ? icon("pinned") : null, p.name),
+    p.id && !(p.cover || []).length ? inkCover(p) : boardCover(p.cover, p.name),
+    el("span", { class: "b-name" }, p.pinned ? icon("pinned") : null, p.id ? projIcon(p) : null, p.name),
     el("span", { class: "b-meta" }, [plural(p.notes || 0, "note"), p.topics && (p.sections || p.topics < p.notes) ? plural(p.topics, p.sections ? "section" : "topic") : null].filter(Boolean).join(" · ")));
   if (p.id) holdToPin(b, p);
   return b;
+}
+// A project with nothing to show yet: its icon large on a halftone of its ink.
+function inkCover(p) {
+  const c = el("div", { class: "bcover solo ink-cover", "aria-hidden": "true" }, projIcon(p, "big"));
+  c.style.setProperty("--pc", `var(--riso-${inkOf(p)})`);
+  return c;
 }
 function renderBoards() {
   // All notes is the Notes side of the Projects | Notes switch rather than a board (Keith: phone 7 Dec, computers 8 Dec).
@@ -456,6 +483,79 @@ $("pd-form").addEventListener("submit", async (e) => {
     toast(`Deleted ${p?.name ?? "the project"}${binned ? `; ${plural(binned, "note")} moved to the Bin` : ""}`);
   } catch (err) { toast(err.message); } finally { $("pd-go").disabled = false; }
 });
+// Ink and icon (8 Dec 2026): from the icon by a project's name on a computer, or the phone's navigation sheet. A pick
+// saves at once; Let Hopper choose asks Claude Haiku again, from the project's name and description.
+const LOOK_START = ("castle-turret pen-nib mountains identification-card sword graduation-cap archive compass newspaper scroll tray "
+  + "briefcase book-open books house map-trifold pencil-simple-line tree leaf flower-lotus feather anchor lighthouse campfire crown "
+  + "dice-five music-notes camera film-strip puzzle-piece church bird fish key hourglass globe-hemisphere-west sun moon-stars star "
+  + "flask palette plant boat tent coffee hammer paint-brush stamp printer lightbulb heart rocket shield users-three").split(" ");
+let iconIndex = null;
+async function loadIconIndex() {
+  if (!iconIndex) iconIndex = fetch("/icons/ph/index.json").then((r) => r.json()).catch(() => { iconIndex = null; return []; });
+  return iconIndex;
+}
+function openLook() {
+  const p = state.projects.find((x) => x.id === state.project);
+  if (!p) return;
+  state.looking = p.id;
+  $("lk-q").value = "";
+  renderLook();
+  $("look-sheet").hidden = false;
+  loadIconIndex();
+}
+function renderLook() {
+  const p = state.projects.find((x) => x.id === state.looking);
+  if (!p) return;
+  $("lk-name").textContent = p.name;
+  $("lk-big").replaceChildren(projIcon(p, "big"));
+  $("lk-inks").replaceChildren(...INKS.map(([key, label]) => {
+    const b = el("button", { type: "button", class: "lk-ink", role: "radio", "aria-checked": String(inkOf(p) === key), "aria-label": label, title: label,
+      onclick: () => setLook({ ink: key }) });
+    b.style.setProperty("--pc", `var(--riso-${key})`);
+    return b;
+  }));
+  renderLookIcons();
+}
+async function renderLookIcons() {
+  const p = state.projects.find((x) => x.id === state.looking);
+  if (!p) return;
+  const q = $("lk-q").value.trim().toLowerCase();
+  let names = LOOK_START;
+  if (q) {
+    const terms = q.split(/\s+/);
+    names = (await loadIconIndex()).filter(([, words]) => terms.every((t) => words.includes(t))).map(([n]) => n).slice(0, 96);
+    if ($("lk-q").value.trim().toLowerCase() !== q) return; // a newer search has drawn already
+  }
+  if (!names.includes(iconOf(p)) && !q) names = [iconOf(p), ...names];
+  $("lk-icons").replaceChildren(...names.map((name) => el("button", { type: "button", class: iconOf(p) === name ? "lk-icon on" : "lk-icon",
+    "aria-label": name.replace(/-/g, " "), title: name.replace(/-/g, " "), "aria-pressed": String(iconOf(p) === name), onclick: () => setLook({ icon: name }) },
+    projIcon({ ink: inkOf(p), icon: name }))));
+  $("lk-none").hidden = names.length > 0;
+}
+async function setLook(change) {
+  const p = state.projects.find((x) => x.id === state.looking);
+  if (!p) return;
+  const was = { ink: p.ink, icon: p.icon };
+  if (!change.auto) { Object.assign(p, { ink: inkOf(p), icon: iconOf(p) }, change); redrawLook(); }
+  if (change.auto) $("lk-auto").disabled = true;
+  try {
+    const { project } = await api({ action: "style_project", project_id: p.id, ...change });
+    Object.assign(p, { ink: project.ink, icon: project.icon });
+    redrawLook();
+  } catch (e) { Object.assign(p, was); redrawLook(); toast(e.message); }
+  finally { $("lk-auto").disabled = false; }
+}
+function redrawLook() {
+  if (!$("look-sheet").hidden) renderLook();
+  renderPills();
+  if (state.project) renderTopicCards();
+  if (state.boards && !$("boards").hidden) renderBoards();
+  redrawChips();
+}
+$("ph-look").addEventListener("click", openLook);
+$("lk-q").addEventListener("input", renderLookIcons);
+$("lk-auto").addEventListener("click", () => setLook({ auto: true }));
+
 function topicCards(onpick) {
   const p = state.projects.find((x) => x.id === state.project);
   const t = (name, label, meta, cover, section) => {
@@ -516,6 +616,8 @@ $("sec-delete").addEventListener("click", async () => {
 function renderTopicCards() {
   const p = state.projects.find((x) => x.id === state.project);
   $("ph-name").textContent = p?.name ?? "";
+  $("ph-look").replaceChildren(...(p ? [projIcon(p)] : []));
+  $("ph-look").hidden = !p;
   $("ph-desc").textContent = [p?.description, p ? [plural(p.notes || 0, "note"), state.topics.length ? plural(state.topics.length, state.sectioned ? "section" : "topic") : null].filter(Boolean).join(" · ") : null].filter(Boolean).join(" · ");
   $("topic-cards").replaceChildren(...(p ? topicCards() : []));
   $("topic-cards").hidden = !p;
@@ -1130,7 +1232,7 @@ function chipsFor(n) {
     const confirmable = unsure || (t.kind === "project" && t.added_by === "rule" && !t.confirmed);
     const why = editing ? (t.near ? `Filed near “${t.near}”` : unsure ? "The AI isn't sure about this one" : "") : `Show everything tagged ${t.name}`;
     const chip = el(editing ? "span" : "button", { class: `chip ${unsure ? "unsure" : ""}`, title: why },
-      el("span", { class: "k" }, t.kind), t.name, unsure ? "?" : "",
+      el("span", { class: "k" }, t.kind), t.kind === "project" && projectNamed(t.name) ? projIcon(projectNamed(t.name)) : null, t.name, unsure ? "?" : "",
       editing && t.near ? el("span", { class: "near" }, `near ${t.near}`) : null,
       editing && confirmable ? el("span", { class: "ok", title: "Confirm", onclick: (e) => { e.stopPropagation(); tagOp(t, "confirm"); } }, "✓") : null,
       editing ? el("span", { class: "x", title: "Remove", onclick: (e) => { e.stopPropagation(); tagOp(t, "remove"); } }, "✕") : null);
@@ -2527,8 +2629,10 @@ function renderBar() {
     row.scrollLeft = was;
   }
   const k = state.kind && state.kinds.find((x) => x.key === state.kind);
-  $("lb-where").textContent = state.boards ? "Projects" : k ? k.name : state.stack ? coverTitle(state.stack.title) : state.bin ? "Bin" : state.archived ? "Archived"
+  const where = state.boards ? "Projects" : k ? k.name : state.stack ? coverTitle(state.stack.title) : state.bin ? "Bin" : state.archived ? "Archived"
     : (p ? p.name + (state.topic ? ` · ${state.topic}` : "") : "All notes") + (state.stacked && !state.q ? " · Stacked" : "");
+  const inProject = p && !state.boards && !k && !state.stack && !state.bin && !state.archived;
+  $("lb-where").replaceChildren(...[inProject ? projIcon(p) : null, where].filter(Boolean));
   $("lb-hint").textContent = state.q ? `· “${state.q}”` : state.boards ? "· Search…" : "· Search, projects…";
 }
 function openNav() { track("sheet"); $("ns-q").value = ""; renderNav(); $("nav-sheet").hidden = false; }
@@ -2538,7 +2642,7 @@ function renderNav() {
   const match = (s) => !fl || s.toLowerCase().includes(fl);
   const normal = !state.archived && !state.bin;
   const row = (label, ic, on, onclick, count) => el("button", { type: "button", class: on ? "ns-row on" : "ns-row", onclick },
-    icon(ic), el("span", { class: "ns-name" }, label), count != null ? el("span", { class: "ns-cnt" }, count.toLocaleString("en-GB")) : null);
+    typeof ic === "string" ? icon(ic) : ic, el("span", { class: "ns-name" }, label), count != null ? el("span", { class: "ns-cnt" }, count.toLocaleString("en-GB")) : null);
   const group = (label) => el("p", { class: "ns-grp" }, label);
   const leaveSearch = () => { state.q = ""; $("q").value = ""; };
   const kids = [];
@@ -2556,10 +2660,11 @@ function renderNav() {
     if (state.stacked !== on) setStacked(on); else if (away) { renderPills(); resetFeed(); }
   })));
   const projectRow = (p) => {
-    const b = row(p.name, p.pinned ? "pinned" : "folder", normal && state.project === p.id, () => {
+    const b = row(p.name, projIcon(p), normal && state.project === p.id, () => {
       if (b.held || justPinned()) { b.held = false; return; } // a long-press pinned it (HOP-13)
       track("sheet_pick", { project_id: p.id }); closeNav(); setView(null); pickProject(p.id);
     }, p.notes);
+    if (p.pinned) b.querySelector(".ns-name").append(inlineIcon("pinned", "pinned"));
     holdToPin(b, p);
     return b;
   };
@@ -2580,7 +2685,8 @@ function renderNav() {
   }
   if (!fl && normal && state.project) {
     const p = state.projects.find((x) => x.id === state.project);
-    if (p) kids.push(row(`Delete ${p.name}…`, "bin", false, () => { closeNav(); openDeleteProject(); }));
+    if (p) kids.push(row(`Delete ${p.name}…`, "bin", false, () => { closeNav(); openDeleteProject(); }),
+      row(`Ink and icon for ${p.name}…`, projIcon(p), false, () => { closeNav(); openLook(); }));
   }
   if (!fl && state.q) kids.push(row(`Clear search “${state.q}”`, "close", false, () => { closeNav(); leaveSearch(); resetFeed(); }));
   if (f) kids.push(el("button", { type: "submit", form: "ns-form", class: "ns-row go" }, icon("search"), el("span", { class: "ns-name" }, `Search notes for “${f}”`)));

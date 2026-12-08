@@ -92,7 +92,7 @@
     <div id="notes-head" class="boards-head notes-head" hidden><span id="notes-meta" class="muted"></span><span id="notes-stack" class="notes-stack"></span><span class="home-switch"></span></div>
     <!-- Inside a project (computer): its name and description, then its topics as cards. On a phone they sit above the bar. -->
     <section id="project-head" class="project-head" hidden>
-      <div class="ph-top"><h2 id="ph-name"></h2><button type="button" id="ph-more" class="icon-btn" aria-label="Project options" title="Delete project"><svg><use href="#i-more"/></svg></button></div>
+      <div class="ph-top"><button type="button" id="ph-look" class="ph-look" aria-label="Ink and icon" title="Ink and icon" hidden></button><h2 id="ph-name"></h2><button type="button" id="ph-more" class="icon-btn" aria-label="Project options" title="Delete project"><svg><use href="#i-more"/></svg></button></div>
       <p id="ph-desc" class="muted"></p>
       <nav id="topic-cards" class="tshelf" aria-label="Topics"></nav>
     </section>
@@ -170,6 +170,26 @@
       <button type="submit" class="primary" id="pd-go">Delete project</button>
     </div>
   </form>
+</section>
+
+<!-- A project's ink and icon (8 Dec 2026): picks save at once -->
+<section id="look-sheet" class="overlay" hidden>
+  <div class="sheet capture look-sheet" role="dialog" aria-modal="true" aria-labelledby="lk-head">
+    <div class="sheet-head"><h2 id="lk-head">Ink and icon</h2><button type="button" class="icon-btn close" data-close="look-sheet" aria-label="Close">✕</button></div>
+    <div class="capture">
+      <div class="lk-top"><span id="lk-big" class="lk-big"></span><b id="lk-name" class="lk-name"></b></div>
+      <p class="lk-label">Ink</p>
+      <div id="lk-inks" class="lk-inks" role="radiogroup" aria-label="Ink"></div>
+      <p class="lk-label">Icon</p>
+      <input id="lk-q" type="search" placeholder="Search 1,400 icons: book, ship, tower…" autocomplete="off" aria-label="Search icons">
+      <div id="lk-icons" class="lk-icons"></div>
+      <p id="lk-none" class="muted" hidden>No icon matches that. Try a broader word.</p>
+    </div>
+    <div class="actions">
+      <button type="button" id="lk-auto">Let Hopper choose</button>
+      <button type="button" class="primary" data-close="look-sheet">Done</button>
+    </div>
+  </div>
 </section>
 
 <!-- A project's own section: add, or (held) rename and delete -->

@@ -2,7 +2,7 @@
 profile page, and a project shows its topics as cards.
 
 Checks that the app opens on the boards with All notes first, that each cover is the project's newest three pictures
-(note titles in the spare places, the project's cloth colour when it has neither), that a board opens its project with
+(note titles in the spare places, the project's icon on a halftone of its ink when it has neither), that a board opens its project with
 the name, description and topic cards (a card filters by its topic), that the ‹ Projects pill and the back button return to the
 boards, and on a phone that the grid runs bottom-up (All notes by the thumb, ＋ New project just above the bar) and the
 topic cards sit above the bar with the feed clear of them. Runs the real app against a fake API in headless Chrome.
@@ -90,7 +90,7 @@ def main():
               and pg.locator('.board[data-project="e"] .bcover .cloth').count() == 2, "small places left over take the cloth colour, never a cramped title")
         check(pg.locator('.board[data-project="t"] .bcover > .tt:first-child').count() == 1 and "Trial ideas" in pg.inner_text('.board[data-project="t"] .bcover'),
               "a project with no pictures shows a recent note title in the large place")
-        check(pg.locator('.board[data-project="i"] .bcover.solo .cloth').count() == 1, "a project with neither shows its cloth colour")
+        check(pg.locator('.board[data-project="i"] .bcover.ink-cover .pi').count() == 1, "a project with neither shows its icon on its ink (8 Dec 2026)")
         check(pg.text_content(f"{lb} .b-meta") == "712 notes · 2 topics" and pg.text_content('.board[data-project="i"] .b-meta') == "23 notes",  # text, not the caps it is shown in
               "each board counts its notes and topics")
         check(pg.get_attribute("#boards .home-switch button:has-text('Projects')", "aria-pressed") == "true", "the Projects | Notes switch ends the boards' head row, on Projects")
