@@ -6,8 +6,8 @@
 @font-face { font-family: "IBM Plex Mono"; font-style: normal; font-weight: 400; font-display: swap; src: url("/fonts/IBMPlexMono-Regular.woff2") format("woff2"); }
 :root {
   --font-display: "Fraunces", Georgia, "Times New Roman", serif; --font-slug: "IBM Plex Mono", ui-monospace, Menlo, monospace;
-  /* --rule-ink draws a specimen's rules; --ink-orange is the brand orange dark enough to set small text in (AA). */
-  --rule-ink: #1c1b19; --ink-orange: #a83f18;
+  /* --ink-orange is the brand orange dark enough to set small text in (AA). */
+  --ink-orange: #a83f18;
   --bg: #f7f4ee; --card: #fff; --ink: #1c1b19; --line: #e4dfd5; --accent: #d6784a;
   --brand-blue: #0078bf; --brand-ink: #1f4f9a; --brand-orange: #ff6c2f; --on-brand-orange: #2b2b2b;
   --shadow: 0 1px 2px rgba(0,0,0,.05), 0 4px 14px rgba(0,0,0,.05);
@@ -63,7 +63,7 @@
 }
 @media (prefers-color-scheme: dark) {
   :root { --bg: #151413; --card: #1f1e1c; --ink: #f0ece4; --line: #343332; --shadow: none; --danger: #f08a74;
-    --brand-blue: #61b9e8; --brand-ink: #9bcdf3; --brand-orange: #ff824c; --accent: #ff824c; --rule-ink: #f0ece4; --ink-orange: #ff824c; }
+    --brand-blue: #61b9e8; --brand-ink: #9bcdf3; --brand-orange: #ff824c; --accent: #ff824c; --ink-orange: #ff824c; }
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--ink); }
@@ -115,13 +115,20 @@ header#top.hide { transform: translateY(-100%); }
 @media (prefers-reduced-motion: no-preference) { header#top { transition: transform var(--dur-state) var(--ease-out); } }
 .bar { display: flex; gap: var(--space-6); align-items: center; }
 #search-form { flex: 1; }
-/* Computers: search at a reading width with + beside it, and the menu at the far end (8 Dec 2026, tighter layout). */
-@media (min-width: 700px) { #search-form { flex: 0 1 560px; } #menu-btn { margin-left: auto; } }
 /* Wide screens: search sits at a comfortable width and widens while you use it. */
 #q { border-radius: var(--radius-full); padding: var(--space-10) var(--space-16); background: var(--card); }
 .icon-btn { width: 40px; height: 40px; border-radius: var(--radius-full); font-size: var(--fs-title); line-height: var(--lh-title); color: var(--mid); flex: none; }
 #new-btn { background: var(--brand-orange); color: var(--on-brand-orange); }
-@media (hover: hover) and (pointer: fine) { .icon-btn:hover { background: var(--chip); } }
+@media (hover: hover) and (pointer: fine) {
+  .icon-btn:hover { background: var(--chip); }
+  /* Every main control answers the pointer (jury, 8 Dec 2026): + grows a little, the wordmark dims, pills and
+     switches darken their text. */
+  #new-btn:hover { scale: 1.06; }
+  .wm-home:hover { opacity: .75; }
+  .chip-btn:hover { background: var(--chip); }
+  .seg button:not(.on):not([aria-pressed="true"]):hover { color: var(--ink); }
+}
+@media (prefers-reduced-motion: no-preference) { .wm-home { transition: opacity var(--dur-state) var(--ease-out); } .chip-btn, .seg button { transition: scale var(--dur-press) var(--ease-out), background-color var(--dur-state) var(--ease-out), color var(--dur-state) var(--ease-out); } }
 .pills { display: flex; gap: var(--space-16); overflow-x: auto; scrollbar-width: none; padding: var(--space-10) var(--space-4) var(--space-4); white-space: nowrap; }
 .pills::-webkit-scrollbar { display: none; }
 .pills button { padding: var(--space-4) 0; color: var(--mid); font-weight: 500; border-bottom: 2px solid transparent; }
@@ -297,7 +304,7 @@ button.chip { font: inherit; color: inherit; }
 .chips.editing .near { display: inline; }
 .chip.add { background: none; border: 1.5px dashed var(--faint); color: var(--soft); }
 /* The why-saved line is the note's pull quote, between two rules (Specimen, 8 Dec 2026). */
-.why-line { font-family: var(--font-display); font-style: italic; font-size: var(--fs-reading); line-height: var(--lh-reading); color: var(--ink); border-top: 1px solid var(--rule-ink); border-bottom: 1px solid var(--rule-ink); padding: var(--space-8) 0; margin: var(--space-8) 0 var(--space-12); }
+.why-line { font-family: var(--font-display); font-style: italic; font-size: var(--fs-reading); line-height: var(--lh-reading); color: var(--ink); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: var(--space-8) 0; margin: var(--space-8) 0 var(--space-12); }
 /* Design notes on reference images (HOP-20). */
 .design-notes { margin: var(--space-16) 0 var(--space-8); padding-top: var(--space-14); border-top: 1px solid var(--line); }
 .design-notes h3 { margin: 0 0 var(--space-6); }
@@ -813,8 +820,8 @@ button.chip { font: inherit; color: inherit; }
 .kinds .boards-head h3 { margin: 0; font-family: var(--font-display); font-style: italic; font-weight: 400; font-size: var(--fs-title); line-height: var(--lh-title); }
 /* Hopper's boards take the projects' columns, so their row ends where the grid above ends (8 Dec 2026). */
 .kgrid { gap: var(--space-16) var(--gutter); }
-/* A specimen's double rule under each section head, its slug line in mono capitals. */
-#boards > .boards-head, .kinds .boards-head, .notes-head:not([hidden]) { border-bottom: 3px double var(--rule-ink); padding-bottom: var(--space-8); }
+/* A hairline under each section head (Keith, 8 Dec: the double rule was too heavy, in dark mode most), its slug line in mono capitals. */
+#boards > .boards-head, .kinds .boards-head, .notes-head:not([hidden]) { border-bottom: 1px solid var(--line); padding-bottom: var(--space-8); }
 .boards-head .muted, #notes-meta { font-family: var(--font-slug); font-size: var(--fs-caption); line-height: var(--lh-caption); text-transform: uppercase; letter-spacing: var(--caps); }
 /* Projects | Notes (7 Dec 2026; on computers too from 8 Dec, Keith): ends the boards' head row, and heads every note. */
 .home-switch { display: inline-flex; margin-left: auto; flex: none; }
@@ -835,6 +842,9 @@ button.chip { font: inherit; color: inherit; }
   #boards-new { display: none; }
   .notes-head:not([hidden]) { margin: var(--space-16) 0 0; }
   #boards > .boards-head { align-items: center; }
+  /* The switch keeps to the right edge (Keith, 8 Dec), and the line beside it gives way with an ellipsis. */
+  .boards-head .home-switch, .boards-head .chip-btn + .home-switch { margin-left: auto; }
+  #boards-meta, #notes-meta { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .home-switch .seg button { padding: var(--space-6) var(--space-14); background: none; }
   .home-switch .seg button[aria-pressed="true"] { background: var(--card); box-shadow: var(--shadow-low); }
   /* the + sheet */

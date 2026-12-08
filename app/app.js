@@ -1889,6 +1889,10 @@ async function openNote(id, push = true, from = null) {
     $("d-colours").hidden = true; $("d-menu").hidden = true;
     $("d-sheet").style.transform = ""; $("d-sheet").style.transition = ""; $("detail").style.backgroundColor = "";
     $("detail").hidden = false; document.body.style.overflow = "hidden"; feedClips();
+    // The open note is modal (jury, 8 Dec 2026): the page behind it takes no focus, and focus starts on Back.
+    if (!$("home").inert) { state.focusBack = document.activeElement; $("home").inert = true; }
+    const back = [$("detail-close"), $("d-back")].find((b) => b.offsetParent);
+    back?.focus({ preventScroll: true });
   };
   // The note's content waits for the expand to finish, so nothing swaps under the moving picture.
   const settled = from && canMorph() ? morph(false, cardParts(from), sheetParts, show).finished.catch(() => {}) : (show(), null);
@@ -1952,6 +1956,7 @@ async function closeDetail() {
   const hide = () => {
     $("detail").hidden = true; document.body.style.overflow = ""; state.note = null; feedClips();
     $("d-colours").hidden = true; $("d-menu").hidden = true;
+    $("home").inert = false; state.focusBack?.focus?.({ preventScroll: true }); state.focusBack = null;
   };
   // Back into the card it came from, if that card is on the board and in view. A sheet already pulled down
   // has left on its own, so it just closes.
