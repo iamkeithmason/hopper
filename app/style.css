@@ -763,9 +763,16 @@ button.chip { font: inherit; color: inherit; }
 .board { display: block; padding: 0; text-align: left; min-width: 0; color: inherit; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 .bcover { display: grid; grid-template-columns: 2fr 1fr; grid-template-rows: 1fr 1fr; gap: var(--space-2); aspect-ratio: 3 / 2; border-radius: var(--radius-card); overflow: hidden; background: var(--line); box-shadow: var(--ring); transition: box-shadow var(--dur-state) var(--ease-out); }
 #boards-grid .board[data-project="all"] .bcover .cloth { background: var(--brand-blue); }
+/* Hover (8 Dec 2026, Keith): the cover lifts off a plate of the project's own ink, a touch out of register, like a
+   misprinted riso pull; the icon swells a little. Smart boards have no ink and keep the plain lift. */
+@media (prefers-reduced-motion: no-preference) {
+  .board .bcover { transition: translate var(--dur-state) var(--ease-out), box-shadow var(--dur-state) var(--ease-out); }
+  .board .b-name .pi { transition: scale var(--dur-state) var(--ease-out); }
+}
 @media (hover: hover) and (pointer: fine) {
-  .board:hover .bcover { box-shadow: var(--ring), var(--shadow); }
-  .board:hover .b-name { color: var(--brand-ink); }
+  .board:hover .bcover { translate: calc(-1 * var(--space-4)) calc(-1 * var(--space-4)); box-shadow: var(--ring), 5px 5px 0 var(--pc); } /* --pc is set per board, so it can't live in a :root token */
+  .board:not([style]):hover .bcover { translate: none; box-shadow: var(--ring), var(--shadow); }
+  .board:hover .b-name .pi { scale: 1.12; }
 }
 .bcover.solo { grid-template-columns: 1fr; grid-template-rows: 1fr; }
 .bcover > * { min-width: 0; min-height: 0; }
@@ -776,20 +783,18 @@ button.chip { font: inherit; color: inherit; }
 .cloth { background: var(--k); }
 .cloth.cl-0 { --k: var(--cloth-0); } .cloth.cl-1 { --k: var(--cloth-1); } .cloth.cl-2 { --k: var(--cloth-2); } .cloth.cl-3 { --k: var(--cloth-3); }
 .cloth.cl-4 { --k: var(--cloth-4); } .cloth.cl-5 { --k: var(--cloth-5); } .cloth.cl-6 { --k: var(--cloth-6); } .cloth.cl-7 { --k: var(--cloth-7); }
-.board .b-name { display: flex; align-items: center; gap: var(--space-4); margin: var(--space-6) 0 0; font-family: var(--font-display); font-variation-settings: "opsz" 24; font-size: var(--fs-reading); line-height: var(--lh-reading); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.board .b-name { display: block; margin: var(--space-6) 0 0; font-family: var(--font-display); font-variation-settings: "opsz" 24; font-size: var(--fs-reading); line-height: var(--lh-reading); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .board .b-name svg { width: 1em; height: 1em; fill: currentColor; flex: none; }
 .board .b-meta { display: block; font-family: var(--font-slug); font-size: var(--fs-caption); line-height: var(--lh-caption); text-transform: uppercase; letter-spacing: var(--caps); font-variant-numeric: tabular-nums; color: var(--mid); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* Computers: a board's name and count share one line, the count on the right (8 Dec 2026, tighter layout). */
-@media (min-width: 700px) {
-  .board { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-8); align-items: baseline; }
-  .board .bcover { grid-column: 1 / -1; }
-}
+/* A board's name has its own line and its counts sit under it (Keith, 8 Dec 2026: names were cut off beside them). */
+.board .b-name .pi, .board .b-name > svg { margin-right: var(--space-6); vertical-align: -0.125em; }
+.board .b-meta { margin-top: var(--space-2); }
 /* Catalogue numbers: each project board is an entry in a specimen, No. 01, 02... (computers; a phone's grid runs
    bottom-up, where the numbers would read backwards). */
 @media (min-width: 700px) {
   #boards-grid { counter-reset: board; }
   #boards-grid .board { counter-increment: board; }
-  #boards-grid .board .b-name::before { content: counter(board, decimal-leading-zero); font-family: var(--font-slug); font-variation-settings: normal; font-size: var(--fs-caption); line-height: var(--lh-caption); font-weight: 400; color: var(--ink-orange); margin-right: var(--space-4); }
+  #boards-grid .board .b-meta::before { content: counter(board, decimal-leading-zero) "  ·  "; white-space: pre; color: var(--ink-orange); }
 }
 /* Inside a project (computer) */
 .project-head { padding: var(--space-8) 0 var(--space-16); }
@@ -927,6 +932,12 @@ body.sorting-drag .toast { visibility: hidden; }
   font-size: var(--fs-caption); line-height: var(--lh-caption); color: var(--cover-mid); }
 .hstat[hidden] { display: none; }
 .hstat b { font-weight: 600; color: var(--ink); }
+/* Wide screens: the bar and its words side by side in the head row (Keith, 8 Dec 2026). */
+@media (min-width: 1000px) {
+  .boards-head .hstat { flex: 1 1 auto; flex-direction: row; align-items: center; gap: var(--space-12); max-width: 720px; }
+  .boards-head .hstat .hs-bar { flex: 1 1 160px; min-width: 120px; }
+  .boards-head .hstat .hs-text { flex: 0 1 auto; }
+}
 .hs-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hs-bar { display: block; height: var(--space-6); border-radius: var(--radius-full); background: var(--line); overflow: hidden; }
 .hs-bar i { display: block; height: 100%; border-radius: var(--radius-full); background: var(--brand-orange); animation: hs-breathe var(--dur-shimmer) ease-in-out infinite; }
@@ -983,3 +994,15 @@ body.sorting-drag .toast { visibility: hidden; }
 .lk-icon { display: grid; place-items: center; aspect-ratio: 1; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink); font-size: var(--fs-title); line-height: var(--lh-title); cursor: pointer; }
 .lk-icon.on { background: var(--chip); box-shadow: var(--ring-on); }
 @media (hover: hover) { .lk-icon:hover { background: var(--chip); } }
+
+/* Riso plates (8 Dec 2026, Keith picked B): where a project has no pictures, its title is set on paper and the spare
+   places are pulled in the project's ink, breaking into a halftone with a little grain. */
+#boards-grid .board[style] .bcover .tt { background: var(--cover-paper); color: var(--cover-ink); font-family: var(--font-display);
+  font-variation-settings: "opsz" 36; font-weight: 600; font-size: var(--fs-title); line-height: var(--lh-title); padding: var(--space-16); }
+#boards-grid .board[style] .bcover .cloth { position: relative; background: var(--pc); }
+#boards-grid .board[style] .bcover .cloth::after { content: ""; position: absolute; inset: 0;
+  background: radial-gradient(var(--cover-paper) 1.4px, transparent 1.8px) 0 0 / 7px 7px;
+  -webkit-mask: linear-gradient(160deg, #000, transparent 75%); mask: linear-gradient(160deg, #000, transparent 75%); }
+#boards-grid .board[style] .bcover .cloth + .cloth::after { -webkit-mask: linear-gradient(-20deg, #000, transparent 70%); mask: linear-gradient(-20deg, #000, transparent 70%); }
+#boards-grid .board[style] .bcover .cloth::before { content: ""; position: absolute; inset: 0; opacity: .35; mix-blend-mode: multiply;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence baseFrequency='.9' numOctaves='2'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .6 0'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)'/%3E%3C/svg%3E"); }
