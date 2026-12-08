@@ -176,6 +176,59 @@ async function loadProjects() {
   if (state.boards === null) state.boards = projects.length > 0;
   renderPills();
   if (state.boards && !$("boards").hidden) renderBoards();
+  loadStatus();
+}
+
+// ---------- Through the hopper (8 Dec 2026, Keith) ----------
+// While Hopper's background sweeps have work waiting, the boards home shows a progress bar for the slowest step
+// ("Hopper has read 475 of 1,003 pictures · about 4 days to go"); it goes when nothing waits. A note shows its
+// checkpoints only while one of its own steps still waits (Keith: finished notes stay clean).
+const waitText = (h) => h < 1 ? "under an hour" : h < 36 ? `about ${plural(Math.round(h), "hour")}` : `about ${plural(Math.round(h / 24), "day")}`;
+// Each step's line: the words before the count, and the thing counted (the count and thing go in bold).
+const STATUS_TEXT = {
+  filed: ["Hopper has filed", "notes"], searchable: ["Hopper has made searchable", "notes"],
+  words: ["Hopper has read the words in", "pictures"], design: ["Hopper has read", "pictures"],
+  book: ["Hopper has read", "book pages"], motion: ["Hopper has read the motion in", "clips"],
+};
+let statusAt = 0;
+async function loadStatus() {
+  if (Date.now() - statusAt < 60000) return renderStatus();
+  statusAt = Date.now();
+  try { state.status = await api({ action: "status" }); } catch { state.status = null; }
+  renderStatus();
+}
+function renderStatus() {
+  const box = $("hstat");
+  const waiting = (state.status?.steps || []).filter((s) => s.waiting > 0).sort((a, b) => b.hours - a.hours);
+  box.hidden = !waiting.length;
+  if (!waiting.length) { box.replaceChildren(); return; }
+  const s = waiting[0], n = (x) => Number(x).toLocaleString("en-GB");
+  const pct = s.total ? Math.max(2, Math.round((100 * s.done) / s.total)) : 0;
+  const [lead, thing] = STATUS_TEXT[s.key] || ["Hopper has done", "items"];
+  box.title = waiting.map((w) => `${w.label}: ${n(w.waiting)} waiting, ${waitText(w.hours)}`).join("\n");
+  box.replaceChildren(
+    el("span", { class: "hs-bar", role: "progressbar", "aria-label": s.label,
+      "aria-valuemin": "0", "aria-valuemax": String(s.total), "aria-valuenow": String(s.done) }, el("i", { style: `width: ${pct}%` })),
+    el("span", { class: "hs-text" }, `${lead} `, el("b", {}, `${n(s.done)} of ${n(s.total)} ${thing}`),
+      ` · ${waitText(s.hours)} to go`, waiting.length > 1 ? el("span", { class: "hs-more" }, ` · ${plural(waiting.length - 1, "other step")} waiting`) : null),
+  );
+}
+function throughSteps(n) {
+  const steps = n.through || [];
+  if (!steps.length || steps.every((s) => s.done)) return null;
+  const projects = (n.tags || []).filter((t) => t.kind === "project").map((t) => t.name);
+  const section = (n.sections || []).find((x) => x.filed)?.name;
+  const sub = (s) => !s.done ? waitText(s.hours)
+    : s.key === "saved" ? fmtDate(s.at).replace(/ \d{4}$/, "")
+    : s.key === "filed" ? ([projects[0], section].filter(Boolean).join(" · ") || "no project")
+    : s.key === "searchable" ? "by meaning" : "read";
+  return el("section", { class: "thru", "aria-label": "Through the hopper" },
+    el("h3", { class: "thru-lab" }, "Through the hopper"),
+    el("ol", { class: "steps", style: `--steps: ${steps.length}` }, steps.map((s) =>
+      el("li", { class: `step ${s.done ? "done" : "wait"}` },
+        el("span", { class: "c", "aria-hidden": "true" }, s.done ? icon("check") : null),
+        el("span", { class: "t" }, s.label),
+        el("span", { class: "s" }, sub(s))))));
 }
 
 // HOP-13: long-press a project pill (right-click on a computer) to pin it. Pinned pills come first, in the order they
@@ -339,7 +392,7 @@ function showBoards(on) {
   $("home").classList.toggle("on-boards", on);
   $("project-head").hidden = on || !(state.project || state.kind) || state.archived || state.bin || !!state.stack || !!state.q;
   $("home").classList.toggle("in-project", !$("project-head").hidden);
-  if (on) renderBoards();
+  if (on) { renderBoards(); loadStatus(); }
   renderHomeSwitch(on);
 }
 // Phone (7 Dec 2026, Keith): Projects | Notes switches the home between the boards and every note, by the bar.
@@ -1889,6 +1942,10 @@ async function openNote(id, push = true, from = null) {
     $("d-colours").hidden = true; $("d-menu").hidden = true;
     $("d-sheet").style.transform = ""; $("d-sheet").style.transition = ""; $("detail").style.backgroundColor = "";
     $("detail").hidden = false; document.body.style.overflow = "hidden"; feedClips();
+    // The open note is modal (jury, 8 Dec 2026): the page behind it takes no focus, and focus starts on Back.
+    if (!$("home").inert) { state.focusBack = document.activeElement; $("home").inert = true; }
+    const back = [$("detail-close"), $("d-back")].find((b) => b.offsetParent);
+    back?.focus({ preventScroll: true });
   };
   // The note's content waits for the expand to finish, so nothing swaps under the moving picture.
   const settled = from && canMorph() ? morph(false, cardParts(from), sheetParts, show).finished.catch(() => {}) : (show(), null);
@@ -1937,6 +1994,7 @@ async function openNote(id, push = true, from = null) {
       ...capturedPages(n),
       otherImages(n),
       fromPage(n, !!lead || (spread && !!stageVideo(n))),
+      throughSteps(n),
       !spread && related?.length ? el("h3", {}, "Related in your Hopper") : null,
       !spread && related?.length ? el("div", { class: "related" }, related.map(card)) : null,
     ].filter(Boolean));
@@ -1952,6 +2010,7 @@ async function closeDetail() {
   const hide = () => {
     $("detail").hidden = true; document.body.style.overflow = ""; state.note = null; feedClips();
     $("d-colours").hidden = true; $("d-menu").hidden = true;
+    $("home").inert = false; state.focusBack?.focus?.({ preventScroll: true }); state.focusBack = null;
   };
   // Back into the card it came from, if that card is on the board and in view. A sheet already pulled down
   // has left on its own, so it just closes.
@@ -2386,7 +2445,18 @@ $("capture-form").addEventListener("paste", (e) => {
 $("capture-form").addEventListener("dragover", (e) => { if ([...e.dataTransfer.types].includes("Files")) { e.preventDefault(); $("capture-form").classList.add("dragging"); } });
 $("capture-form").addEventListener("dragleave", (e) => { if (!$("capture-form").contains(e.relatedTarget)) $("capture-form").classList.remove("dragging"); });
 $("capture-form").addEventListener("drop", (e) => { $("capture-form").classList.remove("dragging"); if (e.dataTransfer.files?.length) { e.preventDefault(); addCaptureImages(e.dataTransfer.files); } });
-$("new-btn").addEventListener("click", () => openCapture());
+// + on a computer opens a small menu under it, Note or Project, like the phone's + (Keith, 8 Dec 2026).
+function newMenu(open) {
+  const m = $("new-menu"), b = $("new-btn");
+  if (open) { const r = b.getBoundingClientRect(); m.style.right = `${Math.round(document.documentElement.clientWidth - r.right)}px`; m.style.top = `${Math.round(r.bottom + 8)}px`; $("menu").hidden = true; }
+  m.hidden = !open; b.setAttribute("aria-expanded", String(open));
+  if (open) $("nm-note").focus();
+}
+$("new-btn").addEventListener("click", (e) => { e.stopPropagation(); newMenu($("new-menu").hidden); });
+$("nm-note").addEventListener("click", () => { newMenu(false); openCapture(); });
+$("nm-project").addEventListener("click", () => { newMenu(false); openNewProject(); });
+addEventListener("click", (e) => { if (!$("new-menu").hidden && !e.target.closest("#new-menu")) newMenu(false); });
+addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("new-menu").hidden) { newMenu(false); $("new-btn").focus(); } });
 $("capture-cancel").addEventListener("click", closeCapture);
 $("capture").addEventListener("click", (e) => { if (e.target.id === "capture") closeCapture(); });
 $("capture-form").addEventListener("submit", async (e) => {

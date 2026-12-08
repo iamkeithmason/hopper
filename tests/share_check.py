@@ -107,6 +107,7 @@ def main():
 
             pg.click("#new-btn:visible, #lb-new:visible"); pg.wait_for_timeout(200)
             if pg.is_visible("#nw-note"): pg.click("#nw-note"); pg.wait_for_timeout(200)  # phone: + asks note or project
+            if pg.is_visible("#nm-note"): pg.click("#nm-note"); pg.wait_for_timeout(200)  # computer: so does its +
             check(pg.text_content("#capture-save") == "Save" and pg.is_visible("label:has(#c-file)"), f"{w}: the + sheet is back to normal afterwards")
             pg.click("#capture-cancel")
             check(not errors, f"{w}: no page errors {errors[:1]}")

@@ -64,9 +64,13 @@ def main():
         pg = b.new_page(viewport={"width": 1440, "height": 900})
         errors = []; pg.on("pageerror", lambda e: errors.append(str(e)))
         pg.goto(url); pg.wait_for_timeout(800)
-        # Hopper opens on the project boards, where ＋ New project heads the grid.
-        check(pg.is_visible("#boards-new"), "＋ New project sits at the top of the boards (on a computer; on a phone it is in +)")
-        pg.click("#boards-new"); pg.wait_for_timeout(200)
+        # + asks for a note or a project on a computer too (8 Dec 2026); the head row's ＋ New project has gone.
+        check(pg.is_hidden("#boards-new"), "no ＋ New project button in the boards' head row")
+        pg.click("#new-btn"); pg.wait_for_timeout(300)
+        check(pg.is_visible("#nm-note") and pg.is_visible("#nm-project"), "+ asks: a note or a project")
+        pg.keyboard.press("Escape"); pg.wait_for_timeout(250)
+        check(pg.is_hidden("#new-menu"), "Escape closes the + menu")
+        pg.click("#new-btn"); pg.wait_for_timeout(300); pg.click("#nm-project"); pg.wait_for_timeout(200)
         check(pg.is_visible("#new-project"), "the new-project sheet opens")
         pg.fill("#np-name", "Pottery"); pg.click("#np-go"); pg.wait_for_timeout(200)
         check(not calls(pg, "create_project"), "no description, no project: the description is required")

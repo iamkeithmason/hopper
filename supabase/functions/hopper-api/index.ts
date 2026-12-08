@@ -1073,6 +1073,83 @@ async function workFor(tx: any, b: { title: string; author?: string; year?: stri
   return { work_id: work.id, person_id: person?.id ?? null };
 }
 
+// ---------- Through the hopper (8 Dec 2026, Keith) ----------
+// What Hopper's background sweeps have done, overall (a progress bar on the boards home while anything waits) and for
+// one note (checkpoints at its foot while one of its steps waits). Every step already leaves its mark on a row, so the
+// counts come from those marks; nothing new is stored. Locked and binned notes are never counted: they never reach a
+// model. RATES are items an hour, from each sweep's cron schedule and batch size (hopper-*-sweep jobs):
+// tag 3 runs x 15 notes, words 6 x 6 pictures, design 3 x 2 pictures, book 6 x 1 note, motion 6 x 2 clips. The
+// sweeps take the newest first, so a note's wait counts only the waiting items saved after it.
+const RATES: Record<string, number> = { filed: 45, searchable: 45, words: 36, design: 6, book: 6, motion: 12 };
+const STEP_LABELS: Record<string, string> = { filed: "Filed", searchable: "Searchable", words: "Words", design: "Design read",
+  book: "Book pages", motion: "Motion" };
+// Which pictures each step reads (the sweeps' own conditions, see hopper.words_waiting() and hopper-design).
+const DESIGN_PIC = `(a.image_role is null or a.image_role = 'figure') and n.medium is distinct from 'book-page'`;
+const WORDS_PIC = `a.image_role is null and n.medium is distinct from 'book-page'`;
+const DESIGN_DONE = `a.design_read is not null`;
+const WORDS_DONE = `(a.text_read is not null or a.book_read is not null)`;
+const MOTION_DONE = `(coalesce(a.video_motion, '{}'::jsonb) ? 'read' or coalesce((a.video_motion->>'failed')::int, 0) >= 3)`;
+
+async function hopperStatus() {
+  const [n] = await sql`select count(*)::int as total, count(n.tagged_at)::int as filed, count(e.note_id)::int as searchable
+    from hopper.notes_for_ai n left join hopper.note_embeddings e on e.note_id = n.id`;
+  const [p] = await sql.unsafe(`select
+      count(*) filter (where ${DESIGN_PIC})::int as design_total, count(*) filter (where ${DESIGN_PIC} and ${DESIGN_DONE})::int as design,
+      count(*) filter (where ${WORDS_PIC})::int as words_total, count(*) filter (where ${WORDS_PIC} and ${WORDS_DONE})::int as words,
+      count(*) filter (where a.video_path is not null)::int as motion_total,
+      count(*) filter (where a.video_path is not null and ${MOTION_DONE})::int as motion
+    from hopper.attachments a join hopper.notes_for_ai n on n.id = a.note_id where a.storage_path is not null`);
+  const [bk] = await sql`select count(*)::int as total,
+      count(*) filter (where n.tagged_at is not null and n.id not in (select hopper.books_waiting()))::int as done
+    from hopper.notes_for_ai n where n.medium = 'book-page'`;
+  const step = (key: string, done: number, total: number, unit: string) => {
+    const waiting = Math.max(0, total - done);
+    return { key, label: STEP_LABELS[key], unit, done, total, waiting, hours: waiting ? waiting / RATES[key] : 0 };
+  };
+  const steps = [
+    step("filed", n.filed, n.total, "note"), step("searchable", n.searchable, n.total, "note"),
+    step("words", p.words, p.words_total, "picture"), step("design", p.design, p.design_total, "picture"),
+    step("book", bk.done, bk.total, "note"), step("motion", p.motion, p.motion_total, "clip"),
+  ];
+  return { steps, waiting: steps.some((s) => s.waiting > 0) };
+}
+
+// One note's checkpoints: Saved, then each step that applies to it, done or waiting (with its wait in hours).
+async function throughFor(n: any) {
+  const [m] = await sql.unsafe(`select
+      exists (select 1 from hopper.note_embeddings e where e.note_id = $1) as searchable,
+      (select count(*)::int from hopper.attachments a join hopper.notes n on n.id = a.note_id where a.note_id = $1 and a.storage_path is not null and ${DESIGN_PIC}) as design_total,
+      (select count(*)::int from hopper.attachments a join hopper.notes n on n.id = a.note_id where a.note_id = $1 and a.storage_path is not null and ${DESIGN_PIC} and ${DESIGN_DONE}) as design,
+      (select count(*)::int from hopper.attachments a join hopper.notes n on n.id = a.note_id where a.note_id = $1 and a.storage_path is not null and ${WORDS_PIC}) as words_total,
+      (select count(*)::int from hopper.attachments a join hopper.notes n on n.id = a.note_id where a.note_id = $1 and a.storage_path is not null and ${WORDS_PIC} and ${WORDS_DONE}) as words,
+      (select count(*)::int from hopper.attachments a where a.note_id = $1 and a.video_path is not null) as motion_total,
+      (select count(*)::int from hopper.attachments a where a.note_id = $1 and a.video_path is not null and ${MOTION_DONE}) as motion,
+      $1::uuid in (select hopper.books_waiting()) as book_waiting,
+      (select count(*)::int from hopper.attachments a join hopper.notes_for_ai n on n.id = a.note_id
+        where a.storage_path is not null and ${DESIGN_PIC} and not ${DESIGN_DONE} and n.created_at > $2) as design_ahead,
+      (select count(*)::int from hopper.attachments a join hopper.notes_for_ai n on n.id = a.note_id
+        where a.storage_path is not null and ${WORDS_PIC} and not ${WORDS_DONE} and n.created_at > $2) as words_ahead,
+      (select count(*)::int from hopper.notes_for_ai n where n.tagged_at is null and n.created_at > $2) as filed_ahead`, [n.id, n.created_at]);
+  const wait = (key: string, ahead: number, mine: number) => (ahead + mine) / RATES[key];
+  const steps: any[] = [{ key: "saved", label: "Saved", done: true, at: n.created_at }];
+  steps.push({ key: "filed", label: STEP_LABELS.filed, done: !!n.tagged_at, hours: n.tagged_at ? 0 : wait("filed", m.filed_ahead, 1) });
+  // Embedding follows filing, so a note waiting to be filed waits as long to be searchable.
+  steps.push({ key: "searchable", label: STEP_LABELS.searchable, done: m.searchable,
+    hours: m.searchable ? 0 : n.tagged_at ? 1 / RATES.searchable : wait("filed", m.filed_ahead, 1) });
+  if (n.medium === "book-page") {
+    const done = !!n.tagged_at && !m.book_waiting;
+    steps.push({ key: "book", label: STEP_LABELS.book, done, hours: done ? 0 : 1 / RATES.book });
+  } else {
+    if (m.words_total) steps.push({ key: "words", label: STEP_LABELS.words, done: m.words === m.words_total,
+      hours: m.words === m.words_total ? 0 : wait("words", m.words_ahead, m.words_total - m.words) });
+    if (m.design_total) steps.push({ key: "design", label: STEP_LABELS.design, done: m.design === m.design_total,
+      hours: m.design === m.design_total ? 0 : wait("design", m.design_ahead, m.design_total - m.design) });
+  }
+  if (m.motion_total) steps.push({ key: "motion", label: STEP_LABELS.motion, done: m.motion === m.motion_total,
+    hours: m.motion === m.motion_total ? 0 : (m.motion_total - m.motion) / RATES.motion });
+  return steps;
+}
+
 // What the note view shows about a note's book: null unless the note is (or was) book pages. status is "reading"
 // while hopper-book hasn't finished, then identified, ask, unknown, confirmed or not-pages. others: the other notes
 // from the same book (linked by hopper-book or Keith), oldest first, so pages saved apart read as one book.
@@ -1185,6 +1262,9 @@ Deno.serve(async (req: Request) => {
     const b = await req.json().catch(() => ({}));
 
     switch (b.action) {
+      // Through the hopper (8 Dec 2026): each background step's done and waiting counts, for the boards home's bar.
+      case "status":
+        return json(await hopperStatus());
       case "projects": {
         // Pinned projects first, in the order they were pinned (HOP-13); then by most recent note.
         const rows = await sql`
@@ -1565,6 +1645,8 @@ Deno.serve(async (req: Request) => {
               video: a.video_path ? { url: urls[a.video_path] ?? null, ms: a.video_ms ?? null, loops: !!a.video_loops } : null,
               swatches: swatchesOf(a.design_read) })),
             book: await bookFor(n),
+            // Through the hopper (8 Dec 2026): Saved, then each step that applies, done or waiting with its wait in hours.
+            through: n.deleted_at ? [] : await throughFor(n),
           },
           related: await cards(related),
         });
