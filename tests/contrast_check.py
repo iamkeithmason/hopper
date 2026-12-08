@@ -30,7 +30,10 @@ const cardOf = (k, kind) => ({ id: uid(k, kind), created_at: new Date(Date.UTC(2
 const FEED = COLOURS_T.flatMap((_, k) => [cardOf(k, 0), cardOf(k, 1), cardOf(k, 2)]);
 window.fetch = async (url, o) => {
   const b = JSON.parse(o.body); let r = {};
-  if (b.action === "projects") r = { projects: [{ id: "p1", name: "Essays", notes: 3, last_activity: "2026-11-18" }] };
+  // Through the hopper: a step still waiting, so the boards' progress words are audited too (Keith, 8 Dec 2026: grey on dark).
+  if (b.action === "status") r = { waiting: true, steps: [{ key: "design", label: "Design read", unit: "picture", done: 682, total: 1003, waiting: 321, hours: 50 },
+    { key: "book", label: "Book pages", unit: "page", done: 3, total: 4, waiting: 1, hours: 2 }] };
+  else if (b.action === "projects") r = { projects: [{ id: "p1", name: "Essays", notes: 3, last_activity: "2026-11-18" }] };
   else if (b.action === "feed") r = { notes: b.pinned || b.before ? [] : FEED };
   else if (b.action === "note") {
     const k = Number(b.id.slice(-12));
