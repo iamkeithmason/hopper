@@ -811,7 +811,9 @@ function holdBottom(fn) {
 // batch loaded or an image arrived, so cards jumped between columns while scrolling.) data-seq keeps the
 // newest-first order, so a resize that changes the column count can lay the cards out again.
 // Full width: as many ~230px columns as fit (2 at least, on phones).
-const colCount = () => Math.max(2, Math.floor((document.documentElement.clientWidth - 16) / 230));
+// Columns at least about 320px wide (Keith, 7 Dec 2026: seven on his laptop was too many; MyMind shows about four,
+// Pinterest and Keep six): five on a 1680px laptop, four at 1440, two on a phone.
+const colCount = () => Math.max(2, Math.floor((document.documentElement.clientWidth - 16) / 320));
 function layout(box, cards = []) {
   const n = colCount();
   box.dataset.cols = n; box.seq = 0; box.gen = (box.gen || 0) + 1;
@@ -822,13 +824,14 @@ function place(box, cards) {
   if (!box.children.length) layout(box);
   const cols = [...box.children];
   const h = cols.map((c) => c.offsetHeight);
+  const gap = parseFloat(getComputedStyle(box).columnGap) || 12; // cards sit a gutter apart, as the columns do
   for (const c of cards) {
     const i = h.indexOf(Math.min(...h));
     c.dataset.seq = box.seq++;
     cols[i].append(c);
     // sizeImages has usually reserved each image's space already; one it couldn't size counts as square.
     const img = c.querySelector(".c-media img");
-    h[i] += c.offsetHeight + (img && !img.style.aspectRatio && !img.complete ? c.offsetWidth : 0) + 10;
+    h[i] += c.offsetHeight + (img && !img.style.aspectRatio && !img.complete ? c.offsetWidth : 0) + gap;
   }
 }
 // Wait briefly for each image's size (its header arrives long before the image) and reserve the space with
