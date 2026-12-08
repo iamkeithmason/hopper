@@ -24,6 +24,12 @@ import { measure, imageSize } from "./palette.ts";
 //
 // Default model Opus 5.5: in a side-by-side test (19 Nov) it read UI more usefully than Sonnet 5.5
 // and correctly marked a rulebook screenshot as not a reference. About $0.03 an image.
+// Moodboard pictures (8 Dec 2026): a picture saved only for illustration (medium 'image', borrow exactly
+// ['illustration'], e.g. the Lurûn and Arehal Pinterest boards) is read with Haiku 5.5 when no model is named: these
+// are kept for what is in them and their mood, not to borrow a layout, and Haiku costs a fraction of Opus. The read
+// has the same shape, so search, smart boards and Same look use it as before. Design references wait for Opus first:
+// the sweep reads them before moodboard pictures. A Haiku read can be redone with Opus by naming the model (redo).
+const MOOD_MODEL = "claude-haiku-5-5";
 //
 // Body (one of):
 //   { ids: [...], write?, redo?, model? }   up to 2 images on up to 10 notes, by note id
@@ -613,6 +619,7 @@ Deno.serve(async (req: Request) => {
     const pages = body.images_only === true || only ? [] : await pendingPages(ids, redo && body.pages === true, 1);
     const atts = pages.length ? [] : await sql`
       select a.id, a.note_id, a.storage_path, a.mime, n.why_saved,
+        (n.medium = 'image' and n.borrow = array['illustration']::text[]) as moodboard,
         a.image_role, a.rendered_width_at_1440, a.rendered_height_at_1440, a.caption_on_page,
         exists (select 1 from hopper.attachments s where s.note_id = a.note_id
                 and s.image_role in ('first-screen-1440', 'first-screen-390', 'full-page')) as has_pages
@@ -624,7 +631,7 @@ Deno.serve(async (req: Request) => {
         and (${redo}::boolean or a.design_read is null
              or (${stale}::boolean and (a.design_read->>'is_reference')::boolean
                  and coalesce((a.design_read->>'v')::int, 0) < ${READ_VERSION}))
-      order by n.created_at desc, a.id limit ${limit}`;
+      order by (n.medium = 'image' and n.borrow = array['illustration']::text[]), n.created_at desc, a.id limit ${limit}`;
 
     const vocab = await sql`select name, grp, description from hopper.aesthetics order by grp, name` as any[];
     const moves = await sql`select name, description from hopper.moves order by name` as any[];
@@ -642,9 +649,10 @@ Deno.serve(async (req: Request) => {
       results.push({ page: pg.url, note_id: pg.note_id, ...out });
     }
     for (const a of atts as any[]) {
-      const out: any = await readOne(a, model, key, ctx);
-      if (write && out.read) out.write = await saveRead(a, out, model);
-      results.push({ attachment_id: a.id, note_id: a.note_id, ...out });
+      const m = body.model ? model : a.moodboard ? MOOD_MODEL : model;
+      const out: any = await readOne(a, m, key, ctx);
+      if (write && out.read) out.write = await saveRead(a, out, m);
+      results.push({ attachment_id: a.id, note_id: a.note_id, model: m, ...out });
     }
     // Nothing single waiting: read one waiting set (the sweep's call, ids not given).
     if (!pages.length && !(atts as any[]).length && !ids && !only && write) {
