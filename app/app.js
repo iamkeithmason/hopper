@@ -194,7 +194,7 @@ function renderPills() {
   };
   nav.append(el("button", { onclick: () => goBoards() }, "‹ Projects"), pill("All", null), ...state.projects.map(projectPill), el("button", { onclick: openProjects }, "All projects →"),
     el("button", { onclick: openNewProject }, "+ New project"), el("span", { class: "pills-end" }, stackSwitch()));
-  renderBar();
+  renderBar(); renderHomeSwitch();
 }
 
 // The pills re-render (in a new order) once a pin is saved, so the tap that ends a long-press can land on a different
@@ -291,8 +291,8 @@ function boardFor(p) {
   return b;
 }
 function renderBoards() {
-  // On a phone All notes is the Notes side of the Projects | Notes switch rather than a board (Keith, 7 Dec 2026).
-  const boards = [...(flipped() ? [] : [{ name: "All notes", notes: state.all?.notes ?? 0, cover: state.all?.cover ?? [] }]), ...state.projects];
+  // All notes is the Notes side of the Projects | Notes switch rather than a board (Keith: phone 7 Dec, computers 8 Dec).
+  const boards = state.projects;
   const cells = boards.map(boardFor);
   // On a phone the grid runs bottom-up like the feed: rows of two, first row lowest, so All notes lands bottom left by
   // the thumb. An odd last row (now the top one) keeps its board on the left with a gap beside it.
@@ -348,6 +348,10 @@ const allNotes = () => !state.boards && !state.project && !state.kind && !state.
 function renderHomeSwitch(boards = !!state.boards) {
   const notes = allNotes();
   $("notes-head").hidden = !notes;
+  // On a computer every note reads like the phone (8 Dec 2026, Keith): this head row replaces the pill row, so Free |
+  // Stacked moves into it; the pills come back inside a project.
+  document.body.classList.toggle("all-notes", notes);
+  $("notes-stack").replaceChildren(notes ? stackSwitch() : "");
   $("notes-meta").textContent = state.all?.notes ? `${plural(state.all.notes, "note")} · newest first` : "Every note";
   const seg = (on) => el("span", { class: "seg", role: "group", "aria-label": "Show" },
     el("button", { type: "button", "aria-pressed": String(on === "projects"), onclick: () => on !== "projects" && goBoards() }, "Projects"),
@@ -814,6 +818,9 @@ function holdBottom(fn) {
 // Columns at least about 320px wide (Keith, 7 Dec 2026: seven on his laptop was too many; MyMind shows about four,
 // Pinterest and Keep six): five on a 1680px laptop, four at 1440, two on a phone.
 const colCount = () => Math.max(2, Math.floor((document.documentElement.clientWidth - 16) / 320));
+// The project boards use the same columns (8 Dec 2026, Keith: one grid for boards and notes).
+const setCols = () => document.documentElement.style.setProperty("--cols", colCount());
+setCols(); addEventListener("resize", setCols);
 function layout(box, cards = []) {
   const n = colCount();
   box.dataset.cols = n; box.seq = 0; box.gen = (box.gen || 0) + 1;
