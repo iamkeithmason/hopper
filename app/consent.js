@@ -48,7 +48,7 @@ async function start() {
   if (!authId) { say(el("p", {}, "This page needs a request from an app such as Claude. Start the connection from there.")); return; }
   const { data: { session } } = await sb.auth.getSession();
   if (!session) {
-    say(el("p", { class: "muted" }, "An app wants to connect to your Hopper."));
+    say(el("p", { class: "muted" }, "An app wants to connect to your Hopper and Hord."));
     $("c-signin").hidden = false;
     return;
   }
@@ -62,13 +62,15 @@ async function start() {
     $("c-title").textContent = `Connect ${name}`;
     const scopes = String(d.scope || "").split(" ").filter(Boolean).map((s) => SCOPE_WORDS[s] || s);
     say(
-      el("p", {}, `${name} wants to read your Hopper notes and design references.`),
+      // One sign-in serves both Hopper's and Hord's MCP servers (same Supabase project and owner), and claude.ai
+      // registers itself under one name for both, so this page can't tell which is asking: it describes both.
+      el("p", {}, `${name} wants to connect to your Hopper and Hord. Approving lets it use either.`),
       el("ul", { class: "consent-list" },
-        el("li", {}, "Search and read unlocked notes, links and saved images"),
-        el("li", {}, "Read the design notes on your references"),
+        el("li", {}, "Hopper: search and read unlocked notes, links, saved images and their design notes; save new references and file notes in projects"),
+        el("li", {}, "Hord: read, add and edit records, such as Parked actions"),
         scopes.length ? el("li", {}, `Also: ${scopes.join(", ")}`) : null,
       ),
-      el("p", { class: "muted" }, "Locked notes are never shared. It can't change or delete anything."),
+      el("p", { class: "muted" }, "Locked Hopper notes are never shared. Neither app lets it delete anything."),
       el("p", { class: "muted" }, `Signed in as ${d.user?.email ?? session.user.email}.`),
       el("div", { class: "consent-actions" },
         el("button", { type: "button", class: "primary", onclick: () => decide("approve") }, "Allow"),
