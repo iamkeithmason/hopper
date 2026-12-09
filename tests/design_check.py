@@ -244,7 +244,7 @@ def render(app_dir, extra_css=""):
                 else: pg.click("#pills button:has-text('New project')")
                 pg.wait_for_timeout(300); read("new project sheet")
                 pg.fill("#np-name", "Pottery"); pg.fill("#np-desc", "Glazes and kilns"); pg.click("#np-go"); pg.wait_for_timeout(400)
-                pg.locator("#np-list input").first.check(); read("new project suggestions")
+                read("new project opened")  # 9 Dec 2026: a new project opens straight away, on its Suggested list
                 if errors:
                     raise RuntimeError(f"page errors at {scheme} {W}px: {errors}")
                 ctx.close()

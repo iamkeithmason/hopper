@@ -1,7 +1,8 @@
 """New project from the app (HOP-84): "＋ New project" heads the boards home, "+ New project" ends the pill row and sits in the phone's navigation sheet.
 
-The sheet asks for a name and a one-line description (both required), creates the project, then lists the existing
-notes Hopper thinks belong; the ticked ones are filed through the tag action and the new project opens.
+The sheet asks for a name and a one-line description (both required), creates the project and opens it straight away.
+Since 9 Dec 2026 the notes Hopper thinks belong wait on the project's Suggested list as picture cards (Keith: a list of
+titles to tick can't be judged), so a new project with suggestions opens on that list and files nothing itself.
 Runs the real app against a fake API in headless Chrome, like pin_check.py.
 Run:  python3 tests/new_project_check.py   (needs: pip install playwright, and Chrome or Chromium)
 """
@@ -27,11 +28,14 @@ window.fetch = async (url, o) => {
   else if (b.action === "create_project") {
     if (PROJECTS.some((p) => p.name.toLowerCase() === b.name.toLowerCase())) return new Response(JSON.stringify({ error: "There's already a project called " + b.name + "." }), { status: 409 });
     const p = { id: "n", name: b.name, description: b.description };
-    PROJECTS.push({ id: "n", name: b.name, notes: 0, last_activity: null, pinned: false });
-    r = { project: p, suggestions: b.name === "Empty" ? [] : [{ id: "s1", title: "Kiln notes", summary: "Firing temperatures" }, { id: "s2", title: "Glaze test", summary: null }] };
+    const suggested = b.name === "Empty" ? 0 : 2;
+    PROJECTS.push({ id: "n" + PROJECTS.length, name: b.name, notes: 0, suggested, last_activity: null, pinned: false });
+    p.id = "n" + (PROJECTS.length - 1);
+    r = { project: p, suggestions: [], suggested };
   }
   else if (b.action === "tag") r = { ok: true };
-  else if (b.action === "feed") r = { notes: [] };
+  else if (b.action === "feed") r = b.suggested ? { notes: [{ id: "s1", title: "Kiln notes", excerpt: "Firing", format: "note", created_at: "2026-11-25T10:00:00Z", projects: [],
+      suggest_project: { project_id: b.project_id, name: "Pottery", near: null } }], suggested: 2 } : { notes: [] };
   else if (b.action === "topics") r = { topics: [] };
   return new Response(JSON.stringify(r), { status: 200 });
 };
@@ -77,22 +81,21 @@ def main():
         pg.fill("#np-desc", "Glazes, kilns and forms I want to try"); pg.click("#np-go"); pg.wait_for_timeout(400)
         made = calls(pg, "create_project")
         check(len(made) == 1 and made[0]["description"].startswith("Glazes"), "Create sends the name and description")
-        check(pg.locator("#np-list input[type=checkbox]").count() == 2, "two suggestions are listed")
-        check(pg.text_content("#np-go") == "Done", "nothing is ticked to start with")
-        pg.locator("#np-list input").first.check(); pg.wait_for_timeout(100)
-        check(pg.text_content("#np-go") == "Add 1 note", f"ticking one counts it ({pg.text_content('#np-go')})")
-        pg.click("#np-go"); pg.wait_for_timeout(500)
-        tags = calls(pg, "tag")
-        check(tags == [{"action": "tag", "id": "s1", "kind": "project", "op": "add", "name": "Pottery"}], f"the ticked note is filed in the new project ({tags})")
-        check(not pg.is_visible("#new-project"), "the sheet closes")
+        pg.wait_for_timeout(500)
+        check(not pg.is_visible("#new-project"), "the sheet closes straight after Create: no list of titles to tick")
+        check(not calls(pg, "tag"), "nothing is filed by creating a project")
         check(pg.evaluate("() => document.querySelector('#pills button.on')?.textContent.trim()") == "Pottery", "the new project opens")
+        feeds = [c for c in calls(pg, "feed") if not c.get("pinned")]
+        check(feeds and feeds[-1].get("suggested") is True, "it opens on its Suggested list")
+        check(pg.locator("#feed .c-sug").count() == 1 and "Suggested · 2" in pg.inner_text("#sort-head"), "suggestions show as cards with Add and ✕")
+        check("Hopper suggests 2 notes" in (pg.text_content("#toast") or ""), f"a toast says how many wait ({pg.text_content('#toast')!r})")
         pills = pg.evaluate("() => [...document.querySelectorAll('#pills > button')].map((b) => b.textContent.trim())")
         check(pills[-1] == "+ New project", f"+ New project ends the pill row of projects; only the Free / Stacked switch follows it ({pills})")
 
         pg.click("#pills button:has-text('New project')"); pg.wait_for_timeout(200)
         pg.fill("#np-name", "alpha"); pg.fill("#np-desc", "x"); pg.click("#np-go"); pg.wait_for_timeout(400)
         check("already a project" in (pg.text_content("#toast") or ""), "a clashing name says so")
-        check(pg.is_visible("#np-fields"), "and the form stays for another name")
+        check(pg.is_visible("#np-fields") and pg.is_visible("#new-project"), "and the form stays for another name")
         pg.fill("#np-name", "Empty"); pg.click("#np-go"); pg.wait_for_timeout(400)
         check(not pg.is_visible("#new-project") and "No existing notes" in (pg.text_content("#toast") or ""), "no suggestions: the sheet closes and says so")
 

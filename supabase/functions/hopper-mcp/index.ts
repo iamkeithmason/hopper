@@ -244,7 +244,7 @@ const TOOLS = [
   {
     name: "create_project",
     title: "Create a project",
-    description: "Make a new Hopper project, when Keith asks for one (e.g. a new interest his notes keep landing in the wrong project for). Give a short name and a one-line description of what belongs in it: Hopper's tagger reads the description when it files new notes. Returns the project and up to 12 existing notes that look like they belong, closest first. Show Keith those and file only the ones he agrees to, with set_note_projects (list the note's other projects too, or they are taken off). Creates the project only; it never files anything itself.",
+    description: "Make a new Hopper project, when Keith asks for one (e.g. a new interest his notes keep landing in the wrong project for). Give a short name and a one-line description of what belongs in it: Hopper's tagger reads the description when it files new notes. Returns the project and up to 12 existing notes that look like they belong, closest first; they also wait as suggestions on the project in the app. File only the ones Keith agrees to, with set_note_projects (list the note's other projects too, or they are taken off). Creates the project only; it never files anything itself.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1201,10 +1201,16 @@ async function createProject(a: any) {
   if (clash) return [text(`There is already a project called ${clash.name}.`)];
   const [p] = await sql`insert into hopper.projects (name, description) values (${name}, ${description}) returning id, name, description`;
   const suggestions = await suggestFor(p.id, `${name}. ${description}`);
+  // They also wait as suggestions on the project's Suggested list in the app (9 Dec 2026), where Keith adds or refuses
+  // each with its picture in view. Nothing is filed.
+  for (const n of suggestions) {
+    await sql`insert into hopper.note_projects (note_id, project_id, confidence, confirmed, added_by)
+              values (${n.id}, ${p.id}, 'medium', false, 'rule') on conflict do nothing`;
+  }
   return [text({
     project: p, suggestions,
     note: suggestions.length
-      ? "Ask Keith which of these belong, then file them with set_note_projects (keeping each note's other projects)."
+      ? "These wait as suggestions on the project in the Hopper app, where Keith can add them with their pictures in view. If he names some here, file them with set_note_projects (keeping each note's other projects)."
       : "No existing notes look close. New saves can be filed here from now on.",
   })];
 }
@@ -1536,7 +1542,7 @@ async function handle(msg: any) {
       return ok({
         protocolVersion: typeof params?.protocolVersion === "string" ? params.protocolVersion : PROTOCOL,
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: "hopper", title: "Hopper", version: "1.24.0" },
+        serverInfo: { name: "hopper", title: "Hopper", version: "1.25.0" },
         instructions: INSTRUCTIONS,
       });
     case "ping":

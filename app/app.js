@@ -828,16 +828,14 @@ function openProjects() {
 }
 
 // HOP-84: make a project from the app. The description is required: Hopper's filing reads it to decide what belongs.
-// Once it exists, Hopper offers the existing notes closest to it in meaning (never locked ones); Keith ticks the ones
-// to file there, and each is filed as his own choice, through the tag action.
+// Once it exists the project opens straight away (9 Dec 2026, Keith: Hopper is visual, so a list of titles to tick
+// can't be judged). The notes closest to it, by meaning and by look, wait on its Suggested list as picture cards,
+// each added or refused there.
 function openNewProject() {
   $("menu").hidden = true;
   closeOverlay("projects-sheet");
-  state.newProject = null;
-  $("np-head").textContent = "New project";
   $("np-name").value = ""; $("np-desc").value = "";
-  $("np-fields").hidden = false; $("np-picks").hidden = true;
-  $("np-cancel").textContent = "Cancel"; $("np-go").textContent = "Create"; $("np-go").disabled = false;
+  $("np-go").textContent = "Create"; $("np-go").disabled = false;
   $("new-project").hidden = false;
   $("np-name").focus();
 }
@@ -847,44 +845,16 @@ async function createProject() {
   if (!name || !description) { toast(name ? "Add a line on what belongs in it" : "Give it a name"); return; }
   $("np-go").disabled = true; $("np-go").textContent = "Creating…";
   try {
-    const { project, suggestions } = await api({ action: "create_project", name, description });
-    state.newProject = project;
+    const { project, suggested = 0 } = await api({ action: "create_project", name, description });
     await loadProjects();
-    if (!suggestions.length) { closeOverlay("new-project"); toast(`Made ${project.name}. No existing notes look close yet.`); pickProject(project.id); return; }
-    $("np-head").textContent = project.name;
-    $("np-fields").hidden = true; $("np-picks").hidden = false;
-    $("np-intro").textContent = `These ${suggestions.length === 1 ? "note looks" : `${suggestions.length} notes look`} like ${suggestions.length === 1 ? "it belongs" : "they belong"} here. Tick the ones to add.`;
-    $("np-list").replaceChildren(...suggestions.map((n) => el("label", {},
-      el("input", { type: "checkbox", value: n.id, onchange: countPicks }),
-      el("span", {}, el("b", {}, n.title), n.summary ? el("span", { class: "muted" }, n.summary) : null))).filter(Boolean));
-    $("np-cancel").textContent = "Skip";
-    countPicks();
-  } catch (e) { toast(e.message); $("np-go").textContent = "Create"; }
-  finally { $("np-go").disabled = false; }
+    closeOverlay("new-project");
+    setView(null); pickProject(project.id);
+    toast(suggested ? `Made ${project.name}. Hopper suggests ${plural(suggested, "note")}: add the ones that belong.` : `Made ${project.name}. No existing notes look close yet.`);
+  } catch (e) { toast(e.message); }
+  finally { $("np-go").disabled = false; $("np-go").textContent = "Create"; }
 }
 
-function countPicks() {
-  const n = $("np-list").querySelectorAll("input:checked").length;
-  $("np-go").textContent = n ? `Add ${n} note${n === 1 ? "" : "s"}` : "Done";
-}
-
-async function fileNewProjectPicks() {
-  const p = state.newProject;
-  const ids = [...$("np-list").querySelectorAll("input:checked")].map((i) => i.value);
-  $("np-go").disabled = true;
-  let filed = 0;
-  for (const id of ids) {
-    try { await api({ action: "tag", id, kind: "project", op: "add", name: p.name }); filed++; } catch { /* counted below */ }
-  }
-  closeOverlay("new-project");
-  if (ids.length) toast(filed === ids.length ? `Added ${filed} note${filed === 1 ? "" : "s"} to ${p.name}` : `Added ${filed} of ${ids.length}; try the rest from each note`);
-  await loadProjects();
-  setView(null); pickProject(p.id);
-}
-
-$("np-form").addEventListener("submit", (e) => { e.preventDefault(); if (state.newProject) fileNewProjectPicks(); else createProject(); });
-// Skipping the suggestions still opens the new project.
-$("np-cancel").addEventListener("click", () => { if (state.newProject) { setView(null); pickProject(state.newProject.id); } });
+$("np-form").addEventListener("submit", (e) => { e.preventDefault(); createProject(); });
 
 // Special views replace the feed: "archived" or "bin" (null for the normal feed).
 function setView(view) {
