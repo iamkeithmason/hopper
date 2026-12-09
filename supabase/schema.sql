@@ -42,7 +42,7 @@
 -- (odd minutes), and the notes_drop_looks_on_lock trigger.
 -- 20261209183000_hopper_book_lists: notes.book_list, works.cover_id and isbn, note_works added_by 'list',
 -- hopper.lists_waiting(), book_sweep reads one list after the pages, locking clears the list and its links.
--- 20261209203000_hopper_books_board: works.reading_status, status_at and not_book (the Books board).
+-- 20261209201900_hopper_books_board: works.reading_status, status_at and not_book (the Books board).
 --
 -- Extensions used (in schema extensions): vector, pg_net, pg_cron.
 -- Grants: every table and view here has access revoked from public, anon and authenticated.
