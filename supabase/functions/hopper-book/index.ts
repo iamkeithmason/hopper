@@ -502,7 +502,8 @@ Deno.serve(async (req: Request) => {
                        found: out.books.filter((b: any) => b.openlibrary_key).length, usage: out.usage,
                        ...(write ? { write: saved } : { list: out.books }) });
       }
-      const [{ waiting }] = await sql`select count(*)::int as waiting from hopper.lists_waiting()`;
+      // The count is only news: a failure here (the migration not yet run) must not lose the results.
+      const waiting = await sql`select count(*)::int as n from hopper.lists_waiting()`.then((r: any) => r[0].n, () => null);
       return json({ read: results.length, waiting, results });
     }
 
