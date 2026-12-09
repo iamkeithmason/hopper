@@ -1706,7 +1706,9 @@ Deno.serve(async (req: Request) => {
         const bin = { deleted_at: n.deleted_at ?? null, erases_at: erasesAt(n.deleted_at) };
         if (n.is_locked) return json({ note: { id: n.id, locked: true, title: n.title, created_at: n.created_at, user_locked: n.lock_source === "user",
           can_unlock: canUnlock(n), lock_reason: n.lock_source === "user" ? null : n.lock_reason, ...bin } });
-        const tags = await sql`
+        // Every query below is independent, so they run side by side (9 Dec 2026: a note took ~2 s to open, most of it
+        // waiting on these one after another and on the related query).
+        const tagsQ = sql`
           select 'project' as kind, p.name, np.confidence, np.confirmed, np.added_by,
                  (select coalesce(nullif(r.title, ''), left(r.summary, 60)) from hopper.notes r where r.id = np.reason_note_id and not r.is_locked and r.deleted_at is null) as near
             from hopper.note_projects np join hopper.projects p on p.id = np.project_id where np.note_id = ${n.id} and np.confirmed
@@ -1715,35 +1717,41 @@ Deno.serve(async (req: Request) => {
           union all select 'work', w.title, nw.confidence, null, null, null from hopper.note_works nw join hopper.works w on w.id = nw.work_id where nw.note_id = ${n.id}`;
         // Suggested projects (9 Dec 2026, Keith): a project holds only what he filed, himself or by asking Claude.
         // Where Hopper would have filed the note on its own, the closest guess comes back as one suggestion to add or refuse.
-        const [suggest] = await sql`
+        const suggestQ = sql`
           select p.id as project_id, p.name, np.confidence, np.added_by,
                  (select coalesce(nullif(r.title, ''), left(r.summary, 60)) from hopper.notes r where r.id = np.reason_note_id and not r.is_locked and r.deleted_at is null) as near
             from hopper.note_projects np join hopper.projects p on p.id = np.project_id
            where np.note_id = ${n.id} and not np.confirmed
            order by case np.confidence when 'high' then 0 when 'medium' then 1 else 2 end, np.added_by = 'ai' desc, p.name limit 1`;
         // Sections: the note's own, and every section of its projects to choose from.
-        const sections = await sql`
+        const sectionsQ = sql`
           select s.id, s.name, p.id as project_id, p.name as project,
                  ns.note_id is not null as filed, ns.confirmed, ns.added_by, ns.confidence
           from hopper.sections s join hopper.projects p on p.id = s.project_id
           join hopper.note_projects np on np.project_id = p.id and np.note_id = ${n.id} and np.confirmed
           left join hopper.note_sections ns on ns.section_id = s.id and ns.note_id = ${n.id}
           order by p.name, s.position nulls last, s.created_at, s.name`;
-        const links = await sql`select url, page_title, page_text, thumbnail_url, captured_on, page_height_px_at_1440, videos_on_page, layout_read,
+        const linksQ = sql`select url, page_title, page_text, thumbnail_url, captured_on, page_height_px_at_1440, videos_on_page, layout_read,
                                   kind, transcript_summary, (transcript is not null) as has_transcript, fetch_status
                                 from hopper.note_links where note_id = ${n.id} order by (layout_read is null), url`;
-        const atts = await sql`select id, storage_path, width, height, caption, design_read, image_role, source_page_url, position_from_top_px_at_1440,
+        const attsQ = sql`select id, storage_path, width, height, caption, design_read, image_role, source_page_url, position_from_top_px_at_1440,
                                  rendered_width_at_1440, caption_on_page, text_in_image, book_read, video_path, video_ms, video_loops
                                from hopper.attachments where note_id = ${n.id}
                                order by source_page_url nulls first, position_from_top_px_at_1440 nulls first,
                                  coalesce(original_file, storage_path), id`;
-        const urls = await signed(atts.flatMap((a: any) => [a.storage_path, a.video_path]));
-        const related = await sql`
-          select n.*, 1 - (e2.embedding <=> e1.embedding) as score
-          from hopper.note_embeddings e1 join hopper.note_embeddings e2 on e2.note_id <> e1.note_id
-          join hopper.note_cards n on n.id = e2.note_id
-          where e1.note_id = ${n.id} and not n.is_locked and n.deleted_at is null
-          order by e2.embedding <=> e1.embedding limit 8`;
+        // Related: the 24 nearest embeddings first (one vector, no join), then their cards. Joining note_cards before the
+        // sort made Postgres build every card in Hopper on each open (~770 ms; this is ~5 ms).
+        const relatedQ = sql`
+          with me as (select embedding from hopper.note_embeddings where note_id = ${n.id}),
+          near as (select e.note_id, e.embedding <=> (select embedding from me) as d from hopper.note_embeddings e
+                   where e.note_id <> ${n.id} and exists (select 1 from me) order by e.embedding <=> (select embedding from me) limit 24)
+          select n.*, 1 - near.d as score from near join hopper.note_cards n on n.id = near.note_id
+          where not n.is_locked and n.deleted_at is null order by near.d limit 8`;
+        const attsSigned = attsQ.then(async (atts: any[]) => ({ atts, urls: await signed(atts.flatMap((a: any) => [a.storage_path, a.video_path])) }));
+        const [tags, [suggest], sections, links, { atts, urls }, relatedCards, book, through] = await Promise.all([
+          tagsQ, suggestQ, sectionsQ, linksQ, attsSigned, relatedQ.then((r: any[]) => cards(r)), bookFor(n),
+          n.deleted_at ? [] : throughFor(n),
+        ]);
         return json({
           note: {
             id: n.id, locked: false, title: n.title, display_title: displayTitle(n.title, n.body, n.summary, n.format),
@@ -1772,11 +1780,11 @@ Deno.serve(async (req: Request) => {
               // A clip from a post: the image is its poster frame, and the clip plays in its place.
               video: a.video_path ? { url: urls[a.video_path] ?? null, ms: a.video_ms ?? null, loops: !!a.video_loops } : null,
               swatches: swatchesOf(a.design_read) })),
-            book: await bookFor(n),
+            book,
             // Through the hopper (8 Dec 2026): Saved, then each step that applies, done or waiting with its wait in hours.
-            through: n.deleted_at ? [] : await throughFor(n),
+            through,
           },
-          related: await cards(related),
+          related: relatedCards,
         });
       }
       case "same_look": {
