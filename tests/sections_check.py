@@ -4,7 +4,7 @@ which replace the AI's shared topics as its topic cards.
 Checks that a sectioned project shows its sections as cards (All sections first, then the ＋ Section card), that a
 section card filters the feed by its name, that ＋ Section adds one and a held (right-clicked) card renames or deletes
 it, that a project without sections still shows the AI's topics and offers "Make your own", that a note shows its
-sections as chips and the tag picker offers the rest of its project's sections, and on a phone that the cards (and
+sections as chips and Save to project offers its project's sections, and on a phone that the cards (and
 ＋ Section, even in a project with no topics) sit above the bar. Runs the real app against a fake API in headless Chrome.
 Run:  python3 tests/sections_check.py      (SECTIONS_SHOTS=dir to save screenshots)
 """
@@ -127,11 +127,13 @@ def main():
         chips = pg.eval_on_selector_all("#d-chips .chip .k", "(c) => c.map((x) => x.textContent)")
         check("section" in chips and "Tkarum" in pg.inner_text("#d-chips"), f"a note shows its section as a chip ({chips})")
         pg.click("#d-chips .chip.edit"); pg.wait_for_timeout(200)
-        pg.click("#d-chips .chip.add"); pg.wait_for_timeout(500)
-        opts = pg.inner_text("#tag-list")
-        check("sections" in opts.lower() and "Houses" in opts, f"the tag picker offers the project's other sections ({opts[:80]!r})")
-        pg.click("#tag-list button:has-text('Houses')"); pg.wait_for_timeout(500)
-        check({k: v for k, v in calls("tag")[-1].items() if k != "id"} == {"action": "tag", "kind": "section", "section_id": "s3", "op": "add"},
+        # Sections are picked in Save to project (9 Dec 2026): the project's tile, then its sections.
+        pg.click("#d-chips .chip.proj"); pg.wait_for_timeout(400)
+        pg.click("#filer-list .ftile.in:has-text('Lurûn')"); pg.wait_for_timeout(600)
+        opts = pg.inner_text("#filer-list")
+        check("2nd Age" in opts and pg.locator("#filer-list .ftile.in:has-text('Tkarum')").count() == 1, f"the project's sections are offered, its own marked In ({opts[:80]!r})")
+        pg.click("#filer-list .ftile:has-text('2nd Age')"); pg.wait_for_timeout(500)
+        check({k: v for k, v in calls("tag")[-1].items() if k != "id"} == {"action": "tag", "kind": "section", "section_id": "s1", "op": "add"},
               f"picking one files the note by the section's id ({calls('tag')[-1:]})")
         pg.click("#d-chips .chip:has-text('Tkarum') .x"); pg.wait_for_timeout(500)
         check(calls("tag")[-1].get("op") == "remove" and calls("tag")[-1].get("section_id") == "s2", "✕ takes the note out of a section")
