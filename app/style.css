@@ -369,6 +369,8 @@ button.chip { font: inherit; color: inherit; }
 .tag-list .group { font-size: var(--fs-caption); line-height: var(--lh-caption); text-transform: uppercase; font-weight: 600; letter-spacing: var(--caps); color: var(--soft); margin: var(--space-12) 0 var(--space-4); }
 .tag-list button { text-align: left; padding: var(--space-10) var(--space-6); border-radius: var(--radius-sm); }
 @media (hover: hover) and (pointer: fine) { .tag-list button:hover { background: var(--chip); } }
+/* A name no project has: make it here (9 Dec 2026). Dashed like + Tag, since it adds something new. */
+.tag-list button.create { border: 1.5px dashed var(--faint); font-weight: 600; margin-top: var(--space-12); }
 
 .section-label { font-size: var(--fs-caption); line-height: var(--lh-caption); text-transform: uppercase; letter-spacing: var(--caps); color: var(--soft); margin: var(--space-10) var(--space-4) var(--space-8); font-weight: 600; }
 .view-banner { display: flex; align-items: center; justify-content: space-between; padding: var(--space-6) var(--space-4) var(--space-10); font-weight: 600; }

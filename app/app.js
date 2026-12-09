@@ -834,7 +834,7 @@ function openProjects() {
 function openNewProject() {
   $("menu").hidden = true;
   closeOverlay("projects-sheet");
-  $("np-name").value = ""; $("np-desc").value = "";
+  $("np-name").value = ""; $("np-desc").value = ""; state.npFor = null;
   $("np-go").textContent = "Create"; $("np-go").disabled = false;
   $("new-project").hidden = false;
   $("np-name").focus();
@@ -847,7 +847,18 @@ async function createProject() {
   try {
     const { project, suggested = 0 } = await api({ action: "create_project", name, description });
     await loadProjects();
+    state.tagOptions = null;
     closeOverlay("new-project");
+    // Made from a note's picker: the note goes in, and Keith stays on the note.
+    const n = state.npFor && state.note?.id === state.npFor ? state.note : null;
+    state.npFor = null;
+    if (n) {
+      await api({ action: "tag", id: n.id, kind: "project", name: project.name, op: "add" });
+      n.tags = [...(n.tags || []), { kind: "project", name: project.name, confidence: "high", confirmed: true }];
+      redrawChips(); refreshCard(n.id, cardFromNote(n));
+      toast(`Made ${project.name} with this note in it`);
+      return;
+    }
     setView(null); pickProject(project.id);
     toast(suggested ? `Made ${project.name}. Hopper suggests ${plural(suggested, "note")}: add the ones that belong.` : `Made ${project.name}. No existing notes look close yet.`);
   } catch (e) { toast(e.message); }
@@ -953,7 +964,8 @@ function cardOnly(n) {
   const media = n.image ? el("div", { class: "c-media" },
     el("img", { src: n.image, alt: "", onerror: (e) => { e.target.closest(".card")?.classList.remove("has-media"); e.target.parentNode.replaceWith(hover); } }),
     feedClip(n), mediaMark(n.media), hover) : null;
-  const c = el("div", { class: `card ${n.format || ""} ${colourClass(n.color)}${media ? " has-media" : ""}`, "data-id": n.id, onclick: (e) => openNote(n.id, true, e.currentTarget) },
+  const c = el("div", { class: `card ${n.format || ""} ${colourClass(n.color)}${media ? " has-media" : ""}`, "data-id": n.id, onclick: (e) => openNote(n.id, true, e.currentTarget),
+    onpointerdown: () => loadAhead(n.id) },
     n.pinned ? (() => { const s = icon("pinned"); s.classList.add("pin-mark"); return s; })() : null,
     media, text, media ? null : hover, erase);
   // Hover lifts the card off a plate of its first project's ink, as the project boards do (Keith, 8 Dec 2026).
@@ -1350,6 +1362,21 @@ function renderTagList(q) {
     if (!items.length) continue;
     list.append(el("div", { class: "group" }, label), ...items.map((name) => el("button", { onclick: () => addTag(kind, name) }, name)));
   }
+  // A name no project has yet (9 Dec 2026, Keith: "Cheesecake Factory"): offer to make it, with this note in it.
+  const typed = q.replace(/\s+/g, " ").trim(), fold = (x) => x.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  if (typed && typed.length <= 40 && !state.tagOptions.projects.some((x) => fold(x) === fold(typed)))
+    list.append(el("button", { class: "create", onclick: () => newProjectFor(n, typed) }, `Create project \u201c${typed}\u201d`,
+      el("span", { class: "muted" }, " · with this note in it")));
+}
+// Clicking outside the picker (its scrim) or pressing Escape closes it (9 Dec 2026, Keith).
+$("tag-sheet").addEventListener("click", (e) => { if (e.target === e.currentTarget) closeOverlay("tag-sheet"); });
+addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("tag-sheet").hidden) { e.preventDefault(); closeOverlay("tag-sheet"); } });
+function newProjectFor(n, name) {
+  closeOverlay("tag-sheet");
+  openNewProject();
+  $("np-name").value = name;
+  state.npFor = n.id;
+  $("np-desc").focus();
 }
 $("tag-filter").addEventListener("input", () => renderTagList($("tag-filter").value));
 async function addSection(s) {
@@ -2085,6 +2112,20 @@ function keepLoaded(body, top) {
   }
 }
 
+// A note starts loading when a finger or button goes down on its card, not when the tap ends (9 Dec 2026, Keith:
+// notes took ~2 s to open). The open uses that load if it began in the last few seconds.
+const noteAhead = new Map();
+function loadAhead(id) {
+  const was = noteAhead.get(id);
+  if (was && Date.now() - was.at < 5000) return;
+  const p = api({ action: "note", id }); p.catch(() => {});
+  noteAhead.set(id, { p, at: Date.now() });
+}
+function noteLoad(id) {
+  const was = noteAhead.get(id); noteAhead.delete(id);
+  return was && Date.now() - was.at < 5000 ? was.p : api({ action: "note", id });
+}
+
 async function openNote(id, push = true, from = null) {
   if (push) { history.pushState({ note: id }, "", `/n/${id}`); track("note_open", { note_id: id }); } // HOP-63: a tap on a card
   // A card inside the note view (Related) opens in place; only a card on the board expands.
@@ -2107,7 +2148,7 @@ async function openNote(id, push = true, from = null) {
   // The note's content waits for the expand to finish, so nothing swaps under the moving picture.
   const settled = from && canMorph() ? morph(false, cardParts(from), sheetParts, show).finished.catch(() => {}) : (show(), null);
   try {
-    const [{ note: n, related }] = await Promise.all([api({ action: "note", id }), settled]);
+    const [{ note: n, related }] = await Promise.all([noteLoad(id), settled]);
     state.note = n; state.tagEdit = false; n.title0 = n.title || "";
     setEditorChrome(n);
     const binBar = n.deleted_at ? binBanner(n) : null;

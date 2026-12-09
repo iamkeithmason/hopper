@@ -138,20 +138,6 @@
   </div>
 </section>
 
-<!-- HOP-84: a new project, then the notes that look like they belong in it -->
-<section id="new-project" class="overlay" hidden>
-  <form id="np-form" class="sheet capture">
-    <div class="sheet-head"><h2 id="np-head">New project</h2><button type="button" class="icon-btn close" data-close="new-project" aria-label="Close">✕</button></div>
-    <div id="np-fields" class="capture">
-      <input id="np-name" class="quiet title" maxlength="40" placeholder="Name" autocomplete="off" required>
-      <textarea id="np-desc" class="quiet body" rows="2" maxlength="200" placeholder="What belongs here, in a line. Hopper suggests notes by it." required></textarea>
-    </div>
-    <div class="actions">
-      <button type="button" id="np-cancel" data-close="new-project">Cancel</button>
-      <button type="submit" class="primary" id="np-go">Create</button>
-    </div>
-  </form>
-</section>
 
 <!-- Delete a project: its notes stay unless Keith ticks the Bin -->
 <section id="project-sheet" class="overlay" hidden>
@@ -291,6 +277,22 @@
     <input id="tag-filter" class="quiet-input" type="search" placeholder="Filter projects and topics…" autocomplete="off">
     <div id="tag-list" class="tag-list"></div>
   </div>
+</section>
+
+<!-- New project comes after the note view and the tag picker, so a project made from a note's picker shows on top. -->
+<!-- HOP-84: a new project, then the notes that look like they belong in it -->
+<section id="new-project" class="overlay" hidden>
+  <form id="np-form" class="sheet capture">
+    <div class="sheet-head"><h2 id="np-head">New project</h2><button type="button" class="icon-btn close" data-close="new-project" aria-label="Close">✕</button></div>
+    <div id="np-fields" class="capture">
+      <input id="np-name" class="quiet title" maxlength="40" placeholder="Name" autocomplete="off" required>
+      <textarea id="np-desc" class="quiet body" rows="2" maxlength="200" placeholder="What belongs here, in a line. Hopper suggests notes by it." required></textarea>
+    </div>
+    <div class="actions">
+      <button type="button" id="np-cancel" data-close="new-project">Cancel</button>
+      <button type="submit" class="primary" id="np-go">Create</button>
+    </div>
+  </form>
 </section>
 
 <!-- Capture -->
