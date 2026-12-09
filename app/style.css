@@ -387,7 +387,6 @@ button.chip { font: inherit; color: inherit; }
   font-weight: 400; margin-top: 0; font-size: var(--fs-body); line-height: var(--lh-body); }
 .tag-list label input { accent-color: var(--ink); width: auto; flex: none; padding: 0; margin: var(--space-4) 0 0; }
 .tag-list label b { font-weight: 600; }
-#np-intro { margin: 0 0 var(--space-6); }
 .tag-list label .muted { display: block; font-weight: 400; font-size: var(--fs-label); line-height: var(--lh-label); }
 .lock-toggle { display: inline-flex; align-items: center; gap: var(--space-6); padding: var(--space-6) var(--space-12); border-radius: var(--radius-full); background: var(--chip); color: var(--mid); font-weight: 500 !important; font-size: var(--fs-label) !important; line-height: var(--lh-label) !important; cursor: pointer; margin: 0 !important; }
 .lock-toggle input { display: none; }

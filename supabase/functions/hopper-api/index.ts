@@ -415,6 +415,8 @@ const SEM_FLOOR = 0.82;
 // If the embedding call fails or is slow, search goes on without looks.
 const LOOK_FLOOR = 0.26;
 const LOOK_SCALE = 1.2;
+// A new project's suggestions (9 Dec 2026): at most this many, by meaning and by look together.
+const NEW_PROJECT_SUGGESTIONS = 40;
 async function lookVec(q: string): Promise<string | null> {
   try {
     const [cfg] = await sql`select (select value from hopper.settings where key = 'shot_url') as shot_url,
@@ -1394,20 +1396,37 @@ Deno.serve(async (req: Request) => {
           pickStyle(name, description, taken)]);
         await sql`update hopper.projects set ink = ${style.ink}, icon = ${style.icon} where id = ${p.id}`;
         Object.assign(p, { ink: style.ink, icon: style.icon });
-        const vec = await embed(`${name}. ${description}`);
+        // 9 Dec 2026 (Keith: "Hopper is visual, I can't judge these from titles"): the closest notes become the new
+        // project's suggestions, shown as picture cards on its Suggested list, which a new project opens on. Two ways in:
+        // close in meaning to the name and description (as before, not far behind the closest), and pictures that look
+        // like the name (CLIP, the same look match as search). Locked, binned and archived notes never appear.
+        const [vec, lv] = await Promise.all([embed(`${name}. ${description}`), lookVec(name)]);
         const rows = await sql`
           select n.id, n.title, n.summary, n.format, left(n.body, 300) as head,
             1 - (e.embedding <=> ${vec}::extensions.vector) as score
           from hopper.note_embeddings e join hopper.notes_for_ai n on n.id = e.note_id
           where not n.archived
-          order by e.embedding <=> ${vec}::extensions.vector limit 12`;
-        // Same rule as the MCP's create_project: close in meaning, and not far behind the closest.
+          order by e.embedding <=> ${vec}::extensions.vector limit ${NEW_PROJECT_SUGGESTIONS}`;
         const close = rows.filter((r: any) => r.score >= 0.8);
         const top = close[0]?.score ?? 0;
-        const suggestions = close.filter((r: any) => r.score >= top - 0.1).map((r: any) => ({
+        const byMeaning = close.filter((r: any) => r.score >= top - 0.1);
+        const byLook = lv ? await sql`
+          select v.note_id as id, max(-(v.embedding <#> ${lv}::extensions.vector)) as look
+          from hopper.look_vectors v join hopper.notes_for_ai n on n.id = v.note_id
+          where not n.archived and -(v.embedding <#> ${lv}::extensions.vector) >= ${LOOK_FLOOR}
+          group by v.note_id order by look desc limit ${NEW_PROJECT_SUGGESTIONS}` : [];
+        const picked = new Map<string, string>();
+        for (const r of byMeaning) picked.set(r.id, r.score >= 0.85 ? "high" : "medium");
+        for (const r of byLook) if (!picked.has(r.id)) picked.set(r.id, r.look >= LOOK_FLOOR + 0.03 ? "high" : "medium");
+        const ids = [...picked.keys()].slice(0, NEW_PROJECT_SUGGESTIONS);
+        for (const id of ids) {
+          await sql`insert into hopper.note_projects (note_id, project_id, confidence, confirmed, added_by)
+                    values (${id}, ${p.id}, ${picked.get(id)}, false, 'rule') on conflict do nothing`;
+        }
+        const suggestions = byMeaning.filter((r: any) => ids.includes(r.id)).map((r: any) => ({
           id: r.id, title: displayTitle(r.title, r.head, r.summary, r.format) ?? r.title ?? "Untitled", summary: r.summary ?? null,
         }));
-        return json({ project: p, suggestions });
+        return json({ project: p, suggestions, suggested: ids.length });
       }
       case "delete_project": {
         // Delete a project (7 Dec 2026). Its notes stay in Hopper, in All notes and any other project; its sections and
