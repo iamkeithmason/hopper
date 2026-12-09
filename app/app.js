@@ -1826,6 +1826,42 @@ function capturedPages(n) {
   }).filter(Boolean);
 }
 
+// ---------- book lists (9 Dec 2026) ----------
+// A note that lists books shows them as a shelf after Keith's own words: each book's cover (Open Library's, or a
+// Hopper cloth cover when there is none), title, author and year, a line when the book is Hopper's guess, and links
+// to find it: Open Library, a library (WorldCat) and a bookshop (Bookshop.org UK). An entry naming only an author
+// links to a search.
+const enc = encodeURIComponent;
+function bookListShelf(n) {
+  const books = n.book_list;
+  if (!Array.isArray(books) || !books.length || n.locked) return null;
+  return el("section", { class: "from-page book-list" },
+    el("div", { class: "divider" }, `Books on this list (${books.length})`),
+    el("ol", { class: "bl-shelf" }, books.map(bookListItem)));
+}
+function bookListItem(b) {
+  const what = b.title || b.author || b.as_written || "";
+  const q = enc([b.title, b.author].filter(Boolean).join(" "));
+  const ol = b.openlibrary_key ? `https://openlibrary.org${b.openlibrary_key}` : `https://openlibrary.org/search?q=${q}`;
+  const lib = b.isbn ? `https://search.worldcat.org/search?q=bn:${enc(b.isbn)}` : `https://search.worldcat.org/search?q=${q}`;
+  const shop = `https://uk.bookshop.org/search?keywords=${b.isbn ? enc(b.isbn) : q}`;
+  const cover = b.cover
+    ? el("img", { src: b.cover, alt: "", loading: "lazy", onerror: (e) => e.target.replaceWith(coverFor({ key: what, title: what })) })
+    : coverFor({ key: what, title: b.title || b.author || what });
+  const by = [b.author && b.title ? b.author : null, b.year].filter(Boolean).join(" · ");
+  const guess = b.confidence && b.confidence !== "high";
+  return el("li", { class: `bl-book${b.openlibrary_key ? "" : " unfound"}` },
+    el("a", { class: "bl-cover", href: ol, target: "_blank", rel: "noopener", "aria-label": `${what} on Open Library` }, cover),
+    el("p", { class: "bl-title" }, b.title ? el("cite", {}, b.title) : `${b.author} (no title given)`),
+    by ? el("p", { class: "bl-by" }, by) : null,
+    guess && b.note ? el("p", { class: "bl-guess" }, b.note) : null,
+    !b.openlibrary_key && b.title ? el("p", { class: "bl-guess" }, "Not found on Open Library; the links search for it.") : null,
+    el("p", { class: "bl-links" },
+      el("a", { href: ol, target: "_blank", rel: "noopener" }, "Open Library"), " · ",
+      el("a", { href: lib, target: "_blank", rel: "noopener" }, "Library"), " · ",
+      el("a", { href: shop, target: "_blank", rel: "noopener" }, "Bookshop")));
+}
+
 // ---------- book pages ----------
 // What hopper-book found: the book (or a question about it), then each page's words with the reader's highlights and
 // a Copy button, then other notes from the same book. A book Hopper is unsure of is asked, never stated.
@@ -2346,6 +2382,8 @@ async function openNote(id, push = true, from = null) {
       (!hasList || n.body) ? bodyBox : null,
       // Book pages: the book and each page's words, after Keith's own note.
       bookPages(n),
+      // Book lists: the books a list names, each with its cover and where to find it.
+      bookListShelf(n),
       // Captured pages after Keith's own note: each is long, and his title, tags and why-saved line come first.
       ...capturedPages(n),
       otherImages(n),
