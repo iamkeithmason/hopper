@@ -43,6 +43,8 @@
 -- 20261209183000_hopper_book_lists: notes.book_list, works.cover_id and isbn, note_works added_by 'list',
 -- hopper.lists_waiting(), book_sweep reads one list after the pages, locking clears the list and its links.
 -- 20261209201900_hopper_books_board: works.reading_status, status_at and not_book (the Books board).
+-- 20261209210000_hopper_book_blurbs: works.blurb, hopper.blurbs_waiting(), book_sweep writes six blurbs a run after
+-- pages and lists, locking a note clears the blurbs of the books it mentions.
 --
 -- Extensions used (in schema extensions): vector, pg_net, pg_cron.
 -- Grants: every table and view here has access revoked from public, anon and authenticated.
@@ -247,6 +249,7 @@ create table hopper.works (
   reading_status text check (reading_status in ('to', 'reading', 'read')), -- Keith's own, on the Books board
   status_at timestamptz,
   not_book boolean not null default false, -- "Not a book": off the Books board for good
+  blurb jsonb, -- { v, about, why, sure, doubt, notes, model, at }: hopper-book's two lines, from unlocked notes only
   constraint works_title_person_id_key unique (title, person_id)
 );
 
@@ -414,6 +417,7 @@ create or replace view hopper.notes_for_ai as
 
 -- Book pages waiting for hopper-book, and the sweep (bodies in 20261203180000_hopper_book_pages).
 -- function hopper.lists_waiting() returns setof uuid (book-list notes to read, 20261209183000);
+-- function hopper.blurbs_waiting() returns setof uuid (books with no blurb, or a changed count of notes, 20261209210000);
 -- function hopper.books_waiting() returns setof uuid; function hopper.book_sweep() returns bigint (off unless settings.auto_book = 'on')
 -- Other images waiting for their words to be read, and the sweep (bodies in 20261204120000_hopper_image_words).
 -- function hopper.words_waiting() returns setof uuid; function hopper.words_sweep() returns bigint (off unless settings.auto_words = 'on')

@@ -1970,6 +1970,20 @@ function openBook(b) {
   $("book-sheet").hidden = false;
   $("book-sheet").querySelector(".close").focus();
 }
+// Hopper's two lines on a book: what it is, and how it turns up in the notes. When Hopper isn't sure which book the
+// title means, it says so and offers the fix, instead of describing a guess.
+function bookBlurb(b) {
+  const x = b.blurb;
+  if (!x) return [];
+  return [
+    x.sure ? null : el("p", { class: "bs-doubt" }, "Hopper isn't sure this is the right book", x.doubt ? `: ${x.doubt} ` : ". ",
+      el("button", { type: "button", class: "linkish", onclick: () => renderBook(b, true) }, "Not this book")),
+    x.about ? el("h3", { class: "bs-h" }, "About") : null,
+    x.about ? el("p", { class: "bs-blurb" }, x.about) : null,
+    x.why ? el("h3", { class: "bs-h" }, "Why it's in your notes") : null,
+    x.why ? el("p", { class: "bs-blurb" }, x.why) : null,
+  ].filter(Boolean);
+}
 function renderBook(b, fixing = false) {
   $("bs-title").textContent = "Book";
   const by = [b.author, b.year].filter(Boolean).join(" · ");
@@ -1981,6 +1995,7 @@ function renderBook(b, fixing = false) {
   $("bs-body").replaceChildren(...[
     el("div", { class: "bs-top" }, el("span", { class: "bs-cover" }, bookCover(b)),
       el("div", {}, el("p", { class: "bs-name" }, b.title), by ? el("p", { class: "bs-by muted" }, by) : null, statusSeg(b, () => renderBook(b)))),
+    ...bookBlurb(b),
     el("h3", { class: "bs-h" }, b.notes.length === 1 ? "Mentioned in 1 note" : `Mentioned in ${b.notes.length} notes`),
     el("ul", { class: "bs-notes" }, ...b.notes.map((n) => el("li", {},
       n.locked ? el("span", { class: "muted" }, n.title)

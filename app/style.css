@@ -1154,6 +1154,8 @@ body.sorting-drag .toast { visibility: hidden; }
 .bs-name { margin: 0; font-family: var(--font-display); font-weight: 600; font-size: var(--fs-title); line-height: var(--lh-title); overflow-wrap: anywhere; }
 .bs-by { margin: var(--space-4) 0 var(--space-12); }
 .bs-h { margin: var(--space-20) 0 var(--space-6); font-family: var(--font-slug); font-size: var(--fs-caption); line-height: var(--lh-caption); font-weight: 400; color: var(--mid); }
+.bs-blurb { margin: 0; max-width: 60ch; }
+.bs-doubt { margin: var(--space-16) 0 0; padding: var(--space-8) var(--space-12); border: 1px solid var(--line); border-radius: var(--radius-md); font-size: var(--fs-label); line-height: var(--lh-label); }
 .bs-notes { margin: 0; padding-left: var(--space-20); }
 .bs-notes li { margin: var(--space-4) 0; }
 .book-sheet .linkish { font: inherit; color: var(--ink); text-decoration: underline; text-underline-offset: 2px; padding: 0; background: none; text-align: left; }
