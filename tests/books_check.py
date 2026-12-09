@@ -3,7 +3,8 @@ The boards home shows a Books board first under Sorted by Hopper; it opens the B
 phone's navigation sheet). Covers is the default: Open Library's cover or the book's cloth cover, a status tag, and
 how many notes mention it. Filters (All, Not marked, To read, Reading, Read) carry counts; sorting by title ignores a
 leading "The". List shows one row a book with its status buttons; the choice is kept after a reload. A book's sheet
-marks its status (sent as book_status, tapping the same one clears it), lists the notes that mention it (a tap opens
+shows Hopper's blurb (About, Why it's in your notes, and a doubt line with Not this book when Hopper isn't sure
+which book it is), marks its status (sent as book_status, tapping the same one clears it), lists the notes that mention it (a tap opens
 the note; a locked note is never a link), links to Open Library, a library and a bookshop, and offers Not this book
 (title and author, sent as book_fix) and Not a book (off the board, with Undo). Nothing widens the page.
 
@@ -21,12 +22,15 @@ N1 = "21111111-1111-4111-8111-111111111111"
 BOOKS = [
     {"id": "b1", "title": "The City in History", "author": "Lewis Mumford", "year": 1961, "openlibrary_key": "/works/OL1W", "isbn": "9780140137170",
      "cover": COVER, "status": "to", "pages": False, "last": "2024-07-30T17:00:00Z",
+     "blurb": {"about": "Mumford's history of the city from its ancient beginnings to the modern metropolis.",
+               "why": "It sits on your July 2024 reading list on urbanism.", "sure": True, "doubt": None},
      "notes": [{"id": N1, "title": "Reading list", "locked": False, "pages": False}, {"id": "x", "title": "Locked note", "locked": True, "pages": False}]},
     {"id": "b2", "title": "Beowulf", "author": "Seamus Heaney", "year": 2000, "openlibrary_key": None, "isbn": None, "cover": None,
      "status": None, "pages": False, "last": "2025-01-01T00:00:00Z",
      "notes": [{"id": N1, "title": "Reading list", "locked": False, "pages": False}] * 3},
     {"id": "b3", "title": "Twilight of the Godlings: The Shadowy Beginnings", "author": "Francis Young", "year": 2023, "openlibrary_key": None,
      "isbn": None, "cover": "https://127.0.0.1:1/missing.jpg", "status": "reading", "pages": True, "last": "2026-12-01T00:00:00Z",
+     "blurb": {"about": None, "why": "You saved two pages from it in December 2026.", "sure": False, "doubt": "There may be two books by this title."},
      "notes": [{"id": N1, "title": "Pages", "locked": False, "pages": True}]},
 ]
 for i in range(4, 19):
@@ -54,7 +58,7 @@ window.fetch = async (url, o) => {
   else if (b.action === "books") r = { books: JSON.parse(JSON.stringify(BOOKS)) };
   else if (b.action === "book_status") r = { ok: true, status: b.status };
   else if (b.action === "not_book") r = { ok: true };
-  else if (b.action === "book_fix") r = { ok: true, found: true, book: { ...BOOKS[1], title: b.title, author: b.author, year: 1991 } };
+  else if (b.action === "book_fix") r = { ok: true, found: true, book: { ...BOOKS[1], title: b.title, author: b.author, year: 1991, blurb: null } };
   else if (b.action === "note") r = { note: NOTE, related: [] };
   return new Response(JSON.stringify(r), { status: 200 });
 };
@@ -145,6 +149,9 @@ def main():
             body = pg.inner_text("#bs-body")
             check("Mentioned in 2 notes" in body and "Lewis Mumford · 1961" in body, f"{name}: sheet says who, when and how many notes")
             check(pg.locator("#bs-body .bs-notes li").nth(1).locator("button").count() == 0, f"{name}: a locked note is not a link")
+            check("About" in body and "ancient beginnings" in body and "Why it's in your notes" in body and "July 2024 reading list" in body,
+                  f"{name}: the sheet shows what the book is and why it is in the notes")
+            check(pg.locator("#bs-body .bs-doubt").count() == 0, f"{name}: no doubt line for a book Hopper is sure of")
             hrefs = pg.eval_on_selector_all("#bs-body .bs-links a", "as => as.map(a => a.href)")
             check(hrefs == ["https://openlibrary.org/works/OL1W", "https://search.worldcat.org/search?q=bn:9780140137170",
                             "https://uk.bookshop.org/search?keywords=9780140137170"], f"{name}: links by key and ISBN ({hrefs})")
@@ -165,6 +172,10 @@ def main():
                 pg.go_back(); pg.wait_for_timeout(500)
             n0 = pg.locator("#bk-grid .bk-tile").count()
             pg.locator('#bk-grid [data-book="b3"]').click(); pg.wait_for_timeout(300)
+            b3 = pg.inner_text("#bs-body")
+            check("isn't sure this is the right book: There may be two books" in b3 and pg.locator("#bs-body .bs-doubt button").count() == 1,
+                  f"{name}: an unsure blurb says so and offers Not this book")
+            check("About" not in b3 and "two pages from it" in b3, f"{name}: a missing line is left out")
             pg.locator('#bs-body button:has-text("Not a book")').click(); pg.wait_for_timeout(300)
             check(pg.locator("#bk-grid .bk-tile").count() == n0 - 1 and pg.is_hidden("#book-sheet"), f"{name}: Not a book takes it off the board")
             pg.locator("#toast .toast-act").click(); pg.wait_for_timeout(300)

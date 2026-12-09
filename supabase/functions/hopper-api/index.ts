@@ -1202,7 +1202,7 @@ function bookListFor(n: any) {
 const OL_COVER = (id: any) => (id ? `https://covers.openlibrary.org/b/id/${Number(id)}-M.jpg` : null);
 async function booksBoard() {
   const rows = await sql`
-    select w.id, w.title, p.name as author, w.year, w.openlibrary_key, w.cover_id, w.isbn, w.reading_status, w.status_at,
+    select w.id, w.title, p.name as author, w.year, w.openlibrary_key, w.cover_id, w.isbn, w.reading_status, w.status_at, w.blurb,
            coalesce(json_agg(json_build_object('id', n.id, 'title', n.title, 'body', left(n.body, 400), 'summary', n.summary,
                     'format', n.format, 'locked', n.is_locked, 'pages', nw.added_by in ('reader', 'keith') and n.medium = 'book-page',
                     'at', n.created_at) order by n.created_at desc) filter (where n.id is not null), '[]') as notes
@@ -1216,6 +1216,9 @@ async function booksBoard() {
     id: r.id, title: r.title, author: r.author ?? null, year: r.year ?? null, openlibrary_key: r.openlibrary_key ?? null,
     isbn: r.isbn ?? null, cover: OL_COVER(r.cover_id), status: r.reading_status ?? null, status_at: r.status_at ?? null,
     pages: r.notes.some((n: any) => n.pages),
+    // hopper-book's two lines (what the book is, why it is in the notes), written from unlocked notes only.
+    blurb: r.blurb?.about || r.blurb?.why ? { about: r.blurb.about ?? null, why: r.blurb.why ?? null, sure: r.blurb.sure !== false,
+                                             doubt: r.blurb.doubt ?? null } : null,
     last: r.notes[0]?.at ?? r.status_at ?? null,
     notes: r.notes.map((n: any) => ({ id: n.id, locked: !!n.locked, pages: !!n.pages,
       title: n.locked ? "Locked note" : (displayTitle(n.title, n.body, n.summary, n.format) ?? n.title ?? "Untitled note") })),
@@ -2276,13 +2279,15 @@ Deno.serve(async (req: Request) => {
                      select note_id, ${same.id}, 'high', true, 'keith' from hopper.note_works where work_id = ${old.id}
                      on conflict (note_id, work_id) do update set confirmed = true`;
             await tx`update hopper.works set kind = 'book', not_book = false,
-                       reading_status = coalesce(reading_status, ${old.reading_status}), status_at = coalesce(status_at, ${old.status_at})
+                       reading_status = coalesce(reading_status, ${old.reading_status}), status_at = coalesce(status_at, ${old.status_at}),
+                       blurb = null
                      where id = ${same.id}`;
             await tx`delete from hopper.works where id = ${old.id}`;
             id = same.id;
           } else {
             await tx`update hopper.works set title = ${title}, person_id = ${person?.id ?? null}, kind = 'book', not_book = false,
-                       year = null, publisher = null, edition = null, openlibrary_key = null, cover_id = null, isbn = null
+                       year = null, publisher = null, edition = null, openlibrary_key = null, cover_id = null, isbn = null,
+                       blurb = null
                      where id = ${old.id}`;
             await tx`update hopper.note_works set confirmed = true where work_id = ${old.id}`;
           }
