@@ -95,6 +95,7 @@ To rotate the token, run the block in `supabase/migrations/20261119093000_hopper
   "Ignored Build Step"), which keeps stored deployments down on the free plan. To get a preview of a branch,
   either put `[preview]` anywhere in the commit message of the push you want built, or push to a branch whose
   name starts with `preview/`. Only that commit builds; later pushes without the marker are skipped again.
+  The marker counts wherever it appears in the message, even in a sentence that only mentions it.
 - **Functions:** deployed to Supabase separately (connector or `supabase functions deploy <name>`), all with JWT verification off; each function does its own auth check.
 
 ## Secrets
