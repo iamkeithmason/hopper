@@ -948,8 +948,10 @@ body.sorting-drag .toast { visibility: hidden; }
 .hstat b { font-weight: 600; color: var(--ink); }
 /* Wide screens: the bar and its words side by side in the head row (Keith, 8 Dec 2026). */
 @media (min-width: 1000px) {
-  .boards-head .hstat { flex: 1 1 auto; flex-direction: row; align-items: center; gap: var(--space-12); max-width: 720px; }
-  .boards-head .hstat .hs-bar { flex: 1 1 160px; min-width: 120px; }
+  /* The words sit on the row's baseline with the project count, and the bar centres on their shared line (Keith,
+     9 Dec 2026: it rode high, centred on the whole head row with its large title). */
+  .boards-head .hstat { flex: 1 1 auto; flex-direction: row; align-items: baseline; align-self: baseline; gap: var(--space-12); max-width: 720px; }
+  .boards-head .hstat .hs-bar { flex: 1 1 160px; min-width: 120px; align-self: center; }
   .boards-head .hstat .hs-text { flex: 0 1 auto; }
 }
 .hs-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
