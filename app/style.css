@@ -182,6 +182,9 @@ main { padding: var(--space-6) var(--gutter) var(--space-40); }
 .card.has-media { min-height: 0; }
 .card .c-media .c-clip { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; } /* a feed clip lies over its poster frame */
 .card .c-media img { min-height: 84px; object-fit: cover; } /* very wide images crop slightly rather than clip the overlay */
+/* Very tall images (long gradient strips, phone-screen scrolls) stop at 70% of the screen, cropped from the top, so a
+   card never runs off the screen and its Add and ✕ stay in reach (9 Dec 2026, Keith: a 1:6 strip hid them). */
+.feed .card .c-media img { max-height: 70vh; object-position: top; }
 .card.locked { background: var(--chip); padding: var(--space-14) var(--space-12); text-align: center; color: var(--mid); }
 .card .hover { position: absolute; inset: 0; background: var(--scrim-ink); color: var(--on-scrim); padding: var(--space-12); font-size: var(--fs-caption); line-height: var(--lh-caption); opacity: 0; transition: opacity var(--dur-state) var(--ease-out); display: flex; flex-direction: column; justify-content: flex-end; gap: var(--space-4); }
 @media (hover: hover) { .card:hover .hover { opacity: 1; } }
