@@ -2,6 +2,8 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.4";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { decodeBase64 } from "jsr:@std/encoding@1/base64";
+// Most pictures Keith can put on one note from the app: a gallery of dropped screenshots (raised from 4, 9 Dec 2026).
+const NOTE_IMAGES = 12;
 
 // Hopper's private API for the web app.
 // Every request must carry a Supabase Auth access token for the owner's email (hopper.settings 'owner_email').
@@ -9,7 +11,8 @@ import { decodeBase64 } from "jsr:@std/encoding@1/base64";
 // "pin_project" { project_id, pinned } pins a project pill to the front of the row (HOP-13).
 // "style_project" { project_id, ink?, icon? | auto } sets a project's ink and icon, or lets Hopper choose (8 Dec 2026).
 // POST body: { action: "projects" | "create_project" | "topics" | "feed" | "search" | "note" | "capture" | "bin" | "restore" | "empty_bin" | "event", ... }
-// "capture" also takes, from the invoke token only, projects: exact project names to file the note in (hopper-mcp).
+// "capture" also takes, from the invoke token only, projects: exact project names to file the note in (hopper-mcp);
+// from Keith's app, project_id: the project page images were dropped on.
 // "capture" records its route (HOP-43): route "share" or "new" from the app, "extension" (with the browser's user_agent)
 // from hopper-clip, "mcp" for source "assistant"; capture_device comes from the user agent.
 // "capture" also takes image_urls (fetched and kept by Hopper), screenshot (first screen and whole page of the url,
@@ -2074,7 +2077,7 @@ Deno.serve(async (req: Request) => {
         const url = (b.url ?? "").trim() || null;
         const why = (b.note ?? "").trim() || null;
         // HOP-7: up to four shared images, already shrunk to JPEG by the app.
-        const images = (Array.isArray(b.images) ? b.images : []).slice(0, 4)
+        const images = (Array.isArray(b.images) ? b.images : []).slice(0, NOTE_IMAGES)
           .filter((im: any) => typeof im?.data === "string" && im.data.length < 4_000_000);
         // Image addresses for Hopper to fetch and keep (hopper-mcp's save tool: Claude can see a page's pictures but not hand over their bytes).
         const imageUrls: string[] = (Array.isArray(b.image_urls) ? b.image_urls : [])
@@ -2093,8 +2096,11 @@ Deno.serve(async (req: Request) => {
           : deviceFrom(service ? String(b.user_agent ?? "") : (req.headers.get("user-agent") ?? ""), Boolean(b.touch));
         // hopper-mcp only (HOP-60): projects named exactly, to file the note there instead of filing by closeness.
         const projectNames: string[] = user.email === "service" && Array.isArray(b.projects) ? b.projects.map(String).slice(0, 10) : [];
-        const chosen = projectNames.length ? await sql`select id, name from hopper.projects where name = any(${projectNames}::text[])` : [];
-        if (chosen.length < new Set(projectNames).size) return json({ error: "unknown project" }, 400);
+        // The app (9 Dec 2026): images dropped on a project page come with that project's id, Keith's own choice.
+        const projectId = !service && typeof b.project_id === "string" ? b.project_id : null;
+        const chosen = projectNames.length ? await sql`select id, name from hopper.projects where name = any(${projectNames}::text[])`
+          : projectId ? await sql`select id, name from hopper.projects where id = ${projectId}::uuid` : [];
+        if (chosen.length < new Set(projectNames).size || (projectId && !chosen.length)) return json({ error: "unknown project" }, 400);
         const [n] = await sql`
           insert into hopper.notes (source, title, body, why_saved, is_locked, lock_source, lock_reason, format, capture_route, capture_device)
           values (${source}, ${title}, ${text}, ${why}, ${lock}, ${lock ? "user" : null}, ${lock ? "Locked at capture" : null},
@@ -2167,7 +2173,7 @@ Deno.serve(async (req: Request) => {
         if (chosen.length && !lock) {
           for (const p of chosen) {
             await sql`insert into hopper.note_projects (note_id, project_id, confidence, confirmed, added_by)
-                      values (${n.id}, ${p.id}, 'high', true, 'assistant') on conflict do nothing`;
+                      values (${n.id}, ${p.id}, 'high', true, ${projectId ? "keith" : "assistant"}) on conflict do nothing`;
           }
           filed = chosen.map((p: any) => ({ project: p.name, band: "chosen" }));
           try { await embedAndFile(n.id, false); } catch (_) { /* search catches up on the next edit */ }
@@ -2385,7 +2391,7 @@ Deno.serve(async (req: Request) => {
         if (!n || n.is_locked) return json({ error: "not available" }, 404);
         if (n.deleted_at) return IN_BIN();
         const [{ c }] = await sql`select count(*)::int as c from hopper.attachments where note_id = ${n.id} and image_role is null`;
-        const images = (Array.isArray(b.images) ? b.images : []).slice(0, Math.max(0, 4 - c))
+        const images = (Array.isArray(b.images) ? b.images : []).slice(0, Math.max(0, NOTE_IMAGES - c))
           .filter((im: any) => typeof im?.data === "string" && im.data.length < 4_000_000);
         if (!images.length) return json({ error: c >= 4 ? "this note already has four images" : "no image" }, 400);
         let added = 0;
