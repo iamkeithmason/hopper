@@ -136,10 +136,10 @@ const BOOK_TOOL = {
 const LIST_SYSTEM = `You find the books in a note from one person's private notebook, so each can be kept as a reference and looked up.
 Call record_books once.
 - is_book_list: true when the note's main content is a list or set of recommendations of books (a reading list, a post recommending books, a list of titles to look up). False when books are only mentioned along the way (an essay quoting a writer, a note about one book's argument).
-- books: every book the note lists, in the note's order, up to 80. Leave out things that are not books (films, podcasts, articles, Bible references, a list of lists).
+- books: every entry that is or may be a book, in the note's order, up to 80. Miss none: an entry whose title is slightly wrong ("When church went to theatre") is still a book, so give the real title with a note. Leave out only things that are clearly not books (films, podcasts, articles, Bible references, a list of lists).
   - as_written: the entry exactly as the note has it (short; the title part, not a whole paragraph).
-  - title: the book's usual published title, with spelling and capitals put right. Keep a subtitle only when the note gives it. For a series, the series name. Empty when the entry names only an author.
-  - author: the author or editor in the usual English form, from the note or, when the note gives none, from your knowledge of the book. Empty when you don't know.
+  - title: the book's usual published title, with spelling and capitals put right. Keep a subtitle only when the note gives it word for word; never add one. For a series, the series name. Empty when the entry names only an author.
+  - author: the main author or editor in the usual English form, one name only (no co-authors or roles), from the note or, when the note gives none, from your knowledge of the book. Empty when you don't know.
   - year: year of first publication if you know it. Empty if not.
   - confidence: "high" when the note names the book clearly; "medium" when you corrected a misspelling or supplied a missing author with good reason; "low" when the entry is vague (an author only, a topic, a garbled title) and your book is a guess.
   - note: one short sentence when confidence is not high, saying what you changed or guessed (e.g. "The note says 'Colin liu'; most likely Cixin Liu."). Empty when high.
@@ -255,14 +255,21 @@ async function openLibrary(title: string, author: string) {
   try {
     // Open Library finds nothing for a title with its subtitle attached, so search on the main title.
     const main = title.split(/[:;(]/)[0].trim() || title;
-    const q = new URLSearchParams({ title: main, limit: "5", fields: "key,title,author_name,first_publish_year,publisher,cover_i,isbn" });
-    if (author) q.set("author", author);
-    const r = await fetch(`https://openlibrary.org/search.json?${q}`, { headers: { "user-agent": OL_UA }, signal: AbortSignal.timeout(8000) });
-    if (!r.ok) return null;
-    const j = await r.json();
+    // One author only: "Roger Eatwell and Matthew Goodwin" or "Lunde (translator)" finds nothing.
+    const first = author.split(/\s+and\s+|\s*[&,;(]\s*/)[0].trim();
+    const fields = "key,title,author_name,first_publish_year,publisher,cover_i,isbn";
+    const q = new URLSearchParams({ title: main, limit: "5", fields });
+    if (first) q.set("author", first);
+    const surname = norm(first).split(" ").pop() ?? "";
+    const get = async (p: URLSearchParams) => {
+      const r = await fetch(`https://openlibrary.org/search.json?${p}`, { headers: { "user-agent": OL_UA }, signal: AbortSignal.timeout(8000) });
+      return r.ok ? ((await r.json()).docs ?? []) : [];
+    };
+    let docs = await get(q);
+    // Open Library's author field sometimes holds odd forms ("John Freely sketched"): try once more as plain words.
+    if (!docs.length && surname) docs = await get(new URLSearchParams({ q: `${main} ${surname}`, limit: "5", fields }));
     const t = norm(title);
-    const surname = norm(author).split(" ").pop() ?? "";
-    for (const d of j.docs ?? []) {
+    for (const d of docs) {
       const dt = norm(String(d.title ?? ""));
       if (!dt || !(dt.startsWith(t) || t.startsWith(dt))) continue;
       const authors = (d.author_name ?? []).map((x: string) => norm(x));
