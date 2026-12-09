@@ -1100,3 +1100,73 @@ body.sorting-drag .toast { visibility: hidden; }
   .ftile:hover .bcover, .ftile:hover .tc { translate: calc(-1 * var(--space-4)) calc(-1 * var(--space-4)); box-shadow: var(--ring), 5px 5px 0 var(--pc, var(--brand-blue)); }
 }
 @media (min-width: 700px) { #filer .sheet { max-width: 560px; } }
+
+/* Books board (9 Dec 2026, Keith chose "A, with B as a toggle"): every book in the notes as a wall of covers, or a
+   list for marking many quickly. Open Library's cover where it has one, otherwise the book's own cloth cover. */
+#home.in-books #feed, #home.in-books #more, #home.in-books #sort-head, #home.in-books #sort-empty { display: none; }
+.books { padding: 0 var(--space-4) var(--space-40); }
+.bk-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--space-8) var(--space-16); }
+.bk-head h2 { margin: 0; margin-right: auto; font-family: var(--font-display); font-variation-settings: "opsz" 72; font-weight: 600; font-size: var(--fs-display); line-height: var(--lh-display); }
+.bk-lede { margin: var(--space-6) 0 var(--space-16); max-width: 62ch; }
+.bk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); margin: 0 0 var(--space-20); }
+.bk-filters { display: flex; flex-wrap: wrap; gap: var(--space-8); margin-right: auto; }
+.bk-pill { border: 1px solid var(--line); background: var(--card); border-radius: var(--radius-full); padding: var(--space-8) var(--space-14); font-size: var(--fs-label); line-height: var(--lh-label); font-weight: 500; }
+.bk-pill[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.bk-pill .n { margin-left: var(--space-6); font-family: var(--font-slug); font-size: var(--fs-caption); color: var(--mid); }
+.bk-sort { font: inherit; font-size: var(--fs-label); line-height: var(--lh-label); color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-full); padding: var(--space-8) var(--space-12); }
+.bk-empty { padding: var(--space-24) 0; }
+.bk-img { aspect-ratio: 2 / 3; border-radius: var(--radius-card); overflow: hidden; box-shadow: var(--shadow); background: var(--cover-paper); }
+.bk-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.bk-img.small { width: 40px; flex: none; border-radius: var(--radius-sm); box-shadow: var(--ring); }
+/* Covers: a wall, as many across as fit. */
+.bk-wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: var(--space-24) var(--space-14); }
+.bk-tile { display: flex; flex-direction: column; align-items: stretch; text-align: left; padding: 0; min-width: 0; }
+.bk-tile .bk-c { position: relative; display: block; }
+.bk-tile .cover .txt { padding: var(--space-8) var(--space-10); }
+.bk-tile .cover .t { font-size: var(--fs-label); line-height: var(--lh-label); }
+.bk-tile .cover .a { font-size: var(--fs-caption); }
+.bk-tile:focus-visible { outline: none; }
+.bk-tile:focus-visible .bk-c > * { box-shadow: var(--ring-on); }
+.bk-tile .bk-t { margin-top: var(--space-8); font-size: var(--fs-label); line-height: var(--lh-label); font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.bk-m { font-family: var(--font-slug); font-size: var(--fs-caption); line-height: var(--lh-caption); color: var(--mid); }
+.bk-tag { position: absolute; z-index: 2; top: var(--space-8); left: var(--space-8); padding: var(--space-2) var(--space-8); border-radius: var(--radius-full); font-family: var(--font-slug); font-size: var(--fs-caption); line-height: var(--lh-caption); background: var(--card); color: var(--ink); box-shadow: var(--shadow-low); }
+.bk-tag.reading { background: var(--brand-ink); color: var(--on-scrim); }
+.bk-tag.read { background: var(--cover-ink); color: var(--on-scrim); }
+/* List: one row a book, status buttons at the end. */
+.bk-ledger { border-top: 1px solid var(--ink); }
+.bk-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-8) var(--space-16); padding: var(--space-10) 0; border-bottom: 1px solid var(--line); }
+.bk-open { display: flex; align-items: center; gap: var(--space-12); flex: 1 1 260px; min-width: 0; text-align: left; padding: 0; }
+.bk-tx { display: flex; flex-direction: column; min-width: 0; }
+.bk-row .bk-t { font-family: var(--font-display); font-weight: 600; font-size: var(--fs-body); line-height: var(--lh-body); overflow-wrap: anywhere; }
+.bk-st button { padding: var(--space-6) var(--space-10); }
+@media (max-width: 699px) {
+  .books { padding-top: var(--clear-wordmark); padding-bottom: var(--clear-bar); }
+  .bk-wall { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-16) var(--space-10); }
+  .bk-tile .cover .a { display: none; }
+  .bk-row .bk-st { margin-left: calc(40px + var(--space-12)); }
+}
+/* One book's sheet. */
+.book-sheet { max-width: 560px; }
+.bs-top { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: var(--space-16); align-items: start; }
+.bs-cover .cover .txt { padding: var(--space-8); }
+.bs-cover .cover .t { font-size: var(--fs-label); line-height: var(--lh-label); }
+.bs-cover .cover .a { display: none; }
+.bs-name { margin: 0; font-family: var(--font-display); font-weight: 600; font-size: var(--fs-title); line-height: var(--lh-title); overflow-wrap: anywhere; }
+.bs-by { margin: var(--space-4) 0 var(--space-12); }
+.bs-h { margin: var(--space-20) 0 var(--space-6); font-family: var(--font-slug); font-size: var(--fs-caption); line-height: var(--lh-caption); font-weight: 400; color: var(--mid); }
+.bs-notes { margin: 0; padding-left: var(--space-20); }
+.bs-notes li { margin: var(--space-4) 0; }
+.book-sheet .linkish { font: inherit; color: var(--ink); text-decoration: underline; text-underline-offset: 2px; padding: 0; background: none; text-align: left; }
+.bs-links { display: flex; flex-wrap: wrap; gap: var(--space-6) var(--space-16); margin: 0; }
+.bs-links a { color: var(--ink); }
+.bs-wrong { margin: var(--space-20) 0 0; font-size: var(--fs-label); line-height: var(--lh-label); }
+.bs-wrong .linkish { color: var(--mid); }
+.bs-fix { display: grid; gap: var(--space-10); margin: var(--space-20) 0 0; }
+.bs-fix label { display: grid; gap: var(--space-4); font-size: var(--fs-label); line-height: var(--lh-label); color: var(--mid); }
+.bs-fix input { font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-md); padding: var(--space-8) var(--space-12); }
+.bs-fix-go { display: flex; align-items: center; gap: var(--space-16); }
+.bs-fix-go .chip-btn { margin-left: 0; }
+/* The Books board's tile: up to three covers standing side by side on the cover paper. */
+.bcover.bk-shelf { display: flex; justify-content: center; align-items: center; gap: var(--space-10); padding: var(--space-12); background: var(--cover-paper); }
+.bcover.bk-shelf > * { height: 100%; aspect-ratio: 2 / 3; width: auto; flex: none; object-fit: cover; border-radius: var(--radius-sm); box-shadow: var(--shadow); }
+.bcover.bk-shelf .cover .txt { display: none; }

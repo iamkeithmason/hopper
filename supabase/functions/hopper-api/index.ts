@@ -1195,6 +1195,58 @@ function bookListFor(n: any) {
   }));
 }
 
+// ---------- Books board (9 Dec 2026, Keith chose "A, with B as a toggle") ----------
+// Every book Hopper found across the notes, on one board with a reading tracker. A book is a work of kind 'book' that a
+// live note mentions (any link: a list, book pages, the tagger, Keith), or one Keith has given a reading status. "Not a
+// book" hides a work for good. Locked notes show as "Locked note", never with their title. Reading status is Keith's.
+const OL_COVER = (id: any) => (id ? `https://covers.openlibrary.org/b/id/${Number(id)}-M.jpg` : null);
+async function booksBoard() {
+  const rows = await sql`
+    select w.id, w.title, p.name as author, w.year, w.openlibrary_key, w.cover_id, w.isbn, w.reading_status, w.status_at,
+           coalesce(json_agg(json_build_object('id', n.id, 'title', n.title, 'body', left(n.body, 400), 'summary', n.summary,
+                    'format', n.format, 'locked', n.is_locked, 'pages', nw.added_by in ('reader', 'keith') and n.medium = 'book-page',
+                    'at', n.created_at) order by n.created_at desc) filter (where n.id is not null), '[]') as notes
+    from hopper.works w left join hopper.people p on p.id = w.person_id
+    left join hopper.note_works nw on nw.work_id = w.id
+    left join hopper.notes n on n.id = nw.note_id and n.deleted_at is null
+    where w.kind = 'book' and not w.not_book
+    group by w.id, p.name
+    having count(n.id) > 0 or w.reading_status is not null`;
+  return rows.map((r: any) => ({
+    id: r.id, title: r.title, author: r.author ?? null, year: r.year ?? null, openlibrary_key: r.openlibrary_key ?? null,
+    isbn: r.isbn ?? null, cover: OL_COVER(r.cover_id), status: r.reading_status ?? null, status_at: r.status_at ?? null,
+    pages: r.notes.some((n: any) => n.pages),
+    last: r.notes[0]?.at ?? r.status_at ?? null,
+    notes: r.notes.map((n: any) => ({ id: n.id, locked: !!n.locked, pages: !!n.pages,
+      title: n.locked ? "Locked note" : (displayTitle(n.title, n.body, n.summary, n.format) ?? n.title ?? "Untitled note") })),
+  }));
+}
+// "Not this book": Keith gives the right title and author; Open Library fills the year, cover and ISBN where it knows it.
+const OL_UA = "Hopper/1.0 (personal notebook; book lookup)";
+const olNorm = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").split(/[:;(]/)[0]
+  .replace(/^(the|a|an)\s+/, "").replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+async function olLookup(title: string, author: string) {
+  try {
+    const main = title.split(/[:;(]/)[0].trim() || title;
+    const first = author.split(/\s+and\s+|\s*[&,;(]\s*/)[0].trim();
+    const fields = "key,title,author_name,first_publish_year,cover_i,isbn";
+    const q = new URLSearchParams({ title: main, limit: "5", fields });
+    if (first) q.set("author", first);
+    const r = await fetch(`https://openlibrary.org/search.json?${q}`, { headers: { "user-agent": OL_UA }, signal: AbortSignal.timeout(8000) });
+    const docs = r.ok ? ((await r.json()).docs ?? []) : [];
+    const t = olNorm(title), surname = olNorm(first).split(" ").pop() ?? "";
+    for (const d of docs) {
+      const dt = olNorm(String(d.title ?? ""));
+      if (!dt || !(dt.startsWith(t) || t.startsWith(dt))) continue;
+      const authors = (d.author_name ?? []).map((x: string) => olNorm(x));
+      if (surname && authors.length && !authors.some((x: string) => x.includes(surname))) continue;
+      return { openlibrary_key: d.key ?? null, year: d.first_publish_year ?? null, cover_id: d.cover_i ?? null,
+               isbn: (d.isbn ?? []).find((x: string) => /^97[89]\d{10}$/.test(x)) ?? null };
+    }
+  } catch (_) { /* Open Library can wait */ }
+  return null;
+}
+
 // Stacks (HOP-85, 4 Dec 2026): in the feed's Stacked view, notes that share a book gather into one stack card. A stack
 // is a book Hopper read pages of (a book-page note linked by hopper-book or Keith) or a work the tagger found in 3 or
 // more notes. Works group by their title folded without subtitle, leading article, case or punctuation, so "The Year of
@@ -1365,6 +1417,13 @@ Deno.serve(async (req: Request) => {
           from hopper.projects p left join hopper.note_projects np on np.project_id = p.id and np.confirmed
           left join hopper.note_topics nt on nt.note_id = np.note_id left join hopper.topics t on t.id = nt.topic_id
           group by p.id, p.description`;
+        // The Books board's tile: how many books, and the covers of the three most recently mentioned.
+        const bookTile = await sql`
+          with b as (select w.id, w.cover_id, max(n.created_at) as at from hopper.works w
+                     join hopper.note_works nw on nw.work_id = w.id join hopper.notes n on n.id = nw.note_id and n.deleted_at is null
+                     where w.kind = 'book' and not w.not_book group by w.id)
+          select count(*)::int as n, coalesce((select array_agg(cover_id) from (select cover_id from b where cover_id is not null
+                 order by at desc limit 3) c), '{}') as covers from b`;
         // Smart boards: Hopper's own groupings by what a note is, with the same kind of cover.
         const pairs = await boardNotes();
         const smart = BOARDS.map((bd) => ({ bd, mine: pairs.filter((r: any) => r.board === bd.key) }))
@@ -1389,6 +1448,7 @@ Deno.serve(async (req: Request) => {
           all: { notes: total, cover: allPics.map(pic).filter(Boolean).map((image: string) => ({ image })) },
           boards: smart.map(({ bd, mine }) => ({ key: bd.key, name: bd.name, notes: mine.length,
             cover: mine.filter((r: any) => r.image_path || r.link_thumb).slice(0, 3).map(pic).filter(Boolean).map((image: string) => ({ image })) })),
+                 books: bookTile[0]?.n ? { count: bookTile[0].n, cover: bookTile[0].covers.map((id: number) => ({ image: OL_COVER(id) })) } : null,
         });
       }
       case "create_project": {
@@ -2174,6 +2234,75 @@ Deno.serve(async (req: Request) => {
         } else return json({ error: "bad answer" }, 400);
         const [fresh] = await sql`select id, medium, book_read from hopper.notes where id = ${n.id}`;
         return json({ ok: true, book: await bookFor(fresh) });
+      }
+      case "books":
+        return json({ books: await booksBoard() });
+      case "book_status": {
+        // Keith marks a book To read, Reading or Read (null clears it).
+        const st = b.status == null ? null : String(b.status);
+        if (st !== null && !["to", "reading", "read"].includes(st)) return json({ error: "bad status" }, 400);
+        const [w] = await sql`update hopper.works set reading_status = ${st}, status_at = ${st ? new Date() : null}
+                              where id = ${b.id} and kind = 'book' returning id, reading_status, status_at`;
+        if (!w) return json({ error: "not found" }, 404);
+        return json({ ok: true, status: w.reading_status, status_at: w.status_at });
+      }
+      case "not_book": {
+        // "Not a book": off the board for good. Undo puts it back.
+        const [w] = await sql`update hopper.works set not_book = ${b.undo ? false : true} where id = ${b.id} returning id`;
+        if (!w) return json({ error: "not found" }, 404);
+        await sql`insert into hopper.corrections (facet, action, old_value) values ('book', ${b.undo ? "is_book" : "not_book"}, ${b.id}::text)`.catch(() => {});
+        return json({ ok: true });
+      }
+      case "book_fix": {
+        // "Not this book": the right title and author for a work. If Hopper already knows that book, the notes move to it.
+        const title = String(b.title ?? "").trim().slice(0, 300), author = String(b.author ?? "").trim().slice(0, 200);
+        if (!title) return json({ error: "Give the book's title" }, 400);
+        const [old] = await sql`select w.id, w.title, w.reading_status, w.status_at from hopper.works w where w.id = ${b.id}`;
+        if (!old) return json({ error: "not found" }, 404);
+        const ol = await olLookup(title, author);
+        const id = await sql.begin(async (tx: any) => {
+          let person: any = null;
+          if (author) {
+            [person] = await tx`select id from hopper.people where lower(name) = lower(${author})
+                                or lower(${author}) = any(select lower(x) from unnest(aliases) x)`;
+            if (!person) [person] = await tx`insert into hopper.people (name) values (${author}) returning id`;
+          }
+          const [same] = await tx`select id from hopper.works where lower(title) = lower(${title})
+                                  and person_id is not distinct from ${person?.id ?? null} and id <> ${old.id} limit 1`;
+          let id = old.id;
+          if (same) {
+            // Hopper already has the right book: move the notes and the status over, then drop the wrong one.
+            await tx`insert into hopper.note_works (note_id, work_id, confidence, confirmed, added_by)
+                     select note_id, ${same.id}, 'high', true, 'keith' from hopper.note_works where work_id = ${old.id}
+                     on conflict (note_id, work_id) do update set confirmed = true`;
+            await tx`update hopper.works set kind = 'book', not_book = false,
+                       reading_status = coalesce(reading_status, ${old.reading_status}), status_at = coalesce(status_at, ${old.status_at})
+                     where id = ${same.id}`;
+            await tx`delete from hopper.works where id = ${old.id}`;
+            id = same.id;
+          } else {
+            await tx`update hopper.works set title = ${title}, person_id = ${person?.id ?? null}, kind = 'book', not_book = false,
+                       year = null, publisher = null, edition = null, openlibrary_key = null, cover_id = null, isbn = null
+                     where id = ${old.id}`;
+            await tx`update hopper.note_works set confirmed = true where work_id = ${old.id}`;
+          }
+          if (ol) await tx`update hopper.works set year = coalesce(year, ${ol.year}), openlibrary_key = coalesce(openlibrary_key, ${ol.openlibrary_key}),
+                             cover_id = coalesce(cover_id, ${ol.cover_id}), isbn = coalesce(isbn, ${ol.isbn}) where id = ${id}`;
+          // The note shelves read their own list of books: correct the entry there too.
+          const fix = { title, author: author || null, year: ol?.year ?? null, openlibrary_key: ol?.openlibrary_key ?? null,
+                        cover_id: ol?.cover_id ?? null, isbn: ol?.isbn ?? null, confidence: "high", note: null, work_id: id };
+          const lists = await tx`select n.id, n.book_list from hopper.notes n join hopper.note_works nw on nw.note_id = n.id
+                                 where nw.work_id = ${id} and n.book_list->>'status' = 'listed'`;
+          for (const n of lists) {
+            const books = (n.book_list.books ?? []).map((x: any) =>
+              x.work_id === old.id || x.work_id === id || String(x.title ?? "").toLowerCase() === String(old.title).toLowerCase() ? { ...x, ...fix } : x);
+            await tx`update hopper.notes set book_list = ${sql.json({ ...n.book_list, books })} where id = ${n.id}`;
+          }
+          return id;
+        });
+        await sql`insert into hopper.corrections (facet, action, old_value, new_value) values ('book', 'fix', ${old.title}, ${title})`.catch(() => {});
+        const book = (await booksBoard()).find((x: any) => x.id === id) ?? null;
+        return json({ ok: true, book, found: !!ol });
       }
       case "screenshot": {
         // Add (or retake) page screenshots on an existing note: its own link, or { url } for another page of the same

@@ -191,8 +191,8 @@ const device = () => (window.matchMedia("(max-width: 699px)").matches ? "phone" 
 function track(event, extra = {}) { api({ action: "event", event, device: device(), ...extra }).catch(() => {}); }
 
 async function loadProjects() {
-  const { projects, all = null, boards = [] } = await api({ action: "projects" });
-  state.projects = projects; state.all = all; state.kinds = boards;
+  const { projects, all = null, boards = [], books = null } = await api({ action: "projects" });
+  state.projects = projects; state.all = all; state.kinds = boards; state.bookTile = books;
   // Boards home: Hopper opens on the project boards once there are projects to show.
   if (state.boards === null) state.boards = projects.length > 0;
   renderPills();
@@ -397,8 +397,18 @@ function kindBoard(k) {
     el("span", { class: "b-meta" }, plural(k.notes, "note")));
 }
 function renderKinds() {
-  $("kinds").hidden = !state.kinds.length;
-  $("kinds-grid").replaceChildren(...state.kinds.map(kindBoard));
+  const books = state.bookTile ? booksBoard(state.bookTile) : null;
+  $("kinds").hidden = !state.kinds.length && !books;
+  $("kinds-grid").replaceChildren(...[books, ...state.kinds.map(kindBoard)].filter(Boolean));
+}
+// The Books board's tile leads Hopper's own boards: the covers of the books mentioned most recently.
+function booksBoard(t) {
+  return el("button", { type: "button", class: "board kind", "data-kind": "books",
+    onclick: () => { track("board", { kind: "books" }); openView("books"); } },
+    el("div", { class: "bcover bk-shelf", "aria-hidden": "true" }, ...(t.cover || []).slice(0, 3).map((c, i) => el("img", { src: c.image, alt: "", loading: "lazy",
+      onerror: (e) => e.target.replaceWith(coverFor({ key: `books|${i}`, title: "" })) }))),
+    el("span", { class: "b-name" }, "Books"),
+    el("span", { class: "b-meta" }, plural(t.count, "book")));
 }
 function pickKind(key) {
   if (state.boards) { state.boards = false; history.pushState({ feed: true }, "", location.pathname); }
@@ -424,7 +434,7 @@ function showBoards(on) {
 }
 // Phone (7 Dec 2026, Keith): Projects | Notes switches the home between the boards and every note, by the bar.
 // It replaces the All notes board and the New project button, which moved into +.
-const allNotes = () => !state.boards && !state.project && !state.kind && !state.q && !state.archived && !state.bin && !state.stack;
+const allNotes = () => !state.boards && !state.project && !state.kind && !state.q && !state.archived && !state.bin && !state.stack && !state.books;
 function renderHomeSwitch(boards = !!state.boards) {
   const notes = allNotes();
   $("notes-head").hidden = !notes;
@@ -861,13 +871,16 @@ $("np-form").addEventListener("submit", (e) => { e.preventDefault(); createProje
 function setView(view) {
   state.archived = view === "archived";
   state.bin = view === "bin";
+  state.books = view === "books";
+  $("books").hidden = !state.books;
+  $("home").classList.toggle("in-books", state.books);
   if (view !== "stack") state.stack = null;
   $("view-banner").hidden = !view;
   const s = view === "stack" ? state.stack : null;
   $("view-title").replaceChildren(...[
     s ? coverFor(s, true) : null,
     s ? el("span", { class: "vt-stack" }, el("span", {}, s.title), el("span", { class: "vt-meta" }, [s.author, stackMeta(s)].filter(Boolean).join(" · ")))
-      : (view === "archived" ? "Archived" : view === "bin" ? "Bin" : ""),
+      : (view === "archived" ? "Archived" : view === "bin" ? "Bin" : view === "books" ? "Books" : ""),
   ].filter(Boolean));
   $("view-empty").hidden = view !== "bin";
   $("pills").hidden = !!view; $("subpills").hidden = !!view || !state.project;
@@ -875,6 +888,7 @@ function setView(view) {
 }
 function setArchived(on) { setView(on ? "archived" : null); }
 function openView(view) { $("menu").hidden = true; state.project = null; state.kind = null; state.topic = null; state.q = ""; $("q").value = ""; setView(view); resetFeed(); }
+$("books-btn").addEventListener("click", () => openView("books"));
 $("archived-btn").addEventListener("click", () => openView("archived"));
 $("bin-btn").addEventListener("click", () => openView("bin"));
 $("view-exit").addEventListener("click", () => { setView(null); renderPills(); resetFeed(); });
@@ -1089,7 +1103,7 @@ addEventListener("resize", () => {
 
 async function loadPinned() {
   const wrap = $("pinned-wrap");
-  if (state.q || state.archived || state.bin || state.stack || state.boards || state.kind) { wrap.hidden = true; return; }
+  if (state.q || state.archived || state.bin || state.stack || state.boards || state.kind || state.books) { wrap.hidden = true; return; }
   try {
     const { notes } = await api({ action: "feed", pinned: true, project_id: state.project, topic: state.topic, limit: 40 });
     const cards = notes.map(card);
@@ -1119,10 +1133,11 @@ function clearSkeletons(box, sk) {
 }
 
 function resetFeed() {
-  if (state.q || state.archived || state.bin || state.stack) { state.boards = false; state.kind = null; }
+  if (state.q || state.archived || state.bin || state.stack || state.books) { state.boards = false; state.kind = null; }
   showBoards(!!state.boards);
   renderBar();
   renderSortHead();
+  if (state.books) { $("feed").gen = ($("feed").gen || 0) + 1; layout($("feed")); $("status").textContent = ""; $("pinned-wrap").hidden = true; window.scrollTo({ top: 0, behavior: "instant" }); loadBooks(); return; }
   if (state.boards) { window.scrollTo({ top: flipped() ? document.scrollingElement.scrollHeight : 0, behavior: "instant" }); return; }
   state.oldest = null; state.binOffset = 0; state.done = false; layout($("feed")); $("status").textContent = "";
   // On the flipped phone feed the newest notes are at the bottom, so a fresh board starts there.
@@ -1132,7 +1147,7 @@ function resetFeed() {
 }
 
 async function loadMore() {
-  if (state.loading || state.done || state.boards) return;
+  if (state.loading || state.done || state.boards || state.books) return;
   state.loading = true;
   const gen = $("feed").gen; // a reset while this batch loads makes it stale
   const feed = $("feed"), sk = holdBottom(() => showSkeletons(feed)), fresh = !hasCards(feed);
@@ -1861,6 +1876,145 @@ function bookListItem(b) {
       el("a", { href: lib, target: "_blank", rel: "noopener" }, "Library"), " · ",
       el("a", { href: shop, target: "_blank", rel: "noopener" }, "Bookshop")));
 }
+
+// ---------- Books board (9 Dec 2026, Keith chose "A, with B as a toggle") ----------
+// Every book Hopper found across the notes on one board: covers by default, a list for marking many quickly. A book's
+// reading status (To read, Reading, Read) is Keith's own and is kept on the book, so it shows wherever it is mentioned.
+const BOOK_STATUS = { to: "To read", reading: "Reading", read: "Read" };
+const BOOK_FILTERS = [["all", "All"], ["none", "Not marked"], ["to", "To read"], ["reading", "Reading"], ["read", "Read"]];
+const BOOK_SORTS = [["mentions", "Most mentioned"], ["recent", "Recently mentioned"], ["title", "Title"], ["author", "Author"]];
+const bk = { list: null, filter: "all", sort: "mentions",
+  mode: (() => { try { return localStorage.getItem("hopper-books") === "list" ? "list" : "covers"; } catch { return "covers"; } })() };
+const sortTitle = (t) => String(t || "").replace(/^(the|a|an)\s+/i, "").toLowerCase();
+const surname = (a) => String(a || "").trim().split(/\s+/).pop()?.toLowerCase() || "~";
+async function loadBooks() {
+  if (!bk.list) $("bk-grid").replaceChildren(el("p", { class: "muted" }, "Gathering your books…"));
+  try { bk.list = (await api({ action: "books" })).books; renderBooks(); }
+  catch (e) { $("bk-grid").replaceChildren(el("p", { class: "muted" }, `Couldn't load the books: ${e.message}`)); }
+}
+const bookOf = (b) => (bk.filter === "all" || (bk.filter === "none" ? !b.status : b.status === bk.filter));
+function booksShown() {
+  const l = bk.list.filter(bookOf);
+  const by = {
+    mentions: (x, y) => y.notes.length - x.notes.length || String(y.last).localeCompare(String(x.last)),
+    recent: (x, y) => String(y.last).localeCompare(String(x.last)),
+    title: (x, y) => sortTitle(x.title).localeCompare(sortTitle(y.title)),
+    author: (x, y) => surname(x.author).localeCompare(surname(y.author)) || sortTitle(x.title).localeCompare(sortTitle(y.title)),
+  }[bk.sort];
+  return l.sort(by);
+}
+function bookCover(b, small = false) {
+  const fallback = () => coverFor({ key: b.id, title: b.title, author: b.author }, small);
+  if (!b.cover) return fallback();
+  return el("div", { class: `bk-img${small ? " small" : ""}`, "aria-hidden": "true" },
+    el("img", { src: b.cover, alt: "", loading: "lazy", onerror: (e) => e.target.parentElement.replaceWith(fallback()) }));
+}
+const mentions = (b) => (b.notes.length === 1 ? "1 note" : `${b.notes.length} notes`) + (b.pages ? " · pages" : "");
+function statusSeg(b, onDone) {
+  return el("span", { class: "seg bk-st", role: "group", "aria-label": `Reading status of ${b.title}` },
+    ...Object.entries(BOOK_STATUS).map(([k, label]) => el("button", { type: "button", "aria-pressed": String(b.status === k),
+      onclick: (e) => { e.stopPropagation(); setBookStatus(b, b.status === k ? null : k, onDone); } }, label)));
+}
+async function setBookStatus(b, status, onDone) {
+  const was = b.status;
+  b.status = status; renderBooks(); onDone?.();
+  try { await api({ action: "book_status", id: b.id, status }); }
+  catch (e) { b.status = was; renderBooks(); onDone?.(); toast(e.message); }
+}
+function renderBooks() {
+  if (!bk.list) return;
+  const n = bk.list.length;
+  $("bk-count").textContent = `${plural(n, "book")} in your notes`;
+  $("bk-mode").replaceChildren(el("span", { class: "seg", role: "group", "aria-label": "Show books as" },
+    ...[["covers", "Covers"], ["list", "List"]].map(([k, label]) => el("button", { type: "button", "aria-pressed": String(bk.mode === k),
+      onclick: () => { bk.mode = k; try { localStorage.setItem("hopper-books", k); } catch { /* this visit only */ } renderBooks(); } }, label))));
+  const count = (k) => bk.list.filter((b) => (k === "all" || (k === "none" ? !b.status : b.status === k))).length;
+  const sort = el("select", { class: "bk-sort", "aria-label": "Sort books", onchange: (e) => { bk.sort = e.target.value; renderBooks(); } },
+    ...BOOK_SORTS.map(([k, label]) => el("option", { value: k }, label)));
+  sort.value = bk.sort;
+  $("bk-bar").replaceChildren(
+    el("span", { class: "bk-filters", role: "group", "aria-label": "Show" }, ...BOOK_FILTERS.map(([k, label]) => el("button", { type: "button", class: "bk-pill",
+      "aria-pressed": String(bk.filter === k), onclick: () => { bk.filter = k; renderBooks(); } }, label, el("span", { class: "n" }, String(count(k)))))),
+    sort);
+  const shown = booksShown();
+  if (!shown.length) { $("bk-grid").replaceChildren(el("p", { class: "muted bk-empty" }, bk.filter === "all" ? "No books yet. Hopper adds them as it reads your reading lists and book pages." : "No books here yet.")); return; }
+  $("bk-grid").className = bk.mode === "list" ? "bk-ledger" : "bk-wall";
+  $("bk-grid").replaceChildren(...shown.map(bk.mode === "list" ? bookRow : bookTile));
+}
+function bookTile(b) {
+  return el("button", { type: "button", class: "bk-tile", "data-book": b.id, onclick: () => openBook(b) },
+    el("span", { class: "bk-c" }, bookCover(b), b.status ? el("span", { class: `bk-tag ${b.status}` }, BOOK_STATUS[b.status]) : null),
+    el("span", { class: "bk-t" }, coverTitle(b.title)),
+    el("span", { class: "bk-m" }, mentions(b)));
+}
+function bookRow(b) {
+  return el("div", { class: "bk-row", "data-book": b.id },
+    el("button", { type: "button", class: "bk-open", onclick: () => openBook(b) },
+      bookCover(b, true),
+      el("span", { class: "bk-tx" }, el("span", { class: "bk-t" }, b.title),
+        el("span", { class: "bk-m" }, [b.author, b.year, mentions(b)].filter(Boolean).join(" · ")))),
+    statusSeg(b));
+}
+function bookLinks(b) {
+  const q = enc([coverTitle(b.title), b.author].filter(Boolean).join(" "));
+  const ol = b.openlibrary_key ? `https://openlibrary.org${b.openlibrary_key}` : `https://openlibrary.org/search?q=${q}`;
+  const lib = b.isbn ? `https://search.worldcat.org/search?q=bn:${enc(b.isbn)}` : `https://search.worldcat.org/search?q=${q}`;
+  const shop = `https://uk.bookshop.org/search?keywords=${b.isbn ? enc(b.isbn) : q}`;
+  return el("p", { class: "bs-links" },
+    el("a", { href: ol, target: "_blank", rel: "noopener" }, "Open Library"),
+    el("a", { href: lib, target: "_blank", rel: "noopener" }, "Library"),
+    el("a", { href: shop, target: "_blank", rel: "noopener" }, "Bookshop"));
+}
+function openBook(b) {
+  renderBook(b);
+  $("book-sheet").hidden = false;
+  $("book-sheet").querySelector(".close").focus();
+}
+function renderBook(b, fixing = false) {
+  $("bs-title").textContent = "Book";
+  const by = [b.author, b.year].filter(Boolean).join(" · ");
+  const fix = fixing ? el("form", { class: "bs-fix", onsubmit: (e) => { e.preventDefault(); fixBook(b, e.currentTarget); } },
+    el("label", {}, "Title", el("input", { name: "title", value: b.title, required: true, autocomplete: "off" })),
+    el("label", {}, "Author", el("input", { name: "author", value: b.author || "", autocomplete: "off" })),
+    el("span", { class: "bs-fix-go" }, el("button", { type: "submit", class: "chip-btn" }, "Save"),
+      el("button", { type: "button", class: "linkish", onclick: () => renderBook(b) }, "Cancel"))) : null;
+  $("bs-body").replaceChildren(...[
+    el("div", { class: "bs-top" }, el("span", { class: "bs-cover" }, bookCover(b)),
+      el("div", {}, el("p", { class: "bs-name" }, b.title), by ? el("p", { class: "bs-by muted" }, by) : null, statusSeg(b, () => renderBook(b)))),
+    el("h3", { class: "bs-h" }, b.notes.length === 1 ? "Mentioned in 1 note" : `Mentioned in ${b.notes.length} notes`),
+    el("ul", { class: "bs-notes" }, ...b.notes.map((n) => el("li", {},
+      n.locked ? el("span", { class: "muted" }, n.title)
+        : el("button", { type: "button", class: "linkish", onclick: () => { closeOverlay("book-sheet"); openNote(n.id); } }, n.title, n.pages ? el("span", { class: "muted" }, " · pages") : null)))),
+    el("h3", { class: "bs-h" }, "Find it"),
+    bookLinks(b),
+    fix ?? el("p", { class: "bs-wrong muted" }, "Wrong book? ",
+      el("button", { type: "button", class: "linkish", onclick: () => renderBook(b, true) }, "Not this book"), " · ",
+      el("button", { type: "button", class: "linkish", onclick: () => notABook(b) }, "Not a book")),
+  ].filter(Boolean));
+  if (fixing) $("bs-body").querySelector("input").focus();
+}
+async function fixBook(b, form) {
+  const go = form.querySelector("button[type=submit]");
+  go.disabled = true; go.textContent = "Looking it up…";
+  try {
+    const { book, found } = await api({ action: "book_fix", id: b.id, title: form.title.value.trim(), author: form.author.value.trim() });
+    bk.list = bk.list.filter((x) => x.id !== b.id && x.id !== book?.id);
+    if (book) { bk.list.push(book); renderBook(book); }
+    renderBooks();
+    toast(found ? "Book corrected" : "Book corrected; Open Library doesn't know it, so the links search for it");
+  } catch (e) { toast(e.message); go.disabled = false; go.textContent = "Save"; }
+}
+async function notABook(b) {
+  try {
+    await api({ action: "not_book", id: b.id });
+    closeOverlay("book-sheet");
+    bk.list = bk.list.filter((x) => x.id !== b.id); renderBooks();
+    toast(`${coverTitle(b.title)} is off the board`, { label: "Undo", onclick: async () => {
+      try { await api({ action: "not_book", id: b.id, undo: true }); bk.list.push(b); renderBooks(); } catch (e) { toast(e.message); } } });
+  } catch (e) { toast(e.message); }
+}
+$("book-sheet").addEventListener("click", (e) => { if (e.target === e.currentTarget) closeOverlay("book-sheet"); });
+addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("book-sheet").hidden) { e.preventDefault(); closeOverlay("book-sheet"); } });
 
 // ---------- book pages ----------
 // What hopper-book found: the book (or a question about it), then each page's words with the reader's highlights and
@@ -2922,7 +3076,7 @@ function renderBar() {
     row.scrollLeft = was;
   }
   const k = state.kind && state.kinds.find((x) => x.key === state.kind);
-  const where = state.boards ? "Projects" : k ? k.name : state.stack ? coverTitle(state.stack.title) : state.bin ? "Bin" : state.archived ? "Archived"
+  const where = state.boards ? "Projects" : k ? k.name : state.stack ? coverTitle(state.stack.title) : state.bin ? "Bin" : state.archived ? "Archived" : state.books ? "Books"
     : (p ? p.name + (state.topic ? ` · ${state.topic}` : "") : "All notes") + (state.stacked && !state.q ? " · Stacked" : "");
   const inProject = p && !state.boards && !k && !state.stack && !state.bin && !state.archived;
   $("lb-where").replaceChildren(...[inProject ? projIcon(p) : null, where].filter(Boolean));
@@ -2933,7 +3087,7 @@ function closeNav() { $("nav-sheet").hidden = true; $("ns-q").blur(); }
 function renderNav() {
   const f = $("ns-q").value.trim(), fl = f.toLowerCase();
   const match = (s) => !fl || s.toLowerCase().includes(fl);
-  const normal = !state.archived && !state.bin;
+  const normal = !state.archived && !state.bin && !state.books;
   const row = (label, ic, on, onclick, count) => el("button", { type: "button", class: on ? "ns-row on" : "ns-row", onclick },
     typeof ic === "string" ? icon(ic) : ic, el("span", { class: "ns-name" }, label), count != null ? el("span", { class: "ns-cnt" }, count.toLocaleString("en-GB")) : null);
   const group = (label) => el("p", { class: "ns-grp" }, label);
@@ -2968,6 +3122,7 @@ function renderNav() {
   // Smart boards above the projects (further from the thumb): Hopper keeps them, so they change less often.
   const kinds = state.kinds.filter((k) => match(k.name)).slice().reverse()
     .map((k) => row(k.name, "folder", normal && state.kind === k.key, () => { closeNav(); setView(null); pickKind(k.key); }, k.notes));
+  if (state.bookTile && match("Books")) kinds.push(row("Books", "book", !!state.books, () => { closeNav(); openView("books"); }, state.bookTile.count));
   if (kinds.length) kids.push(group("Sorted by Hopper"), ...kinds);
   if (projs.length || all || make || boards) kids.push(group("Projects · hold one to pin it"), make, ...projs.map(projectRow), all, boards);
   if (!fl && normal && state.project && state.topics.length) {
