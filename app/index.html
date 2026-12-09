@@ -97,6 +97,13 @@
       <nav id="topic-cards" class="tshelf" aria-label="Topics"></nav>
     </section>
     <div id="view-banner" class="view-banner" hidden><span id="view-title"></span><span class="view-actions"><button id="view-empty" class="danger" hidden>Empty Bin</button><button id="view-exit">Back to notes</button></span></div>
+    <!-- Books (9 Dec 2026, Keith chose "A, with B as a toggle"): every book in the notes, as covers or a list, with a reading tracker. -->
+    <section id="books" class="books" aria-label="Books" hidden>
+      <div class="bk-head"><h2 id="bk-count"></h2><span id="bk-mode"></span></div>
+      <p class="muted bk-lede">Every book Hopper found in your notes: reading lists, recommendations and book pages. Tap one to mark it, see where it's mentioned or find a copy.</p>
+      <div id="bk-bar" class="bk-bar"></div>
+      <div id="bk-grid"></div>
+    </section>
     <!-- Sorting into sections (7 Dec 2026): inside a project with sections, Unsorted | All, then the inbox or All sorted. -->
     <div id="sort-head" class="sort-head" hidden></div>
     <div id="sort-empty" class="sort-empty" hidden><div class="tick" aria-hidden="true">✓</div><h3>All sorted</h3><p class="muted">Every note in this project is in a section.</p><button type="button" id="sort-all" class="chip-btn">Show all notes</button></div>
@@ -124,6 +131,7 @@
   </div>
   <div id="menu" class="menu" hidden>
     <button id="all-projects-btn">All projects</button>
+    <button id="books-btn">Books</button>
     <button id="archived-btn">Archived</button>
     <button id="bin-btn">Bin</button>
     <button id="signout-btn">Sign out</button>
@@ -276,6 +284,14 @@
     <div class="sheet-head"><h2>Add a topic</h2><button class="icon-btn close" data-close="tag-sheet" aria-label="Close">✕</button></div>
     <input id="tag-filter" class="quiet-input" type="search" placeholder="Filter topics…" autocomplete="off">
     <div id="tag-list" class="tag-list"></div>
+  </div>
+</section>
+
+<!-- One book from the Books board: mark it, the notes that mention it, where to find a copy, and corrections. -->
+<section id="book-sheet" class="overlay" hidden>
+  <div class="sheet book-sheet" role="dialog" aria-modal="true" aria-labelledby="bs-title">
+    <div class="sheet-head"><h2 id="bs-title">Book</h2><button class="icon-btn close" data-close="book-sheet" aria-label="Close">✕</button></div>
+    <div id="bs-body"></div>
   </div>
 </section>
 

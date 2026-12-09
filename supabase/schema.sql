@@ -40,6 +40,9 @@
 -- 20261208183000_hopper_look_vectors: hopper.look_vectors (one CLIP vector per picture) and hopper.look_failures
 -- (below), hopper.looks_waiting(), hopper.look_sweep() with settings.auto_look and the hopper-look-sweep cron job
 -- (odd minutes), and the notes_drop_looks_on_lock trigger.
+-- 20261209183000_hopper_book_lists: notes.book_list, works.cover_id and isbn, note_works added_by 'list',
+-- hopper.lists_waiting(), book_sweep reads one list after the pages, locking clears the list and its links.
+-- 20261209203000_hopper_books_board: works.reading_status, status_at and not_book (the Books board).
 --
 -- Extensions used (in schema extensions): vector, pg_net, pg_cron.
 -- Grants: every table and view here has access revoked from public, anon and authenticated.
@@ -83,6 +86,7 @@ create table hopper.notes (
   borrow text[] not null default '{}'::text[], -- what Keith wants to learn from it (layout, type, palette...)
   borrow_inferred boolean not null default false,
   book_read jsonb,                        -- book pages: { status, book, candidates, rejected, page } (hopper-book, Keith's answers)
+  book_list jsonb,                        -- book lists: { v, status ('listed'|'not-list'), books: [{ as_written, title, author, year, confidence, note, openlibrary_key, cover_id, isbn, work_id }], model, read_at }
   constraint notes_pkey primary key (id),
   constraint notes_keep_file_key unique (keep_file),
   constraint notes_confidence_check check (confidence in ('high','medium','low')),
@@ -238,6 +242,11 @@ create table hopper.works (
   publisher text,
   edition text,
   openlibrary_key text,
+  cover_id integer,                       -- Open Library cover id (book lists)
+  isbn text,
+  reading_status text check (reading_status in ('to', 'reading', 'read')), -- Keith's own, on the Books board
+  status_at timestamptz,
+  not_book boolean not null default false, -- "Not a book": off the Books board for good
   constraint works_title_person_id_key unique (title, person_id)
 );
 
@@ -271,7 +280,7 @@ create table hopper.note_works (
   work_id uuid not null references hopper.works(id) on delete cascade,
   confidence text check (confidence in ('high','medium','low')),
   confirmed boolean not null default false,
-  added_by text not null default 'ai' check (added_by in ('ai','reader','keith')), -- tagger, hopper-book or Keith
+  added_by text not null default 'ai' check (added_by in ('ai','reader','keith','list')), -- tagger, hopper-book pages, Keith, or a book list
   primary key (note_id, work_id)
 );
 
@@ -404,6 +413,7 @@ create or replace view hopper.notes_for_ai as
 -- trigger attachments_infer_medium after insert on hopper.attachments -> hopper.medium_from_image()
 
 -- Book pages waiting for hopper-book, and the sweep (bodies in 20261203180000_hopper_book_pages).
+-- function hopper.lists_waiting() returns setof uuid (book-list notes to read, 20261209183000);
 -- function hopper.books_waiting() returns setof uuid; function hopper.book_sweep() returns bigint (off unless settings.auto_book = 'on')
 -- Other images waiting for their words to be read, and the sweep (bodies in 20261204120000_hopper_image_words).
 -- function hopper.words_waiting() returns setof uuid; function hopper.words_sweep() returns bigint (off unless settings.auto_words = 'on')
