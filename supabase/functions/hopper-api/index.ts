@@ -950,6 +950,11 @@ async function cards(rows: any[]) {
   // HOP-36: the note's first line and summary, for a display title where the title is missing or a file name.
   const heads = new Map((open.length ? await sql`select id, left(body, 300) as head, summary from hopper.notes
                           where id = any(${sql.array(open)}::uuid[]) and not is_locked` : []).map((h: any) => [h.id, h]));
+  // Projects on a card are the ones Keith filed it in (9 Dec 2026); Hopper's own guesses are suggestions, not projects.
+  const filed = new Map((open.length ? await sql`select np.note_id, array_agg(p.name order by p.name) as names
+                          from hopper.note_projects np join hopper.projects p on p.id = np.project_id
+                          where np.note_id = any(${sql.array(open)}::uuid[]) and np.confirmed group by np.note_id` : [])
+                          .map((r: any) => [r.note_id, r.names]));
   return rows.map((r) => {
     const bin = r.deleted_at ? { deleted_at: r.deleted_at, erases_at: erasesAt(r.deleted_at) } : {};
     return r.is_locked
@@ -959,7 +964,7 @@ async function cards(rows: any[]) {
         image: r.image_path ? urls[r.image_path] ?? null : (r.link_thumb ?? null),
         video: clips.has(r.image_path) ? { url: urls[clips.get(r.image_path).video_path] ?? null, loops: !!clips.get(r.image_path).video_loops } : null,
         host: r.link_url ? String(r.link_url).replace(/^https?:\/\/(www\.)?/, "").split("/")[0] : null,
-        projects: r.projects ?? [], score: r.score ?? undefined, pinned: !!r.pinned, color: r.keep_color ?? null,
+        projects: filed.get(r.id) ?? [], score: r.score ?? undefined, pinned: !!r.pinned, color: r.keep_color ?? null,
         media: media.get(r.id) ?? null, ...bin,
         display_title: displayTitle(r.title, heads.get(r.id)?.head ?? null, heads.get(r.id)?.summary ?? null, r.format),
       };
@@ -1220,7 +1225,7 @@ async function stackGroups(project: string | null, topic: string | null) {
       left join hopper.people pe on pe.id = wk.person_id
       where n.deleted_at is null and not n.archived and not n.is_locked
         and (n.medium is distinct from 'book-page' or nw.added_by in ('reader', 'keith'))
-        and (${project}::uuid is null or exists (select 1 from hopper.note_projects np where np.note_id = n.id and np.project_id = ${project}::uuid))
+        and (${project}::uuid is null or exists (select 1 from hopper.note_projects np where np.note_id = n.id and np.project_id = ${project}::uuid and np.confirmed))
         and ${topicMatch(project, topic)}
     ), g as (
       select key from w where key <> '' group by key
@@ -1321,10 +1326,11 @@ Deno.serve(async (req: Request) => {
       case "projects": {
         // Pinned projects first, in the order they were pinned (HOP-13); then by most recent note.
         const rows = await sql`
-          select p.id, p.name, count(n.id)::int as notes, max(n.created_at) as last_activity, p.pinned_at is not null as pinned, p.ink, p.icon
+          select p.id, p.name, count(n.id) filter (where np.confirmed)::int as notes, count(n.id) filter (where not np.confirmed and not n.is_locked)::int as suggested,
+                 max(n.created_at) filter (where np.confirmed) as last_activity, p.pinned_at is not null as pinned, p.ink, p.icon
           from hopper.projects p left join hopper.note_projects np on np.project_id = p.id
           left join hopper.notes n on n.id = np.note_id and not n.archived and n.deleted_at is null
-          group by p.id, p.name, p.pinned_at, p.ink, p.icon order by p.pinned_at nulls last, max(n.created_at) desc nulls last`;
+          group by p.id, p.name, p.pinned_at, p.ink, p.icon order by p.pinned_at nulls last, max(n.created_at) filter (where np.confirmed) desc nulls last`;
         // Boards home (7 Dec 2026, Keith picked "A · Boards home"): each project is a board whose cover is its newest
         // three pictures, with recent note titles in the spare places of a project with few pictures. All notes is the
         // first board. Locked, archived and binned notes never reach a cover.
@@ -1332,7 +1338,7 @@ Deno.serve(async (req: Request) => {
           with live as (
             select np.project_id, n.id, n.title, n.image_path, n.link_thumb, n.created_at, n.format
             from hopper.note_projects np join hopper.note_cards n on n.id = np.note_id
-            where not n.is_locked and not n.archived and n.deleted_at is null),
+            where np.confirmed and not n.is_locked and not n.archived and n.deleted_at is null),
           ranked as (select *, row_number() over (partition by project_id, (image_path is not null or link_thumb is not null)
                                                   order by created_at desc) as rn from live)
           select * from ranked where rn <= 6 order by created_at desc`;
@@ -1343,7 +1349,7 @@ Deno.serve(async (req: Request) => {
         const meta = await sql`
           select p.id, p.description, count(distinct nt.topic_id) filter (where t.name <> 'Unsorted')::int as topics,
                  (select count(*)::int from hopper.sections s where s.project_id = p.id) as sections
-          from hopper.projects p left join hopper.note_projects np on np.project_id = p.id
+          from hopper.projects p left join hopper.note_projects np on np.project_id = p.id and np.confirmed
           left join hopper.note_topics nt on nt.note_id = np.note_id left join hopper.topics t on t.id = nt.topic_id
           group by p.id, p.description`;
         // Smart boards: Hopper's own groupings by what a note is, with the same kind of cover.
@@ -1410,11 +1416,11 @@ Deno.serve(async (req: Request) => {
         const [p] = await sql`select id, name from hopper.projects where id = ${b.project_id ?? null}::uuid`;
         if (!p) return json({ error: "not found" }, 404);
         const only = await sql`
-          select n.id from hopper.notes n join hopper.note_projects np on np.note_id = n.id and np.project_id = ${p.id}
+          select n.id from hopper.notes n join hopper.note_projects np on np.note_id = n.id and np.project_id = ${p.id} and np.confirmed
           where n.deleted_at is null
-            and not exists (select 1 from hopper.note_projects o where o.note_id = n.id and o.project_id <> ${p.id})`;
+            and not exists (select 1 from hopper.note_projects o where o.note_id = n.id and o.project_id <> ${p.id} and o.confirmed)`;
         const [{ notes }] = await sql`select count(*)::int as notes from hopper.note_projects np join hopper.notes n on n.id = np.note_id
-                                      where np.project_id = ${p.id} and n.deleted_at is null`;
+                                      where np.project_id = ${p.id} and np.confirmed and n.deleted_at is null`;
         if (b.preview) return json({ name: p.name, notes, only_here: only.length });
         const ids = only.map((r: any) => r.id);
         await sql.begin(async (tx: any) => {
@@ -1454,12 +1460,14 @@ Deno.serve(async (req: Request) => {
           // A sectioned project's cards are its sections, in Keith's order, empty ones too (he has just made them).
           const counts = await sql`
             select ns.section_id, count(*)::int as notes from hopper.note_sections ns join hopper.notes n on n.id = ns.note_id
+            join hopper.note_projects np on np.note_id = n.id and np.project_id = ${b.project_id}::uuid and np.confirmed
             where ns.section_id = any(${sql.array(own.map((s: any) => s.id))}::uuid[]) and n.deleted_at is null and not n.archived
             group by ns.section_id`;
           const pics = await sql`
             select section_id, image_path, link_thumb from (
               select ns.section_id, n.image_path, n.link_thumb, row_number() over (partition by ns.section_id order by n.created_at desc) as rn
               from hopper.note_sections ns join hopper.note_cards n on n.id = ns.note_id
+              join hopper.note_projects np on np.note_id = n.id and np.project_id = ${b.project_id}::uuid and np.confirmed
               where ns.section_id = any(${sql.array(own.map((s: any) => s.id))}::uuid[])
                 and not n.is_locked and not n.archived and n.deleted_at is null
                 and (n.image_path is not null or n.link_thumb is not null)) x
@@ -1475,7 +1483,7 @@ Deno.serve(async (req: Request) => {
           join hopper.topics t on t.id = nt.topic_id
           join hopper.note_projects np on np.note_id = nt.note_id
           join hopper.notes n on n.id = nt.note_id and n.deleted_at is null
-          where np.project_id = ${b.project_id} and t.name <> 'Unsorted'
+          where np.project_id = ${b.project_id} and np.confirmed and t.name <> 'Unsorted'
           group by t.name order by count(*) desc limit 12`;
         // Topic cards (boards home): each topic's newest four pictures in this project, unlocked and live notes only.
         const pics = await sql`
@@ -1484,7 +1492,7 @@ Deno.serve(async (req: Request) => {
             from hopper.note_topics nt join hopper.topics t on t.id = nt.topic_id
             join hopper.note_projects np on np.note_id = nt.note_id
             join hopper.note_cards n on n.id = nt.note_id
-            where np.project_id = ${b.project_id} and not n.is_locked and not n.archived and n.deleted_at is null
+            where np.project_id = ${b.project_id} and np.confirmed and not n.is_locked and not n.archived and n.deleted_at is null
               and (n.image_path is not null or n.link_thumb is not null)) x
           where rn <= 4`;
         const urls = await signed(pics.map((r: any) => r.image_path));
@@ -1506,6 +1514,25 @@ Deno.serve(async (req: Request) => {
         const stacked = Boolean(b.stacked) && !b.unsorted && !archived && pinned !== true && !kind;
         const groups = stacked ? await stackGroups(project, topic) : [];
         const hide = [...new Set(groups.flatMap((g) => g.note_ids))];
+        // Suggested projects (9 Dec 2026, Keith): a project's Suggested list holds the notes Hopper would have filed there
+        // on its own (unconfirmed project rows), newest first, with how many wait and why each was suggested. Adding one
+        // is the tag action's confirm; refusing is its remove, which also stops Hopper suggesting it again.
+        if (b.suggested && project && !topic && !kind && !archived) {
+          const rows = await sql`
+            select n.*, np.confidence as s_confidence,
+                   (select coalesce(nullif(r.title, ''), left(r.summary, 60)) from hopper.notes r where r.id = np.reason_note_id and not r.is_locked and r.deleted_at is null) as s_near
+            from hopper.note_projects np join hopper.note_cards n on n.id = np.note_id
+            where np.project_id = ${project}::uuid and not np.confirmed and not n.is_locked and not n.archived and n.deleted_at is null
+              and (${before}::timestamptz is null or n.created_at < ${before}::timestamptz)
+            order by n.created_at desc limit ${limit}`;
+          const [{ total }] = await sql`select count(*)::int as total from hopper.note_projects np join hopper.notes n on n.id = np.note_id
+            where np.project_id = ${project}::uuid and not np.confirmed and not n.is_locked and not n.archived and n.deleted_at is null`;
+          const [p] = await sql`select id, name from hopper.projects where id = ${project}::uuid`;
+          const by = new Map(rows.map((r: any) => [r.id, r]));
+          const notes = (await cards(rows)).map((c: any) => ({ ...c,
+            suggest_project: p ? { project_id: p.id, name: p.name, confidence: by.get(c.id)?.s_confidence ?? null, near: by.get(c.id)?.s_near ?? null } : null }));
+          return json({ notes, suggested: total });
+        }
         // Sorting into sections (7 Dec 2026): unsorted brings a sectioned project's inbox, the notes in none of its
         // sections, with how many there are and Hopper's guess at a section for each.
         const [sec] = project ? await sql`select exists (select 1 from hopper.sections s where s.project_id = ${project}::uuid) as yes` : [{ yes: false }];
@@ -1518,14 +1545,14 @@ Deno.serve(async (req: Request) => {
                                                           where ns.note_id = n.id and s.project_id = ${unsorted}::uuid))
             and (${pinned}::boolean is null or n.pinned = ${pinned}::boolean)
             and (${before}::timestamptz is null or n.created_at < ${before}::timestamptz)
-            and (${project}::uuid is null or exists (select 1 from hopper.note_projects np where np.note_id = n.id and np.project_id = ${project}::uuid))
+            and (${project}::uuid is null or exists (select 1 from hopper.note_projects np where np.note_id = n.id and np.project_id = ${project}::uuid and np.confirmed))
             and ${topicMatch(project, topic)}
             and (${kind}::text is null or n.id = any(${sql.array(onKind)}::uuid[]))
           order by n.created_at desc limit ${limit}`;
         if (unsorted) {
           const [{ total }] = await sql`select count(*)::int as total from hopper.notes n
             where not n.archived and n.deleted_at is null
-              and exists (select 1 from hopper.note_projects np where np.note_id = n.id and np.project_id = ${unsorted}::uuid)
+              and exists (select 1 from hopper.note_projects np where np.note_id = n.id and np.project_id = ${unsorted}::uuid and np.confirmed)
               and not exists (select 1 from hopper.note_sections ns join hopper.sections s on s.id = ns.section_id
                               where ns.note_id = n.id and s.project_id = ${unsorted}::uuid)`;
           const guesses = await sectionGuesses(unsorted, rows.map((r: any) => r.id));
@@ -1663,16 +1690,24 @@ Deno.serve(async (req: Request) => {
         const tags = await sql`
           select 'project' as kind, p.name, np.confidence, np.confirmed, np.added_by,
                  (select coalesce(nullif(r.title, ''), left(r.summary, 60)) from hopper.notes r where r.id = np.reason_note_id and not r.is_locked and r.deleted_at is null) as near
-            from hopper.note_projects np join hopper.projects p on p.id = np.project_id where np.note_id = ${n.id}
+            from hopper.note_projects np join hopper.projects p on p.id = np.project_id where np.note_id = ${n.id} and np.confirmed
           union all select 'topic', t.name, nt.confidence, null, null, null from hopper.note_topics nt join hopper.topics t on t.id = nt.topic_id where nt.note_id = ${n.id}
           union all select 'person', p.name, np.confidence, np.confirmed, null, null from hopper.note_people np join hopper.people p on p.id = np.person_id where np.note_id = ${n.id}
           union all select 'work', w.title, nw.confidence, null, null, null from hopper.note_works nw join hopper.works w on w.id = nw.work_id where nw.note_id = ${n.id}`;
+        // Suggested projects (9 Dec 2026, Keith): a project holds only what he filed, himself or by asking Claude.
+        // Where Hopper would have filed the note on its own, the closest guess comes back as one suggestion to add or refuse.
+        const [suggest] = await sql`
+          select p.id as project_id, p.name, np.confidence, np.added_by,
+                 (select coalesce(nullif(r.title, ''), left(r.summary, 60)) from hopper.notes r where r.id = np.reason_note_id and not r.is_locked and r.deleted_at is null) as near
+            from hopper.note_projects np join hopper.projects p on p.id = np.project_id
+           where np.note_id = ${n.id} and not np.confirmed
+           order by case np.confidence when 'high' then 0 when 'medium' then 1 else 2 end, np.added_by = 'ai' desc, p.name limit 1`;
         // Sections: the note's own, and every section of its projects to choose from.
         const sections = await sql`
           select s.id, s.name, p.id as project_id, p.name as project,
                  ns.note_id is not null as filed, ns.confirmed, ns.added_by, ns.confidence
           from hopper.sections s join hopper.projects p on p.id = s.project_id
-          join hopper.note_projects np on np.project_id = p.id and np.note_id = ${n.id}
+          join hopper.note_projects np on np.project_id = p.id and np.note_id = ${n.id} and np.confirmed
           left join hopper.note_sections ns on ns.section_id = s.id and ns.note_id = ${n.id}
           order by p.name, s.position nulls last, s.created_at, s.name`;
         const links = await sql`select url, page_title, page_text, thumbnail_url, captured_on, page_height_px_at_1440, videos_on_page, layout_read,
@@ -1704,6 +1739,7 @@ Deno.serve(async (req: Request) => {
               good_for: n.set_read.good_reference_for ?? [], borrow: n.set_read.how_to_borrow || null,
             } : null,
             tags,
+            suggest_project: suggest ?? null,
             sections: sections.map((s: any) => ({ id: s.id, name: s.name, project_id: s.project_id, project: s.project, filed: s.filed,
               confirmed: s.filed ? s.confirmed : null, added_by: s.added_by ?? null, confidence: s.confidence ?? null })),
             links: links.map(({ layout_read, ...l }: any) => ({ ...l, page_read: pageReadFor(layout_read) })),
@@ -1907,6 +1943,26 @@ Deno.serve(async (req: Request) => {
         } else return json({ error: "bad op" }, 400);
         await sql`insert into hopper.corrections (note_id, facet, action, old_value, new_value)
                   values (${n.id}, ${kind}, ${op}, ${op === "add" ? null : name}::text, ${op === "remove" ? null : name}::text)`;
+        return json({ ok: true });
+      }
+      case "unsuggest": {
+        // Undo for a suggested project (9 Dec 2026): { id, project_id, added } puts Hopper's suggestion back as it was.
+        // An added note leaves the project and is a suggestion again; a refused one is suggested again.
+        const [n] = await sql`select id, is_locked, deleted_at from hopper.notes where id = ${b.id ?? null}::uuid`;
+        if (!n || n.is_locked) return json({ error: "not available" }, 404);
+        const [p] = await sql`select id, name from hopper.projects where id = ${b.project_id ?? null}::uuid`;
+        if (!p) return json({ error: "No such project." }, 404);
+        await sql.begin(async (tx: any) => {
+          if (b.added) {
+            await tx`update hopper.note_projects set confirmed = false, is_anchor = false where note_id = ${n.id} and project_id = ${p.id}`;
+          } else {
+            await tx`delete from hopper.tag_rejections where note_id = ${n.id} and project_id = ${p.id}`;
+            await tx`insert into hopper.note_projects (note_id, project_id, confidence, confirmed, added_by)
+                     values (${n.id}, ${p.id}, 'medium', false, 'ai') on conflict do nothing`;
+          }
+          await tx`insert into hopper.corrections (note_id, facet, action, old_value, new_value)
+                   values (${n.id}, 'project', 'undo', ${b.added ? "confirm" : "remove"}, ${p.name})`;
+        });
         return json({ ok: true });
       }
       case "capture": {

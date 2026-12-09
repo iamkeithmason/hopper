@@ -82,7 +82,7 @@ def main():
                       f"{w}: the capture carries the link, the shared text, no note and route share")
             check(pg.is_hidden("#capture"), f"{w}: no sheet stands between the share and the save")
             t = pg.text_content("#toast") or ""
-            check(pg.is_visible("#toast") and "Saved, filed in Portfolio" in t, f"{w}: the toast says it's saved ({t})")
+            check(pg.is_visible("#toast") and "Saved. Hopper suggests Portfolio" in t, f"{w}: the toast says it's saved, and Hopper only suggests a project ({t})")
             check(pg.is_visible("#toast .toast-act"), f"{w}: the toast offers Add note")
             box = pg.locator("#toast").bounding_box()
             check(box and box["x"] >= 0 and box["x"] + box["width"] <= w, f"{w}: the toast fits on screen")

@@ -902,6 +902,16 @@ button.chip { font: inherit; color: inherit; }
 @media (hover: hover) { .card .c-guess:hover { background: var(--brand-ink); color: var(--card); box-shadow: none; } .card .c-guess:hover .arr { color: inherit; } }
 .project-head.sorting { position: sticky; top: var(--stick); z-index: 9; background: var(--bg); }
 #home:has(header#top.hide) .project-head.sorting { top: var(--stick-hidden); }
+/* Suggested projects (9 Dec 2026): Hopper's guess at a project, dashed until Keith adds it; Add and ✕ on Suggested cards. */
+.chip.sug { background: none; border: 1.5px dashed var(--faint); padding: 0; gap: 0; color: var(--mid); }
+.chip.sug button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; display: inline-flex; align-items: center; gap: var(--space-4); padding: var(--space-2) var(--space-10); }
+.chip.sug .plus { color: var(--ink); }
+.chip.sug .sug-no { padding-left: var(--space-6); color: var(--soft); border-left: 1px solid var(--line); }
+@media (hover: hover) { .chip.sug button:hover { color: var(--ink); } }
+.chips .sug-why { flex-basis: 100%; margin: var(--space-2) 0 0; color: var(--soft); font-size: var(--fs-caption); line-height: var(--lh-caption); }
+.card .c-sug { position: relative; z-index: 1; display: flex; gap: var(--space-4); margin: 0 var(--space-8) var(--space-8); }
+.card .c-sug .c-guess { margin: 0; }
+.card .c-sug .c-no { color: var(--soft); }
 .card.filing { opacity: 0; scale: 0.85; transition: opacity var(--dur-exit) var(--ease-exit), scale var(--dur-exit) var(--ease-exit); }
 .card.dragging { opacity: 0.3; }
 .drag-ghost { position: fixed; left: 0; top: 0; z-index: 50; pointer-events: none; margin: 0; transform-origin: 0 0; box-shadow: var(--shadow-pop); border-radius: var(--radius-card); }

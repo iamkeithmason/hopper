@@ -28,6 +28,9 @@ import { encodeBase64 } from "jsr:@std/encoding@1/base64";
 // Version 14 (4 Dec 2026): get_video_motion. Saved clips (X videos) carry a motion read from hopper-motion: measured
 // timings (segments, ease shape, cuts) and moves read from frame sheets. The tool lists clips, or gives one note's reads
 // with its sheets as images; a clip not measured yet gets its sheets made on the spot (no model, no cost).
+// Version 16 (9 Dec 2026, Keith): projects are deliberate. Only what Keith filed, himself or by asking Claude, is in a
+// project; Hopper's own filings are suggestions (unconfirmed note_projects rows), listed by get_note as suggested_projects
+// and left out of every project filter and count.
 // Version 15 (9 Dec 2026): search by looks. search_notes and search_references also match the query against each
 // picture's CLIP vector (hopper.look_vectors), so pictures are found by what they show, not only by what a read says.
 // Lets Claude search Hopper and use its design reference library from any MCP client, and save new
@@ -205,7 +208,7 @@ const TOOLS = [
   {
     name: "save_to_hopper",
     title: "Save to Hopper",
-    description: "Save a new note to Keith's Hopper: a web page, a design reference, a quote or an image. Or, with add_to, add another page of the same site (a case study, an about page) to a note already in Hopper, as screenshots and a link. Use only when Keith has asked you to save something. Hopper fetches the page's title, text and preview image itself, keeps its own copies of any image_urls you give, then files, tags and design-reads the note in the background. Pass the page URL and, for visual references, up to 4 direct addresses of the images on the page that matter (the src of <img> elements or og:image, not your own screenshots). Set page_screenshot to true to have Hopper photograph the page itself (first screen and whole page at 1440 wide, and the first screen on a phone) so its layout is kept; this takes 15 to 60 seconds. Write why_saved as Keith's reason in one line; it is the most useful field for finding the note later. Give medium (what it is) and borrow (what Keith wants to learn from it) whenever you can: they decide how Hopper reads the note and are how it is found again. If the URL is already saved, nothing is added and the existing note's id is returned (pass again: true to save it a second time). Hopper files the note in projects by itself unless you pass projects. This tool only adds: to correct where a note is filed, use set_note_projects.",
+    description: "Save a new note to Keith's Hopper: a web page, a design reference, a quote or an image. Or, with add_to, add another page of the same site (a case study, an about page) to a note already in Hopper, as screenshots and a link. Use only when Keith has asked you to save something. Hopper fetches the page's title, text and preview image itself, keeps its own copies of any image_urls you give, then files, tags and design-reads the note in the background. Pass the page URL and, for visual references, up to 4 direct addresses of the images on the page that matter (the src of <img> elements or og:image, not your own screenshots). Set page_screenshot to true to have Hopper photograph the page itself (first screen and whole page at 1440 wide, and the first screen on a phone) so its layout is kept; this takes 15 to 60 seconds. Write why_saved as Keith's reason in one line; it is the most useful field for finding the note later. Give medium (what it is) and borrow (what Keith wants to learn from it) whenever you can: they decide how Hopper reads the note and are how it is found again. If the URL is already saved, nothing is added and the existing note's id is returned (pass again: true to save it a second time). A project is Keith's own choice: pass projects when he has said where the note belongs. Without them Hopper only suggests projects, which Keith adds or refuses in the app. This tool only adds: to change where a note is filed, use set_note_projects.",
     inputSchema: {
       type: "object",
       properties: {
@@ -227,7 +230,7 @@ const TOOLS = [
   {
     name: "set_note_projects",
     title: "Set a note's projects",
-    description: "Replace the projects a note is filed in, e.g. to move a note Hopper filed in the wrong project. Use when Keith asks, or to correct a note you just saved. Changes filing only, never the note's content. A project taken off is remembered, so Hopper's own filing won't put the note back in it. Returns the projects before and after.",
+    description: "Replace the projects a note is filed in, e.g. to move it, or to add a project Hopper suggested (get_note lists suggested_projects). Use only when Keith asks, or to correct a note you just saved. Projects are Keith's choice: never file a note on your own judgement. Changes filing only, never the note's content. A project taken off is remembered, so Hopper's own filing won't put the note back in it. Returns the projects before and after.",
     inputSchema: {
       type: "object",
       properties: {
@@ -888,11 +891,11 @@ async function searchNotes(a: any) {
     rows = await sql`
       select n.id, n.title, n.summary, n.why_saved, n.format, n.created_at, left(n.body, 300) as head,
         n.medium, n.medium_inferred, n.borrow, n.borrow_inferred,
-        (select array_agg(p.name) from hopper.note_projects np join hopper.projects p on p.id = np.project_id where np.note_id = n.id) as projects,
+        (select array_agg(p.name) from hopper.note_projects np join hopper.projects p on p.id = np.project_id where np.note_id = n.id and np.confirmed) as projects,
         (select l.url from hopper.note_links l where l.note_id = n.id limit 1) as link
       from hopper.notes_for_ai n
       where not n.archived
-        and (${pid}::uuid is null or exists (select 1 from hopper.note_projects np where np.note_id = n.id and np.project_id = ${pid}::uuid))
+        and (${pid}::uuid is null or exists (select 1 from hopper.note_projects np where np.note_id = n.id and np.project_id = ${pid}::uuid and np.confirmed))
         and (${m.medium}::text is null or n.medium = ${m.medium}::text)
         and (cardinality(${m.borrow}::text[]) = 0 or n.borrow @> ${m.borrow}::text[])
         and (${since}::timestamptz is null or n.created_at >= ${since}::timestamptz)
@@ -908,7 +911,7 @@ async function searchNotes(a: any) {
       with sem as (
         ${pid
           ? sql`select e.note_id from hopper.note_projects np join hopper.note_embeddings e on e.note_id = np.note_id
-                where np.project_id = ${pid} order by e.embedding <=> ${vec}::extensions.vector limit 60`
+                where np.project_id = ${pid} and np.confirmed order by e.embedding <=> ${vec}::extensions.vector limit 60`
           : modelled
           ? sql`select e.note_id from hopper.note_embeddings e join hopper.notes n on n.id = e.note_id
                 where (${m.medium}::text is null or n.medium = ${m.medium}::text)
@@ -927,7 +930,7 @@ async function searchNotes(a: any) {
                          (select string_agg(p.name, ' ') from hopper.note_people np join hopper.people p on p.id = np.person_id where np.note_id = n.id)) as tags
         from hopper.notes_for_ai n
         where ${pats.length > 0}
-          and (${pid}::uuid is null or exists (select 1 from hopper.note_projects np where np.note_id = n.id and np.project_id = ${pid}::uuid))),
+          and (${pid}::uuid is null or exists (select 1 from hopper.note_projects np where np.note_id = n.id and np.project_id = ${pid}::uuid and np.confirmed))),
       kw as (
         select k.id as note_id,
           greatest(${earn(share(sql`k.title`, pats), KW.title)}, ${earn(share(sql`k.why_saved`, pats), KW.why)},
@@ -951,11 +954,11 @@ async function searchNotes(a: any) {
           left join look l on l.note_id = c.note_id)
       select n.id, n.title, n.summary, n.why_saved, n.format, n.created_at, left(n.body, 300) as head, h.score,
         n.medium, n.medium_inferred, n.borrow, n.borrow_inferred,
-        (select array_agg(p.name) from hopper.note_projects np join hopper.projects p on p.id = np.project_id where np.note_id = n.id) as projects,
+        (select array_agg(p.name) from hopper.note_projects np join hopper.projects p on p.id = np.project_id where np.note_id = n.id and np.confirmed) as projects,
         (select l.url from hopper.note_links l where l.note_id = n.id limit 1) as link
       from hits h join hopper.notes_for_ai n on n.id = h.note_id
       where not n.archived and (h.bonus >= ${KW_RESCUE} or h.sem >= ${SEM_FLOOR} or h.look >= ${LOOK_FLOOR})
-        and (${pid}::uuid is null or exists (select 1 from hopper.note_projects np where np.note_id = n.id and np.project_id = ${pid}::uuid))
+        and (${pid}::uuid is null or exists (select 1 from hopper.note_projects np where np.note_id = n.id and np.project_id = ${pid}::uuid and np.confirmed))
         and (${m.medium}::text is null or n.medium = ${m.medium}::text)
         and (cardinality(${m.borrow}::text[]) = 0 or n.borrow @> ${m.borrow}::text[])
         and (${since}::timestamptz is null or n.created_at >= ${since}::timestamptz)
@@ -982,11 +985,11 @@ async function searchBoard(board: (typeof BOARDS)[number], q: string, fromQuery:
     select n.id, n.title, n.summary, n.why_saved, n.format, n.created_at, left(n.body, 300) as head,
       n.medium, n.medium_inferred, n.borrow, n.borrow_inferred, count(*) over () as total,
       case when ${vec}::text is null then null else 1 - (e.embedding <=> ${vec}::extensions.vector) end as score,
-      (select array_agg(p.name) from hopper.note_projects np join hopper.projects p on p.id = np.project_id where np.note_id = n.id) as projects,
+      (select array_agg(p.name) from hopper.note_projects np join hopper.projects p on p.id = np.project_id where np.note_id = n.id and np.confirmed) as projects,
       (select l.url from hopper.note_links l where l.note_id = n.id limit 1) as link
     from hopper.notes_for_ai n left join hopper.note_embeddings e on e.note_id = n.id
     where n.id = any(${sql.array(ids)}::uuid[])
-      and (${pid}::uuid is null or exists (select 1 from hopper.note_projects np where np.note_id = n.id and np.project_id = ${pid}::uuid))
+      and (${pid}::uuid is null or exists (select 1 from hopper.note_projects np where np.note_id = n.id and np.project_id = ${pid}::uuid and np.confirmed))
       and (${m.medium}::text is null or n.medium = ${m.medium}::text)
       and (cardinality(${m.borrow}::text[]) = 0 or n.borrow @> ${m.borrow}::text[])
       and (${since}::timestamptz is null or n.created_at >= ${since}::timestamptz)
@@ -1054,7 +1057,8 @@ async function getNote(a: any) {
                         from hopper.notes_for_ai where id = ${id}`;
   if (!n) return [text("No such note, or it is locked.")];
   const tags = await sql`
-    select 'project' as kind, p.name from hopper.note_projects np join hopper.projects p on p.id = np.project_id where np.note_id = ${id}
+    select 'project' as kind, p.name from hopper.note_projects np join hopper.projects p on p.id = np.project_id where np.note_id = ${id} and np.confirmed
+    union all select 'suggested_project', p.name from hopper.note_projects np join hopper.projects p on p.id = np.project_id where np.note_id = ${id} and not np.confirmed
     union all select 'topic', t.name from hopper.note_topics nt join hopper.topics t on t.id = nt.topic_id where nt.note_id = ${id}
     union all select 'person', p.name from hopper.note_people np join hopper.people p on p.id = np.person_id where np.note_id = ${id}
     union all select 'work', w.title from hopper.note_works nw join hopper.works w on w.id = nw.work_id where nw.note_id = ${id}`;
@@ -1077,7 +1081,7 @@ async function getNote(a: any) {
     text_length: cutShort ? body.length : undefined, text_from: cutShort ? p!.from : undefined,
     truncated: cutShort ? p!.to < body.length : undefined, next_offset: cutShort && p!.to < body.length ? p!.to : undefined,
     checklist: n.list_items ?? undefined, saved: day(n.created_at),
-    projects: group("project"), topics: group("topic"), people: group("person"), works: group("work"),
+    projects: group("project"), suggested_projects: group("suggested_project").length ? group("suggested_project") : undefined, topics: group("topic"), people: group("person"), works: group("work"),
     aesthetics: n.aesthetics, links, benchmark: bench,
     book: book?.book, pages_text: pp ? pp.text : undefined, pages_length: pagesShort ? pagesAll.length : undefined,
     pages_next_offset: pagesShort && pp!.to < pagesAll.length ? pp!.to : undefined,
@@ -1211,9 +1215,9 @@ async function suggestFor(projectId: string, about: string, limit = 12) {
   const rows = await sql`
     select n.id, n.title, n.summary, n.format, n.created_at, left(n.body, 300) as head,
       1 - (e.embedding <=> ${vec}::extensions.vector) as score,
-      (select array_agg(p.name) from hopper.note_projects np join hopper.projects p on p.id = np.project_id where np.note_id = n.id) as projects
+      (select array_agg(p.name) from hopper.note_projects np join hopper.projects p on p.id = np.project_id where np.note_id = n.id and np.confirmed) as projects
     from hopper.note_embeddings e join hopper.notes_for_ai n on n.id = e.note_id
-    where not n.archived and not exists (select 1 from hopper.note_projects np where np.note_id = n.id and np.project_id = ${projectId}::uuid)
+    where not n.archived and not exists (select 1 from hopper.note_projects np where np.note_id = n.id and np.project_id = ${projectId}::uuid and np.confirmed)
     order by e.embedding <=> ${vec}::extensions.vector limit ${limit}`;
   return relCut(rows.filter((r: any) => r.score >= SUGGEST_FLOOR)).map((r: any) => ({
     id: r.id, title: r.title || undefined, display_title: displayTitle(r.title, r.head, r.summary, r.format) ?? undefined,
@@ -1226,7 +1230,7 @@ const SUGGEST_FLOOR = 0.8;
 async function listProjects() {
   const rows = await sql`
     select p.name, p.description,
-      (select count(*)::int from hopper.note_projects np join hopper.notes_for_ai n on n.id = np.note_id where np.project_id = p.id) as notes
+      (select count(*)::int from hopper.note_projects np join hopper.notes_for_ai n on n.id = np.note_id where np.project_id = p.id and np.confirmed) as notes
     from hopper.projects p order by p.name`;
   return [text(rows)];
 }
@@ -1322,8 +1326,9 @@ async function saveToHopper(a: any) {
     saved: true, id: j.saved.id, title: j.saved.title || undefined, ...(ref ? model(ref) : {}),
     images_kept: j.images ?? 0, images_requested: imageUrls.length,
     page_screenshot: j.screenshot ? (j.screenshot.error ? `failed: ${j.screenshot.error}` : `${j.screenshot.kept} kept${j.screenshot.clipped ? `, page too tall to keep whole (${j.screenshot.full_height} px), so the top is kept` : ""}`) : undefined,
-    filed_in: (j.filed ?? []).map((f: any) => f.project),
-    filing: projects ? "Filed where you said." : "Filed by Hopper. If a project is wrong, fix it with set_note_projects.",
+    filed_in: projects ? (j.filed ?? []).map((f: any) => f.project) : [],
+    suggested_projects: projects ? undefined : (j.filed ?? []).map((f: any) => f.project),
+    filing: projects ? "Filed where you said." : "Not filed in a project: Hopper suggests projects for Keith to add in the app. If he names one, file it with set_note_projects.",
     next: "Searchable now. Over the next few minutes Hopper tags it, runs the sensitive check (which can lock it) and design-reads its images.",
   })];
 }
@@ -1353,7 +1358,7 @@ async function setNoteProjects(a: any) {
   const names = (rows: any[]) => rows.map((x: any) => x.name);
   const result = await sql.begin(async (tx: any) => {
     const before = await tx`select p.id, p.name from hopper.note_projects np join hopper.projects p on p.id = np.project_id
-                            where np.note_id = ${id} order by p.name`;
+                            where np.note_id = ${id} and np.confirmed order by p.name`;
     const off = before.filter((b: any) => !r.ids.includes(b.id));
     for (const p of off) {
       await tx`delete from hopper.note_projects where note_id = ${id} and project_id = ${p.id}`;
@@ -1369,7 +1374,7 @@ async function setNoteProjects(a: any) {
       if (!had) await tx`insert into hopper.corrections (note_id, facet, action, old_value, new_value) values (${id}, 'project', 'add', null, ${r.names[i]})`;
     }
     const after = await tx`select p.name from hopper.note_projects np join hopper.projects p on p.id = np.project_id
-                           where np.note_id = ${id} order by p.name`;
+                           where np.note_id = ${id} and np.confirmed order by p.name`;
     return { before: names(before), after: names(after) };
   });
   const changed = result.before.join("|") !== result.after.join("|");
@@ -1531,7 +1536,7 @@ async function handle(msg: any) {
       return ok({
         protocolVersion: typeof params?.protocolVersion === "string" ? params.protocolVersion : PROTOCOL,
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: "hopper", title: "Hopper", version: "1.23.0" },
+        serverInfo: { name: "hopper", title: "Hopper", version: "1.24.0" },
         instructions: INSTRUCTIONS,
       });
     case "ping":

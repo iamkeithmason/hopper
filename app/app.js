@@ -241,7 +241,7 @@ function throughSteps(n) {
   const section = (n.sections || []).find((x) => x.filed)?.name;
   const sub = (s) => !s.done ? waitText(s.hours)
     : s.key === "saved" ? fmtDate(s.at).replace(/ \d{4}$/, "")
-    : s.key === "filed" ? ([projects[0], section].filter(Boolean).join(" · ") || "no project")
+    : s.key === "filed" ? ([projects[0], section].filter(Boolean).join(" · ") || (n.suggest_project ? `${n.suggest_project.name}?` : "no project"))
     : s.key === "searchable" ? "by meaning" : "read";
   return el("section", { class: "thru", "aria-label": "Through the hopper" },
     el("h3", { class: "thru-lab" }, "Through the hopper"),
@@ -309,7 +309,7 @@ async function togglePin(p) {
 async function pickProject(id) {
   // From the boards, a project (or All notes) is a step the phone's back button undoes.
   if (state.boards) { state.boards = false; history.pushState({ feed: true }, "", location.pathname); }
-  state.project = id; state.kind = null; state.topic = null; state.q = ""; $("q").value = ""; state.sortView = "unsorted"; state.unsorted = null;
+  state.project = id; state.kind = null; state.topic = null; state.q = ""; $("q").value = ""; state.sortView = startView(id); state.unsorted = null;
   renderPills();
   const sub = $("subpills");
   state.topics = []; state.sectioned = false;
@@ -360,7 +360,7 @@ function boardFor(p) {
     onclick: () => { if (b.held || justPinned()) { b.held = false; return; } track("board", { project_id: p.id ?? null }); pickProject(p.id ?? null); } },
     p.id && !(p.cover || []).length ? inkCover(p) : boardCover(p.cover, p.name),
     el("span", { class: "b-name" }, p.pinned ? icon("pinned") : null, p.id ? projIcon(p) : null, p.name),
-    el("span", { class: "b-meta" }, [plural(p.notes || 0, "note"), p.topics && (p.sections || p.topics < p.notes) ? plural(p.topics, p.sections ? "section" : "topic") : null].filter(Boolean).join(" · ")));
+    el("span", { class: "b-meta" }, [p.id && !p.notes ? "No notes yet" : plural(p.notes || 0, "note"), p.suggested ? `${p.suggested.toLocaleString("en-GB")} suggested` : null, p.topics && (p.sections || p.topics < p.notes) ? plural(p.topics, p.sections ? "section" : "topic") : null].filter(Boolean).join(" · ")));
   if (p.id) { holdToPin(b, p); b.style.setProperty("--pc", `var(--riso-${inkOf(p)})`); } // its ink, for the cover and the hover plate
   return b;
 }
@@ -632,9 +632,19 @@ function renderTopicCards() {
 // change at once, and Undo puts it back. All shows every note, sorted or not; an empty inbox says All sorted.
 const inProjectFeed = () => !!(state.project && state.sectioned && !state.topic && !state.archived && !state.bin && !state.q && !state.kind && !state.stack && !state.boards);
 const sorting = () => inProjectFeed() && state.sortView === "unsorted";
+// Suggested projects (9 Dec 2026, Keith: "projects are conscious acts by me"). A project holds only what Keith filed,
+// himself or by asking Claude. Where Hopper would have filed a note on its own it suggests instead: a dashed chip on the
+// note, and a Suggested list inside the project (In project | Suggested, or Unsorted | All | Suggested where there are
+// sections). Add files the note; ✕ refuses, and Hopper doesn't suggest that project for the note again.
+const projectById = (id) => state.projects.find((p) => p.id === id);
+const inProjectHome = () => !!(state.project && !state.topic && !state.archived && !state.bin && !state.q && !state.kind && !state.stack && !state.boards);
+const suggesting = () => inProjectHome() && state.sortView === "suggested";
+// A project with nothing filed yet but suggestions waiting opens on them.
+const startView = (id) => { const p = projectById(id); return p && !p.notes && p.suggested ? "suggested" : "unsorted"; };
 function renderSortHead() {
-  const h = $("sort-head"), ph = $("project-head");
-  const on = inProjectFeed();
+  const h = $("sort-head"), ph = $("project-head"), p = projectById(state.project);
+  const sug = p?.suggested || 0;
+  const on = inProjectHome() && (state.sectioned || sug > 0 || state.sortView === "suggested");
   h.hidden = !on;
   $("sort-empty").hidden = !(on && sorting() && state.unsorted === 0);
   ph.classList.toggle("sorting", on && sorting());
@@ -642,14 +652,81 @@ function renderSortHead() {
   const n = state.unsorted ?? 0;
   const seg = (v, label) => el("button", { type: "button", class: state.sortView === v ? "on" : "", "aria-pressed": String(state.sortView === v),
     onclick: () => { if (state.sortView === v) return; state.sortView = v; resetFeed(); } }, label);
-  h.replaceChildren(...[
-    el("div", { class: "seg", role: "group", "aria-label": "Show" }, seg("unsorted", n ? `Unsorted · ${n.toLocaleString("en-GB")}` : "Unsorted"), seg("all", "All")),
-    sorting() && n ? el("span", { class: "sh-hint" }, flipped() ? "Tap a guess, or hold a note and drag it to a section" : "Click a guess, or drag a note to a section") : null,
-  ].filter(Boolean));
+  const segs = state.sectioned
+    ? [seg("unsorted", n ? `Unsorted · ${n.toLocaleString("en-GB")}` : "Unsorted"), seg("all", "All")]
+    : [seg("unsorted", `In project · ${(p?.notes || 0).toLocaleString("en-GB")}`)];
+  if (sug || state.sortView === "suggested") segs.push(seg("suggested", sug ? `Suggested · ${sug.toLocaleString("en-GB")}` : "Suggested"));
+  const hint = suggesting() ? (sug ? (flipped() ? "Hopper thinks these belong here. Tap Add to file one." : "Hopper thinks these belong here. Nothing is filed until you add it.") : null)
+    : sorting() && n ? (flipped() ? "Tap a guess, or hold a note and drag it to a section" : "Click a guess, or drag a note to a section") : null;
+  h.replaceChildren(...[el("div", { class: "seg", role: "group", "aria-label": "Show" }, ...segs), hint ? el("span", { class: "sh-hint" }, hint) : null].filter(Boolean));
   // On a computer the section cards stay in view while you scroll the inbox, so any note can reach one.
   const shelf = $("topic-cards"), top = $("top")?.offsetHeight || 0;
   ph.style.setProperty("--stick", `${top - shelf.offsetTop}px`);
   ph.style.setProperty("--stick-hidden", `${-shelf.offsetTop}px`);
+}
+// Counts move at once when a suggestion is added or refused, on the project's head and its board.
+function countSuggestion(name, added, back = false) {
+  const p = state.projects.find((x) => x.name === name);
+  if (!p) return;
+  const d = back ? -1 : 1;
+  p.suggested = Math.max(0, (p.suggested || 0) - d);
+  if (added) p.notes = Math.max(0, (p.notes || 0) + d);
+  if (p.id === state.project) { renderTopicCards(); }
+}
+async function answerSuggestion(n, s, added) {
+  await api({ action: "tag", id: n.id, kind: "project", name: s.name, op: added ? "confirm" : "remove" });
+  countSuggestion(s.name, added);
+}
+async function undoSuggestion(n, s, added) {
+  // Undo puts the suggestion back as it was: an added note leaves the project, a refusal is forgotten.
+  await api({ action: "unsuggest", id: n.id, project_id: s.project_id, added });
+  countSuggestion(s.name, added, true);
+}
+// A card in a project's Suggested list: Add files it, ✕ refuses.
+function suggestChips(n, c) {
+  const s = n.suggest_project;
+  const go = (added) => async (e) => {
+    e.stopPropagation();
+    c.classList.add("filing");
+    setTimeout(() => { c.remove(); if (suggesting() && !hasCards($("feed")) && projectById(state.project)?.suggested) resetFeed(); }, 260);
+    try { await answerSuggestion(n, s, added); }
+    catch (err) { toast(err.message); resetFeed(); return; }
+    toast(added ? `Added to ${s.name}` : `Hopper won't suggest ${s.name} for this note again`, { label: "Undo", onclick: async () => {
+      try { await undoSuggestion(n, s, added); } catch (err) { toast(err.message); }
+      if (state.project === s.project_id) resetFeed();
+    } });
+  };
+  return el("div", { class: "c-sug" },
+    el("button", { type: "button", class: "c-guess", title: s.near ? `Add to ${s.name}: close to “${s.near}”` : `Add to ${s.name}`, onclick: go(true) },
+      el("span", { class: "arr", "aria-hidden": "true" }, "+"), "Add"),
+    el("button", { type: "button", class: "c-guess c-no", title: "Not this project", "aria-label": `Not ${s.name}`, onclick: go(false) }, "✕"));
+}
+// On a note: Hopper's suggestion as a dashed chip after the projects Keith chose, and why it thinks so.
+function suggestChip(n) {
+  const s = n.suggest_project;
+  if (!s) return [];
+  const p = projectNamed(s.name);
+  const answer = (added) => async () => {
+    try { await answerSuggestion(n, s, added); } catch (err) { toast(err.message); return; }
+    n.suggest_project = null;
+    if (added) n.tags = [...(n.tags || []), { kind: "project", name: s.name, confidence: "high", confirmed: true }];
+    redrawChips(); refreshCard(n.id, cardFromNote(n));
+    toast(added ? `Added to ${s.name}` : `Hopper won't suggest ${s.name} for this note again`, { label: "Undo", onclick: async () => {
+      try { await undoSuggestion(n, s, added); } catch (err) { toast(err.message); return; }
+      if (added) n.tags = (n.tags || []).filter((t) => !(t.kind === "project" && t.name === s.name));
+      n.suggest_project = s;
+      if (state.note?.id === n.id) redrawChips();
+      refreshCard(n.id, cardFromNote(n));
+    } });
+  };
+  return [
+    el("span", { class: "chip sug" },
+      el("button", { type: "button", class: "sug-add", title: `Add to ${s.name}`, onclick: answer(true) },
+        el("span", { class: "plus", "aria-hidden": "true" }, "+"), p ? projIcon(p) : null, `${s.name}?`),
+      el("button", { type: "button", class: "sug-no", title: "Not this project", "aria-label": `Not ${s.name}`, onclick: answer(false) }, "✕")),
+    el("p", { class: "sug-why" }, s.near ? `Suggested by Hopper: it's close to “${s.near}” in that project. Nothing is filed until you add it.`
+      : "Suggested by Hopper. Nothing is filed until you add it."),
+  ];
 }
 $("sort-all").addEventListener("click", () => { state.sortView = "all"; resetFeed(); });
 function guessChip(n) {
@@ -878,6 +955,8 @@ function card(n) {
   const c = cardOnly(n);
   // In a project's Unsorted inbox a card carries Hopper's guess at a section, and can be dragged onto one.
   if (sorting() && !n.locked) { const s = guessChip(n); if (s) c.append(s); dragToSection(c, n); }
+  // In a project's Suggested list it carries Add and ✕.
+  if (suggesting() && !n.locked && n.suggest_project) c.append(suggestChips(n, c));
   return c;
 }
 function cardOnly(n) {
@@ -1119,9 +1198,10 @@ async function loadMore() {
       }
     } else {
       const stacked = state.stacked && !state.archived && !state.kind;
-      const inbox = sorting();
-      const { notes, stacks = [], unsorted } = await api({ action: "feed", project_id: state.project, kind: state.kind, topic: state.topic, before: state.oldest, archived: state.archived, pinned: state.archived ? undefined : false, stacked: stacked && !inbox, unsorted: inbox || undefined, limit: 40 });
+      const inbox = sorting(), sug = suggesting();
+      const { notes, stacks = [], unsorted, suggested } = await api({ action: "feed", project_id: state.project, kind: state.kind, topic: state.topic, before: state.oldest, archived: state.archived, pinned: state.archived ? undefined : false, stacked: stacked && !inbox && !sug, unsorted: inbox || undefined, suggested: sug || undefined, limit: 40 });
       if (inbox && unsorted != null && $("feed").gen === gen) { state.unsorted = unsorted; renderSortHead(); }
+      if (sug && suggested != null && $("feed").gen === gen) { const p = projectById(state.project); if (p) p.suggested = suggested; renderSortHead(); }
       // Stacks take the place of their newest note, by date among the cards.
       const items = [...notes.map((n) => ({ at: n.created_at, make: () => card(n) })), ...stacks.map((s) => ({ at: s.newest, make: () => stackCard(s) }))]
         .sort((a, b) => new Date(b.at) - new Date(a.at)).map((x) => x.make());
@@ -1243,6 +1323,7 @@ function chipsFor(n) {
     if (!editing) chip.addEventListener("click", () => goTag(n, t));
     wrap.append(chip);
   }
+  if (!editing) wrap.append(...suggestChip(n));
   if (editing) wrap.append(el("span", { class: "chip add", onclick: openTagPicker }, "+ Tag"),
     el("button", { class: "chip edit", onclick: () => setTagEdit(false) }, "Done"));
   else wrap.append(el("button", { class: "chip edit", title: "Edit tags", "aria-label": "Edit tags", onclick: () => setTagEdit(true) }, icon("edit")));
@@ -2484,9 +2565,10 @@ async function saveShare(s) {
 }
 function savedMessage(r) {
   const filed = (r && r.filed) || [];
-  const firm = filed.filter((f) => f.band === "In").map((f) => f.project);
-  const maybe = filed.filter((f) => f.band === "Nearby").map((f) => f.project);
-  return firm.length ? `Saved, filed in ${firm.join(" and ")}` : maybe.length ? `Saved, maybe ${maybe[0]}` : "Saved to Hopper";
+  // Only a project Keith chose is filed; anything Hopper picked is a suggestion, waiting on the note (9 Dec 2026).
+  const chosen = filed.filter((f) => f.band === "chosen").map((f) => f.project);
+  const maybe = filed.filter((f) => f.band !== "chosen").map((f) => f.project);
+  return chosen.length ? `Saved, filed in ${chosen.join(" and ")}` : maybe.length ? `Saved. Hopper suggests ${maybe[0]}` : "Saved to Hopper";
 }
 
 // Images on the capture sheet: the shared ones plus any Keith adds with the Image button, paste or drag
