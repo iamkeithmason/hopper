@@ -1184,6 +1184,17 @@ async function bookFor(n: any) {
   };
 }
 
+// Book lists (9 Dec 2026): what the note view's shelf shows. Only a note hopper-book found a list of books in.
+function bookListFor(n: any) {
+  const bl = n.book_list;
+  if (!bl || bl.status !== "listed" || !Array.isArray(bl.books) || !bl.books.length) return null;
+  return bl.books.map((b: any) => ({
+    title: b.title || null, author: b.author || null, year: b.year || null, as_written: b.as_written || null,
+    confidence: b.confidence || null, note: b.note || null, openlibrary_key: b.openlibrary_key || null, isbn: b.isbn || null,
+    cover: b.cover_id ? `https://covers.openlibrary.org/b/id/${Number(b.cover_id)}-M.jpg` : null,
+  }));
+}
+
 // Stacks (HOP-85, 4 Dec 2026): in the feed's Stacked view, notes that share a book gather into one stack card. A stack
 // is a book Hopper read pages of (a book-page note linked by hopper-book or Keith) or a work the tagger found in 3 or
 // more notes. Works group by their title folded without subtitle, leading article, case or punctuation, so "The Year of
@@ -1781,6 +1792,8 @@ Deno.serve(async (req: Request) => {
               video: a.video_path ? { url: urls[a.video_path] ?? null, ms: a.video_ms ?? null, loops: !!a.video_loops } : null,
               swatches: swatchesOf(a.design_read) })),
             book,
+            // Book lists (9 Dec 2026): the books a list note names, each checked with Open Library (hopper-book).
+            book_list: bookListFor(n),
             // Through the hopper (8 Dec 2026): Saved, then each step that applies, done or waiting with its wait in hours.
             through,
           },
