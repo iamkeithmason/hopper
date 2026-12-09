@@ -1022,6 +1022,10 @@ function lookScore(a: any, b: any) {
   const light = Math.abs((a.lightness ?? 50) - (b.lightness ?? 50)) / 100;
   return Math.max(0, 1 - d / 45) - 0.2 * light;
 }
+// Same look's CLIP term (9 Dec 2026): picture-to-picture similarity runs about 0.5 for unrelated pictures and 0.75 to
+// 0.85 for close ones in Keith's library, so it counts from SAME_LOOK_FROM and reaches SAME_LOOK_W at 0.3 above it.
+const SAME_LOOK_FROM = 0.55;
+const SAME_LOOK_W = 1.2;
 // Shared tags as a share of the smaller set, 0 to 1.
 function overlap(a: string[] | null, b: string[] | null) {
   if (!a?.length || !b?.length) return 0;
@@ -1721,23 +1725,31 @@ Deno.serve(async (req: Request) => {
         });
       }
       case "same_look": {
-        // Desktop gallery: notes whose pictures look like this one. Every unlocked note with a measured palette is a
-        // candidate (a few hundred); each is scored on its closest picture, in JavaScript, on measured numbers only.
+        // Desktop gallery: notes whose pictures look like this one. Candidates are every unlocked note with a measured
+        // palette (a few hundred) and the 80 pictures closest by CLIP look vector (9 Dec 2026: so unread pictures, and
+        // pictures of the same kind of thing in other colours, count too). Each note is scored on its closest picture.
         const [n] = await sql`select id, aesthetics from hopper.notes where id = ${b.id} and not is_locked and deleted_at is null`;
         if (!n) return json({ error: "not found" }, 404);
-        const mine = await sql`select id, design_read->'measured' as m, moves from hopper.attachments
-                               where note_id = ${n.id} and design_read->'measured'->'palette' is not null
-                               order by (id = ${b.image_id ?? null}::uuid) desc nulls last, (image_role is null) desc limit 1`;
+        const mine = await sql`select a.id, a.design_read->'measured' as m, a.moves, v.embedding::text as lv from hopper.attachments a
+                               left join hopper.look_vectors v on v.attachment_id = a.id
+                               where a.note_id = ${n.id} and (a.design_read->'measured'->'palette' is not null or v.attachment_id is not null)
+                               order by (a.id = ${b.image_id ?? null}::uuid) desc nulls last, (a.design_read->'measured'->'palette' is not null) desc,
+                                 (a.image_role is null) desc limit 1`;
         if (!mine.length) return json({ notes: [], reason: "no_palette" });
         const src = mine[0];
         const others = await sql`
-          select a.note_id, a.design_read->'measured' as m, a.moves, o.aesthetics
+          select a.note_id, a.design_read->'measured' as m, a.moves, o.aesthetics, l.sim
           from hopper.attachments a join hopper.notes o on o.id = a.note_id
-          where a.note_id <> ${n.id} and not o.is_locked and o.deleted_at is null
-            and a.design_read->'measured'->'palette' is not null and a.image_role is distinct from 'page-tile'`;
+            left join (${src.lv
+              ? sql`select attachment_id, -(embedding <#> ${src.lv}::extensions.vector) as sim from hopper.look_vectors
+                    where note_id <> ${n.id} order by embedding <#> ${src.lv}::extensions.vector limit 80`
+              : sql`select null::uuid as attachment_id, null::float8 as sim where false`}) l on l.attachment_id = a.id
+          where a.note_id <> ${n.id} and not o.is_locked and o.deleted_at is null and a.image_role is distinct from 'page-tile'
+            and (a.design_read->'measured'->'palette' is not null or l.attachment_id is not null)`;
         const best = new Map<string, number>();
         for (const o of others) {
-          const score = lookScore(src.m, o.m) + 0.35 * overlap(n.aesthetics, o.aesthetics) + 0.1 * overlap(src.moves, o.moves);
+          const score = (o.m ? lookScore(src.m, o.m) : 0) + 0.35 * overlap(n.aesthetics, o.aesthetics) + 0.1 * overlap(src.moves, o.moves)
+            + SAME_LOOK_W * Math.max(0, ((o.sim ?? 0) - SAME_LOOK_FROM) / 0.3);
           if (score > (best.get(o.note_id) ?? -1)) best.set(o.note_id, score);
         }
         const top = [...best].sort((x, y) => y[1] - x[1]).slice(0, 24);

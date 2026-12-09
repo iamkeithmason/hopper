@@ -28,6 +28,8 @@ import { encodeBase64 } from "jsr:@std/encoding@1/base64";
 // Version 14 (4 Dec 2026): get_video_motion. Saved clips (X videos) carry a motion read from hopper-motion: measured
 // timings (segments, ease shape, cuts) and moves read from frame sheets. The tool lists clips, or gives one note's reads
 // with its sheets as images; a clip not measured yet gets its sheets made on the spot (no model, no cost).
+// Version 15 (9 Dec 2026): search by looks. search_notes and search_references also match the query against each
+// picture's CLIP vector (hopper.look_vectors), so pictures are found by what they show, not only by what a read says.
 // Lets Claude search Hopper and use its design reference library from any MCP client, and save new
 // references for Keith (save_to_hopper). Saving only ever adds: a new note, or a page's screenshots and link on an
 // existing note. Beyond that, set_note_projects changes which projects a note is filed in and create_project adds a
@@ -540,7 +542,7 @@ async function searchReferences(a: any) {
   const onBoard = board ? await boardIds(board.key) : [];
   const limit = board ? clamp(a.limit, 1, slim ? 100 : 40, slim ? 40 : 8) : clamp(a.limit, 1, slim ? 40 : 20, 8);
   const offset = board ? clamp(a.offset, 0, 100000, 0) : 0;
-  const vec = q ? await embed(q) : null;
+  const [vec, lv] = q ? await Promise.all([embed(q), lookVec(q)]) : [null, null];
   // HOP-72: keyword hits on the title, the why-saved line and the reads' summaries lift a reference above the pack
   // (weights and share rule as in search_notes), then hits far below the top one are dropped.
   const pats = q ? termPatterns(q) : [];
@@ -566,8 +568,13 @@ async function searchReferences(a: any) {
         and (${!board} or n.id = any(${sql.array(onBoard)}::uuid[])))
     select r.id, r.title, r.why_saved, r.aesthetics, r.reads, r.pages, r.medium, r.medium_inferred, r.borrow, r.borrow_inferred,
       (select l.url from hopper.note_links l where l.note_id = r.id limit 1) as link,
-      case when ${vec}::text is null then null else 1 - (e.embedding <=> ${vec}::extensions.vector) + kb.bonus end as score
+      case when ${vec}::text is null then null
+           else greatest(1 - (e.embedding <=> ${vec}::extensions.vector) + kb.bonus,
+                         case when lk.look >= ${LOOK_FLOOR} then ${SEM_FLOOR} + (lk.look - ${LOOK_FLOOR}) * ${LOOK_SCALE} else 0 end) end as score
     from refs r left join hopper.note_embeddings e on e.note_id = r.id
+    -- Search by looks: the note's picture that looks most like the query.
+    cross join lateral (select ${lv ? sql`(select max(-(v.embedding <#> ${lv}::extensions.vector)) from hopper.look_vectors v where v.note_id = r.id)`
+                                    : sql`null::float8`} as look) lk
     cross join lateral (select (select string_agg(x->'read'->>'summary', ' ')
                                 from jsonb_array_elements(coalesce(r.pages, '[]'::jsonb) || coalesce(r.reads, '[]'::jsonb)) x) as summaries) rs
     cross join lateral (select case when ${pats.length > 0} then greatest(${earn(share(sql`r.title`, pats.length ? pats : [""]), KW.title)},
@@ -822,6 +829,26 @@ const share = (col: any, pats: string[]) =>
 const earn = (s: any, w: number) => sql`(case when ${s} >= ${KW_MIN_SHARE}::float8 then ${w}::float8 * ${s} * ${s} else 0 end)`;
 // Drops hits far below the top one (rows come best first).
 const relCut = (rows: any[]) => rows.length && rows[0].score != null ? rows.filter((r) => r.score >= rows[0].score - REL_GAP) : rows;
+// Search by looks (as in hopper-api, 9 Dec 2026): the query also becomes a CLIP vector (the Vercel app's /api/embed),
+// matched against every picture's look vector, so "misty ruins" finds pictures of misty ruins whether or not a read
+// says so. CLIP scores text against pictures low: a note's best picture must reach LOOK_FLOOR (0.26 shuts out queries
+// with nothing saved to match, checked 9 Dec), and its look score is mapped onto the semantic scale (LOOK_FLOOR lands on
+// SEM_FLOOR). Look vectors exist only for unlocked notes. If the call fails or is slow, search goes on without looks.
+const LOOK_FLOOR = 0.26;
+const LOOK_SCALE = 1.2;
+async function lookVec(q: string): Promise<string | null> {
+  try {
+    const [cfg] = await sql`select (select value from hopper.settings where key = 'shot_url') as shot_url,
+      (select decrypted_secret from vault.decrypted_secrets where name = 'hopper_shot_token') as tok`;
+    if (!cfg?.shot_url || !cfg?.tok) return null;
+    const r = await fetch(String(cfg.shot_url).replace(/\/api\/shot$/, "/api/embed"), {
+      method: "POST", signal: AbortSignal.timeout(12000),
+      headers: { "content-type": "application/json", "x-shot-token": cfg.tok }, body: JSON.stringify({ texts: [q] }) });
+    const j = await r.json().catch(() => ({}));
+    const v = r.ok ? j?.vectors?.[0] : null;
+    return Array.isArray(v) && v.length ? JSON.stringify(v) : null;
+  } catch (_) { return null; }
+}
 
 // Midnight in London on a YYYY-MM-DD date, as a Date (GMT or BST, whichever applies that day).
 function londonMidnight(ymd: string): Date | null {
@@ -871,7 +898,7 @@ async function searchNotes(a: any) {
         and (${since}::timestamptz is null or n.created_at >= ${since}::timestamptz)
       order by n.created_at desc limit ${limit}`;
   } else {
-    const vec = await embed(q);
+    const [vec, lv] = await Promise.all([embed(q), lookVec(q)]);
     // HOP-34, HOP-72. Keyword hits are matched term by term as whole words and weighted by where they land (title,
     // then why-saved line, a tagged work or person, the AI summary, the body), added to the semantic score.
     // Hits below SEM_FLOOR are dropped unless keywords earn them KW_RESCUE, then anything far below the top hit (REL_GAP).
@@ -909,20 +936,30 @@ async function searchNotes(a: any) {
         from kwn k
         where k.title ~* ${any} or k.why_saved ~* ${any} or k.summary ~* ${any} or k.body ~* ${any} or k.tags ~* ${any}),
       kwtop as (select * from kw where bonus > 0 order by bonus desc limit 40),
-      cand as (select note_id from sem union select note_id from kwtop),
+      look as (${lv
+        ? sql`select v.note_id, max(-(v.embedding <#> ${lv}::extensions.vector)) as look
+              from (select note_id, embedding from hopper.look_vectors order by embedding <#> ${lv}::extensions.vector limit 300) v
+              group by v.note_id`
+        : sql`select null::uuid as note_id, null::float8 as look where false`}),
+      cand as (select note_id from sem union select note_id from kwtop union select note_id from look where look >= ${LOOK_FLOOR}),
       hits as (
-        select c.note_id, coalesce(1 - (e.embedding <=> ${vec}::extensions.vector), 0) as sem, coalesce(k.bonus, 0) as bonus
-        from cand c left join hopper.note_embeddings e on e.note_id = c.note_id left join kw k on k.note_id = c.note_id)
-      select n.id, n.title, n.summary, n.why_saved, n.format, n.created_at, left(n.body, 300) as head, h.sem + h.bonus as score,
+        select c.note_id, coalesce(1 - (e.embedding <=> ${vec}::extensions.vector), 0) as sem, coalesce(k.bonus, 0) as bonus,
+          coalesce(l.look, 0) as look,
+          greatest(coalesce(1 - (e.embedding <=> ${vec}::extensions.vector), 0) + coalesce(k.bonus, 0),
+                   case when l.look >= ${LOOK_FLOOR} then ${SEM_FLOOR} + (l.look - ${LOOK_FLOOR}) * ${LOOK_SCALE} else 0 end) as score
+        from cand c left join hopper.note_embeddings e on e.note_id = c.note_id left join kw k on k.note_id = c.note_id
+          left join look l on l.note_id = c.note_id)
+      select n.id, n.title, n.summary, n.why_saved, n.format, n.created_at, left(n.body, 300) as head, h.score,
         n.medium, n.medium_inferred, n.borrow, n.borrow_inferred,
         (select array_agg(p.name) from hopper.note_projects np join hopper.projects p on p.id = np.project_id where np.note_id = n.id) as projects,
         (select l.url from hopper.note_links l where l.note_id = n.id limit 1) as link
       from hits h join hopper.notes_for_ai n on n.id = h.note_id
-      where not n.archived and (h.bonus >= ${KW_RESCUE} or h.sem >= ${SEM_FLOOR})
+      where not n.archived and (h.bonus >= ${KW_RESCUE} or h.sem >= ${SEM_FLOOR} or h.look >= ${LOOK_FLOOR})
+        and (${pid}::uuid is null or exists (select 1 from hopper.note_projects np where np.note_id = n.id and np.project_id = ${pid}::uuid))
         and (${m.medium}::text is null or n.medium = ${m.medium}::text)
         and (cardinality(${m.borrow}::text[]) = 0 or n.borrow @> ${m.borrow}::text[])
         and (${since}::timestamptz is null or n.created_at >= ${since}::timestamptz)
-      order by h.sem + h.bonus desc limit ${limit}`;
+      order by h.score desc limit ${limit}`;
     rows = relCut(rows);
   }
   if (!rows.length) return [text(pid || modelled ? "Nothing matched with those filters." : "Nothing matched.")];
@@ -1494,7 +1531,7 @@ async function handle(msg: any) {
       return ok({
         protocolVersion: typeof params?.protocolVersion === "string" ? params.protocolVersion : PROTOCOL,
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: "hopper", title: "Hopper", version: "1.22.0" },
+        serverInfo: { name: "hopper", title: "Hopper", version: "1.23.0" },
         instructions: INSTRUCTIONS,
       });
     case "ping":

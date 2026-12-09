@@ -1823,7 +1823,7 @@ async function relatedBoard(mode) {
     } catch (e) { board.replaceChildren(el("p", { class: "muted" }, e.message)); return; }
     if (gal.n !== n || gal.mode !== "look") return; // moved on while it loaded
   }
-  board.replaceChildren(...(gal.look.length ? gal.look.map(card) : [el("p", { class: "muted" }, "Nothing else in your Hopper has a measured palette close to this yet.")]));
+  board.replaceChildren(...(gal.look.length ? gal.look.map(card) : [el("p", { class: "muted" }, "Nothing else in your Hopper looks close to this yet.")]));
 }
 function showRelated(mode) {
   if (!gal.n) return;
