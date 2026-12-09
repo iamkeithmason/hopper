@@ -273,9 +273,19 @@
 <!-- Tag picker -->
 <section id="tag-sheet" class="overlay" hidden>
   <div class="sheet tall">
-    <div class="sheet-head"><h2>Add a tag</h2><button class="icon-btn close" data-close="tag-sheet" aria-label="Close">✕</button></div>
-    <input id="tag-filter" class="quiet-input" type="search" placeholder="Filter projects and topics…" autocomplete="off">
+    <div class="sheet-head"><h2>Add a topic</h2><button class="icon-btn close" data-close="tag-sheet" aria-label="Close">✕</button></div>
+    <input id="tag-filter" class="quiet-input" type="search" placeholder="Filter topics…" autocomplete="off">
     <div id="tag-list" class="tag-list"></div>
+  </div>
+</section>
+
+<!-- Save to project (9 Dec 2026): projects first as picture tiles, then a section if the project has them -->
+<section id="filer" class="overlay" hidden>
+  <div class="sheet tall">
+    <div class="sheet-head filer-head"><span id="filer-thumb" class="ft" aria-hidden="true"></span><h2>Save to project<small id="filer-title"></small></h2><button class="icon-btn close" data-close="filer" aria-label="Close">✕</button></div>
+    <input id="filer-q" class="quiet-input" type="search" placeholder="Find or make a project…" autocomplete="off" aria-label="Find or make a project">
+    <div id="filer-step" class="filer-step" hidden></div>
+    <div id="filer-list" class="tag-list"></div>
   </div>
 </section>
 

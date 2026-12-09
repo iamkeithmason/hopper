@@ -834,7 +834,7 @@ function openProjects() {
 function openNewProject() {
   $("menu").hidden = true;
   closeOverlay("projects-sheet");
-  $("np-name").value = ""; $("np-desc").value = ""; state.npFor = null;
+  $("np-name").value = ""; $("np-desc").value = "";
   $("np-go").textContent = "Create"; $("np-go").disabled = false;
   $("new-project").hidden = false;
   $("np-name").focus();
@@ -849,16 +849,6 @@ async function createProject() {
     await loadProjects();
     state.tagOptions = null;
     closeOverlay("new-project");
-    // Made from a note's picker: the note goes in, and Keith stays on the note.
-    const n = state.npFor && state.note?.id === state.npFor ? state.note : null;
-    state.npFor = null;
-    if (n) {
-      await api({ action: "tag", id: n.id, kind: "project", name: project.name, op: "add" });
-      n.tags = [...(n.tags || []), { kind: "project", name: project.name, confidence: "high", confirmed: true }];
-      redrawChips(); refreshCard(n.id, cardFromNote(n));
-      toast(`Made ${project.name} with this note in it`);
-      return;
-    }
     setView(null); pickProject(project.id);
     toast(suggested ? `Made ${project.name}. Hopper suggests ${plural(suggested, "note")}: add the ones that belong.` : `Made ${project.name}. No existing notes look close yet.`);
   } catch (e) { toast(e.message); }
@@ -967,7 +957,8 @@ function cardOnly(n) {
   const c = el("div", { class: `card ${n.format || ""} ${colourClass(n.color)}${media ? " has-media" : ""}`, "data-id": n.id, onclick: (e) => openNote(n.id, true, e.currentTarget),
     onpointerdown: () => loadAhead(n.id) },
     n.pinned ? (() => { const s = icon("pinned"); s.classList.add("pin-mark"); return s; })() : null,
-    media, text, media ? null : hover, erase);
+    media, text, media ? null : hover, erase, state.bin ? null : fileButton(n));
+  if (!state.bin) holdToFile(c);
   // Hover lifts the card off a plate of its first project's ink, as the project boards do (Keith, 8 Dec 2026).
   const home = (n.projects || []).map(projectNamed).find(Boolean);
   if (home) c.style.setProperty("--pc", `var(--riso-${inkOf(home)})`);
@@ -1306,7 +1297,9 @@ function chipsFor(n) {
     wrap.append(chip);
   }
   if (!editing) wrap.append(...suggestChip(n));
-  if (editing) wrap.append(el("span", { class: "chip add", onclick: openTagPicker }, "+ Tag"),
+  // Filing is one tap from the note, editing or not (9 Dec 2026).
+  if (!n.deleted_at) wrap.append(el("button", { class: "chip add proj", onclick: () => openFiler(filerNote(n)) }, icon("folder"), "Project"));
+  if (editing) wrap.append(el("span", { class: "chip add", onclick: openTagPicker }, "+ Topic"),
     el("button", { class: "chip edit", onclick: () => setTagEdit(false) }, "Done"));
   else wrap.append(el("button", { class: "chip edit", title: "Edit tags", "aria-label": "Edit tags", onclick: () => setTagEdit(true) }, icon("edit")));
   return wrap;
@@ -1353,41 +1346,206 @@ function renderTagList(q) {
   const n = state.note, have = new Set((n.tags || []).map((t) => `${t.kind}:${t.name}`));
   const match = (s) => s.toLowerCase().includes(q.toLowerCase());
   const list = $("tag-list"); list.replaceChildren();
-  // Sections first: the sections of this note's projects it isn't in yet.
-  const secs = (n.sections || []).filter((s) => !s.filed && (match(s.name) || match(s.project)));
-  if (secs.length) list.append(el("div", { class: "group" }, "Sections"), ...secs.map((s) => el("button", { onclick: () => addSection(s) },
-    s.name, el("span", { class: "muted" }, ` · ${s.project}`))));
-  for (const [kind, label, names] of [["project", "Projects", state.tagOptions.projects], ["topic", "Topics", state.tagOptions.topics]]) {
+  // Projects and their sections are filed from the project picker (9 Dec 2026); this sheet adds topics.
+  for (const [kind, label, names] of [["topic", "Topics", state.tagOptions.topics]]) {
     const items = names.filter((x) => match(x) && !have.has(`${kind}:${x}`));
     if (!items.length) continue;
     list.append(el("div", { class: "group" }, label), ...items.map((name) => el("button", { onclick: () => addTag(kind, name) }, name)));
   }
-  // A name no project has yet (9 Dec 2026, Keith: "Cheesecake Factory"): offer to make it, with this note in it.
-  const typed = q.replace(/\s+/g, " ").trim(), fold = (x) => x.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
-  if (typed && typed.length <= 40 && !state.tagOptions.projects.some((x) => fold(x) === fold(typed)))
-    list.append(el("button", { class: "create", onclick: () => newProjectFor(n, typed) }, `Create project \u201c${typed}\u201d`,
-      el("span", { class: "muted" }, " · with this note in it")));
 }
 // Clicking outside the picker (its scrim) or pressing Escape closes it (9 Dec 2026, Keith).
 $("tag-sheet").addEventListener("click", (e) => { if (e.target === e.currentTarget) closeOverlay("tag-sheet"); });
 addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("tag-sheet").hidden) { e.preventDefault(); closeOverlay("tag-sheet"); } });
-function newProjectFor(n, name) {
-  closeOverlay("tag-sheet");
-  openNewProject();
-  $("np-name").value = name;
-  state.npFor = n.id;
-  $("np-desc").focus();
-}
 $("tag-filter").addEventListener("input", () => renderTagList($("tag-filter").value));
-async function addSection(s) {
-  const n = state.note;
+
+// ---------- Save to project (9 Dec 2026, Keith: filing should be quick, and visual, like Pinterest) ----------
+// A folder button at the top left of a card opens this without opening the note: on a computer it shows on hover, on a
+// phone after holding the card. Projects come first as picture tiles (their board covers), two side by side. Projects
+// the note is already in lead, ticked in their ink; Hopper's suggestion, dashed, follows. A project with sections then
+// asks which section, or none. Typing a name no project has offers to make it here, with the note in it.
+const filer = { n: null, q: "", create: null, project: null };
+function fileButton(n) {
+  if (n.locked) return null;
+  return el("button", { type: "button", class: "c-file", title: "Save to a project", "aria-label": "Save to a project",
+    onpointerdown: (e) => e.stopPropagation(), onclick: (e) => { e.stopPropagation(); openFiler(n); } }, icon("folder"));
+}
+// Phone: hold a card to show its folder button; the next tap anywhere else hides it. Not while sorting, where
+// holding a card drags it onto a section.
+function holdToFile(c) {
+  let timer = null, at = null;
+  const stop = () => { clearTimeout(timer); timer = null; };
+  c.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse" || sorting() || !c.querySelector(".c-file")) return;
+    at = { x: e.clientX, y: e.clientY };
+    timer = setTimeout(() => {
+      timer = null;
+      for (const o of document.querySelectorAll(".card.filing")) o.classList.remove("filing");
+      c.classList.add("filing"); c.held = true;
+      navigator.vibrate?.(10);
+    }, 450);
+  });
+  c.addEventListener("pointermove", (e) => { if (timer && at && Math.hypot(e.clientX - at.x, e.clientY - at.y) > 8) stop(); });
+  c.addEventListener("pointerup", stop); c.addEventListener("pointercancel", stop);
+  c.addEventListener("contextmenu", (e) => { if (c.classList.contains("filing")) e.preventDefault(); });
+  // The tap that ends a hold doesn't open the note.
+  c.addEventListener("click", (e) => { if (c.held) { c.held = false; e.stopImmediatePropagation(); } }, true);
+}
+addEventListener("pointerdown", (e) => {
+  for (const o of document.querySelectorAll(".card.filing")) if (!o.contains(e.target)) o.classList.remove("filing");
+}, true);
+
+// The note as the picker needs it, from the open note.
+function filerNote(n) {
+  return { ...cardFromNote(n), suggest_project: n.suggest_project ?? null };
+}
+function openFiler(n) {
+  Object.assign(filer, { n, q: "", create: null, project: null });
+  for (const o of document.querySelectorAll(".card.filing")) o.classList.remove("filing");
+  $("filer-q").value = "";
+  $("filer-thumb").replaceChildren(...[n.image ? el("img", { src: n.image, alt: "" }) : icon("folder")]);
+  $("filer-title").textContent = n.display_title || n.title || (n.excerpt || "").split("\n")[0] || "This note";
+  showProjects();
+  $("filer").hidden = false;
+  if (matchMedia("(pointer: fine)").matches) setTimeout(() => $("filer-q").focus(), 50);
+}
+const foldName = (x) => x.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+function fileTile(p, how = "") {
+  const b = el("button", { type: "button", class: `ftile ${how}`, "data-project": p.id, onclick: () => pickTile(p, how) },
+    (p.cover || []).length ? boardCover(p.cover, p.name) : inkCover(p),
+    how === "in" ? el("span", { class: "f-in" }, icon("check"), "In") : how === "sug" ? el("span", { class: "f-in" }, "Suggested") : null,
+    el("span", { class: "b-name" }, projIcon(p), p.name),
+    el("span", { class: "b-meta" }, [p.notes ? plural(p.notes, "note") : "No notes yet", p.sections && p.topics ? plural(p.topics, "section") : null].filter(Boolean).join(" · ")));
+  b.style.setProperty("--pc", `var(--riso-${inkOf(p)})`);
+  return b;
+}
+function showProjects() {
+  const n = filer.n, q = filer.q.replace(/\s+/g, " ").trim(), have = n.projects || [];
+  filer.project = null;
+  $("filer-step").hidden = true; $("filer-q").hidden = false;
+  const match = (p) => !q || foldName(p.name).includes(foldName(q));
+  const mine = state.projects.filter((p) => have.includes(p.name) && match(p));
+  const sug = !q && n.suggest_project && !have.includes(n.suggest_project.name) ? projectNamed(n.suggest_project.name) : null;
+  const rest = state.projects.filter((p) => !have.includes(p.name) && p !== sug && match(p));
+  const make = q && q.length <= 40 && !state.projects.some((p) => foldName(p.name) === foldName(q));
+  const grid = (kids) => el("div", { class: "fgrid" }, ...kids);
+  $("filer-list").replaceChildren(...[
+    mine.length ? el("div", { class: "group" }, "Saved in") : null,
+    mine.length ? grid(mine.map((p) => fileTile(p, "in"))) : null,
+    sug ? el("div", { class: "group" }, "Hopper suggests") : null,
+    sug ? grid([fileTile(sug, "sug")]) : null,
+    rest.length || make ? el("div", { class: "group" }, q ? "Projects" : "All projects") : null,
+    rest.length || make ? grid([make ? makeTile(q) : null, ...rest.map((p) => fileTile(p))].filter(Boolean)) : null,
+    !mine.length && !rest.length && !make && !sug ? el("p", { class: "muted" }, "No projects yet. Type a name to make one.") : null,
+  ].filter(Boolean));
+}
+// A name no project has: make it here. The one-line description is required, since Hopper suggests notes by it.
+function makeTile(q) {
+  if (filer.create !== q) return el("button", { type: "button", class: "ftile make", onclick: () => { filer.create = q; showProjects(); } },
+    el("div", { class: "f-plus" }, icon("plus")), el("span", { class: "b-name" }, `Create “${q}”`), el("span", { class: "b-meta" }, "With this note in it"));
+  const d = el("textarea", { class: "quiet body", rows: 2, maxlength: 200, placeholder: "What belongs here, in a line. Hopper suggests notes by it.",
+    "aria-label": "What belongs in this project" });
+  const go = el("button", { type: "button", class: "primary", onclick: () => makeProject(q, d.value.trim(), go) }, "Create and save");
+  d.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); go.click(); } });
+  setTimeout(() => d.focus(), 30);
+  return el("div", { class: "ftile make open" }, el("div", { class: "f-new" }, el("b", {}, q), d, go));
+}
+async function makeProject(name, description, go) {
+  if (!description) { toast("Add a line on what belongs in it"); return; }
+  go.disabled = true; go.textContent = "Creating…";
   try {
-    await api({ action: "tag", id: n.id, kind: "section", section_id: s.id, op: "add" });
-    Object.assign(s, { filed: true, confirmed: true, confidence: "high" });
+    const { project } = await api({ action: "create_project", name, description });
+    await api({ action: "tag", id: filer.n.id, kind: "project", name: project.name, op: "add" });
+    await loadProjects(); state.tagOptions = null;
+    filed(filer.n, project.name, true);
+    closeOverlay("filer");
+    toast(`Made ${project.name} and saved this note in it`);
+  } catch (e) { toast(e.message); go.disabled = false; go.textContent = "Create and save"; }
+}
+// Keep the card, the open note and the boards' counts in step with a filing.
+function filed(n, name, on) {
+  n.projects = on ? [...new Set([...(n.projects || []), name])] : (n.projects || []).filter((x) => x !== name);
+  if (on && n.suggest_project?.name === name) n.suggest_project = null;
+  const p = projectNamed(name);
+  if (p) p.notes = Math.max(0, (p.notes || 0) + (on ? 1 : -1));
+  for (const c of document.querySelectorAll(`.card[data-id="${n.id}"]`)) c.style.setProperty("--pc", `var(--riso-${inkOf(projectNamed(n.projects[0]))})`);
+  const open = state.note?.id === n.id ? state.note : null;
+  if (open) {
+    open.tags = on ? [...(open.tags || []).filter((t) => !(t.kind === "project" && t.name === name)), { kind: "project", name, confidence: "high", confirmed: true }]
+      : (open.tags || []).filter((t) => !(t.kind === "project" && t.name === name));
+    if (on && open.suggest_project?.name === name) open.suggest_project = null;
     redrawChips();
-    closeOverlay("tag-sheet");
+  }
+}
+async function pickTile(p, how) {
+  const n = filer.n;
+  if (how === "in") {
+    if (p.sections) return showSections(p, true);
+    return takeOut(n, p);
+  }
+  try {
+    await api({ action: "tag", id: n.id, kind: "project", name: p.name, op: "add" });
+    filed(n, p.name, true);
+  } catch (e) { toast(e.message); return; }
+  const undo = { label: "Undo", onclick: () => undoFile(n, p, how === "sug") };
+  if (!p.sections) { closeOverlay("filer"); toast(`Saved to ${p.name}`, undo); return; }
+  showSections(p, false, undo);
+}
+async function takeOut(n, p) {
+  try {
+    await api({ action: "tag", id: n.id, kind: "project", name: p.name, op: "remove" });
+    filed(n, p.name, false);
+    closeOverlay("filer");
+    toast(`Taken out of ${p.name}`, { label: "Undo", onclick: async () => {
+      try { await api({ action: "tag", id: n.id, kind: "project", name: p.name, op: "add" }); filed(n, p.name, true); toast(`Back in ${p.name}`); } catch (e) { toast(e.message); }
+    } });
   } catch (e) { toast(e.message); }
 }
+// Undo a filing: a project Hopper had suggested goes back to being a suggestion; any other is taken out again.
+async function undoFile(n, p, wasSuggested) {
+  try {
+    if (wasSuggested) await api({ action: "unsuggest", id: n.id, project_id: p.id, added: true });
+    else await api({ action: "tag", id: n.id, kind: "project", name: p.name, op: "remove" });
+    filed(n, p.name, false);
+    if (wasSuggested) { n.suggest_project = { project_id: p.id, name: p.name }; if (state.note?.id === n.id) { state.note.suggest_project = n.suggest_project; redrawChips(); } }
+    toast(`Not in ${p.name}`);
+  } catch (e) { toast(e.message); }
+}
+// Saved to the project already; the section is a second, optional tap.
+async function showSections(p, already, undo = null) {
+  const n = filer.n;
+  filer.project = p;
+  $("filer-q").hidden = true; $("filer-step").hidden = false;
+  $("filer-step").replaceChildren(
+    el("button", { type: "button", class: "icon-btn", "aria-label": "Back to projects", onclick: showProjects }, icon("back")),
+    el("span", {}, el("b", {}, already ? `In ${p.name}.` : `Saved to ${p.name}.`), " Which section?"));
+  $("filer-list").replaceChildren(el("p", { class: "muted" }, "Loading sections…"));
+  let secs = [];
+  try { secs = ((await api({ action: "topics", project_id: p.id })).topics || []).filter((t) => t.section_id); } catch (e) { toast(e.message); }
+  if (filer.project !== p) return;
+  const done = (msg) => { closeOverlay("filer"); toast(msg, undo); };
+  // From the open note Hopper knows which sections it is already in.
+  const inSec = new Set(state.note?.id === n.id ? (state.note.sections || []).filter((x) => x.filed).map((x) => x.id) : []);
+  $("filer-list").replaceChildren(...[el("div", { class: "fgrid secs" },
+    el("button", { type: "button", class: "ftile none", onclick: () => done(`Saved to ${p.name}`) },
+      el("div", { class: "f-plus" }, "No section"), el("span", { class: "b-meta" }, "Sort it later")),
+    ...secs.map((s) => el("button", { type: "button", class: `ftile${inSec.has(s.section_id) ? " in" : ""}`, style: `--pc: var(--riso-${inkOf(p)})`, onclick: async () => {
+      try { await api({ action: "tag", id: n.id, kind: "section", section_id: s.section_id, op: "add" }); } catch (e) { toast(e.message); return; }
+      if (state.note?.id === n.id) {
+        const mine = (state.note.sections || []).find((x) => x.id === s.section_id);
+        if (mine) Object.assign(mine, { filed: true, confirmed: true, confidence: "high" });
+        else state.note.sections = [...(state.note.sections || []), { id: s.section_id, name: s.name, project_id: p.id, project: p.name, filed: true, confirmed: true, confidence: "high" }];
+        redrawChips();
+      }
+      done(`Saved to ${p.name} · ${s.name}`);
+    } },
+      boardCover((s.cover || []).map((x) => (typeof x === "string" ? { image: x } : x)), `${p.name}|${s.name}`, "tc"),
+      inSec.has(s.section_id) ? el("span", { class: "f-in" }, icon("check"), "In") : null,
+      el("span", { class: "b-name" }, s.name), el("span", { class: "b-meta" }, plural(s.notes || 0, "note"))))),
+    already ? el("button", { type: "button", class: "chip-btn f-out", onclick: () => takeOut(n, p) }, `Take it out of ${p.name}`) : null].filter(Boolean));
+}
+$("filer-q").addEventListener("input", () => { filer.q = $("filer-q").value; filer.create = null; showProjects(); });
+$("filer").addEventListener("click", (e) => { if (e.target === e.currentTarget) closeOverlay("filer"); });
+addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("filer").hidden) { e.preventDefault(); closeOverlay("filer"); } });
 async function addTag(kind, name) {
   const n = state.note;
   try {
