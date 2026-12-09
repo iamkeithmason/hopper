@@ -2948,28 +2948,31 @@ function savedMessage(r) {
 }
 
 // Images on the capture sheet: the shared ones plus any Keith adds with the Image button, paste or drag
-// and drop (desktop screenshots: Win+Shift+S, then Ctrl+V). The server takes up to four per note.
-const MAX_IMAGES = 4;
+// and drop (desktop screenshots: Win+Shift+S, then Ctrl+V). The server takes up to twelve per note (9 Dec 2026).
+const MAX_IMAGES = 12;
 // saved: the note a share has already been saved as. The sheet then edits that note (title, why-saved line, lock)
 // instead of making a new one, and adding images is left to the open note.
-function openCapture(s = null, saved = null) {
+// project: images dropped on a project page (9 Dec 2026) save straight into that project.
+function openCapture(s = null, saved = null, project = null) {
   state.share = s;
   state.saved = saved;
+  state.capProject = project;
   state.capShared = !!(s && (s.url || s.text || s.blobs?.length));
   state.capImages = [...(s?.blobs || [])];
   $("c-title").value = saved?.title || s?.title || "";
   $("c-note").value = "";
-  $("c-note").placeholder = state.capShared ? "Add a note, or why you saved it" : "Note";
+  $("c-note").placeholder = state.capShared || project ? "Add a note, or why you saved it" : "Note";
   $("c-file").closest("label").hidden = !!saved;
   $("capture-save").textContent = saved ? "Save note" : "Save";
   $("c-lock").checked = false;
   $("c-book").checked = false;
+  $("c-split").checked = false;
   renderCapturePreview();
   $("capture").hidden = false;
   requestAnimationFrame(() => { autosize($("c-title")); autosize($("c-note")); $("c-note").focus(); });
 }
 function renderCapturePreview() {
-  const s = state.share, pv = $("c-preview");
+  const s = state.share, pv = $("c-preview"), capProject = projectById(state.capProject);
   for (const u of state.capUrls || []) URL.revokeObjectURL(u);
   state.capUrls = state.capImages.map((b) => URL.createObjectURL(b));
   const thumbs = state.capImages.map((b, i) => el("span", { class: "p-thumb" },
@@ -2980,10 +2983,13 @@ function renderCapturePreview() {
   pv.replaceChildren(...[
     thumbs.length ? el("div", { class: "p-imgs" }, ...thumbs) : null,
     hasText ? el("div", { class: "p-text" }, el("div", { class: "p-title" }, s.title || host || (thumbs.length ? "Shared image" : "Shared text")), el("div", { class: "p-sub", title: s.url || "" }, s.url ? shortUrl(s.url, 80) : s.text)) : null,
+    !hasText && capProject ? el("div", { class: "p-text" }, el("div", { class: "p-title" }, capProject.name), el("div", { class: "p-sub" }, "Saves into this project")) : null,
   ].filter(Boolean));
-  pv.hidden = !thumbs.length && !hasText;
+  pv.hidden = !thumbs.length && !hasText && !capProject;
   // Book page switch: only for pictures (the tagger spots most book pages; this is for the ones it misses).
   $("c-book").closest("label").hidden = !thumbs.length;
+  // Several pictures: one note holding them all as a gallery, or one note each (Keith, 9 Dec 2026).
+  $("c-split").closest("label").hidden = thumbs.length < 2 || !!state.saved || hasText;
 }
 function addCaptureImages(files) {
   const imgs = [...files].filter((f) => f && f.type.startsWith("image/"));
@@ -2997,7 +3003,7 @@ function addCaptureImages(files) {
 function closeCapture() {
   if (state.share?.blobs?.length) clearSharedImages();
   for (const u of state.capUrls || []) URL.revokeObjectURL(u);
-  $("capture").hidden = true; state.share = null; state.saved = null; state.capImages = []; state.capUrls = [];
+  $("capture").hidden = true; state.share = null; state.saved = null; state.capProject = null; state.capImages = []; state.capUrls = [];
 }
 for (const id of ["c-title", "c-note"]) $(id).addEventListener("input", () => autosize($(id)));
 $("c-title").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("c-note").focus(); } });
@@ -3009,6 +3015,20 @@ $("capture-form").addEventListener("paste", (e) => {
 $("capture-form").addEventListener("dragover", (e) => { if ([...e.dataTransfer.types].includes("Files")) { e.preventDefault(); $("capture-form").classList.add("dragging"); } });
 $("capture-form").addEventListener("dragleave", (e) => { if (!$("capture-form").contains(e.relatedTarget)) $("capture-form").classList.remove("dragging"); });
 $("capture-form").addEventListener("drop", (e) => { $("capture-form").classList.remove("dragging"); if (e.dataTransfer.files?.length) { e.preventDefault(); addCaptureImages(e.dataTransfer.files); } });
+// Images dropped anywhere on a project page open the capture sheet with them, filed in that project (Keith, 9 Dec 2026).
+const pageTakesDrop = (e) => !!(state.project && projectById(state.project) && !state.bin && !state.archived
+  && $("capture").hidden && [...(e.dataTransfer?.types || [])].includes("Files"));
+addEventListener("dragover", (e) => { if (!pageTakesDrop(e)) return; e.preventDefault(); document.body.classList.add("file-over"); });
+addEventListener("dragleave", (e) => { if (!e.relatedTarget) document.body.classList.remove("file-over"); });
+addEventListener("drop", (e) => {
+  document.body.classList.remove("file-over");
+  if (!pageTakesDrop(e)) return;
+  e.preventDefault();
+  const files = e.dataTransfer.files;
+  if (![...files].some((f) => f.type.startsWith("image/"))) { toast("Only images can be dropped here"); return; }
+  openCapture(null, null, state.project);
+  addCaptureImages(files);
+});
 // + on a computer opens a small menu under it, Note or Project, like the phone's + (Keith, 8 Dec 2026).
 function newMenu(open) {
   const m = $("new-menu"), b = $("new-btn");
@@ -3032,19 +3052,30 @@ $("capture-form").addEventListener("submit", async (e) => {
   const payload = { action: "capture", title: $("c-title").value, url: s?.url || "", lock: $("c-lock").checked,
     text: shared ? (s.text || "") : typed, note: shared ? typed : "",
     // HOP-43: how the note came in, and whether the screen takes touch (iPads report themselves as Macs).
-    route: s ? "share" : "new", touch: navigator.maxTouchPoints > 1, book_page: $("c-book").checked && pics.length > 0 };
+    route: s ? "share" : "new", touch: navigator.maxTouchPoints > 1, book_page: $("c-book").checked && pics.length > 0,
+    project_id: state.capProject || undefined };
   if (!payload.title.trim() && !payload.text.trim() && !payload.url && !payload.note.trim() && !pics.length) { toast("Nothing to save yet"); return; }
   $("capture-save").disabled = true;
+  let shrunk = [];
   if (pics.length) {
-    try { payload.images = await Promise.all(pics.map(shrink)); }
+    try { shrunk = await Promise.all(pics.map(shrink)); }
     catch { toast("Couldn't read the image"); $("capture-save").disabled = false; return; }
   }
+  const each = shrunk.length > 1 && !$("c-split").closest("label").hidden && $("c-split").checked;
   try {
-    const r = await api(payload); closeCapture();
-    toast(savedMessage(r));
+    let r;
+    if (each) {
+      // One at a time; a picture leaves the sheet once its note is saved, so a failure part-way never saves twice.
+      for (const im of shrunk) { r = await api({ ...payload, images: [im] }); state.capImages.shift(); }
+    } else {
+      if (shrunk.length) payload.images = shrunk;
+      r = await api(payload);
+    }
+    closeCapture();
+    toast(each ? savedMessage(r).replace(/^Saved/, `Saved ${shrunk.length} notes`) : savedMessage(r));
     if (!state.q && !state.archived) resetFeed();
   }
-  catch (err) { toast(err.message); }
+  catch (err) { toast(err.message); if (each) renderCapturePreview(); }
   $("capture-save").disabled = false;
 });
 

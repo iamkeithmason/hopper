@@ -402,6 +402,8 @@ button.chip { font: inherit; color: inherit; }
 .p-thumb { position: relative; }
 .p-thumb .p-drop { display: grid; place-items: center; position: absolute; top: -6px; right: -6px; width: 22px; height: 22px; border-radius: var(--radius-full); padding: 0; border: 0; background: var(--ink); color: var(--bg); font-size: var(--fs-caption); line-height: var(--lh-caption); cursor: pointer; }
 .capture.dragging { outline: 2px dashed var(--mid); outline-offset: -6px; }
+.capture-split:has(label:not([hidden])) { display: flex; margin-bottom: var(--space-6); } .capture-split:not(:has(label:not([hidden]))) { display: none; }
+body.file-over main { outline: 2px dashed var(--mid); outline-offset: -6px; } /* images over a project page */
 
 /* Keep's palette: light, then dark */
 .c-RED { --tint: #faafa8; } .c-ORANGE { --tint: #f39f76; } .c-YELLOW { --tint: #fff8b8; } .c-GREEN { --tint: #e2f6d3; }
@@ -573,6 +575,7 @@ button.chip { font: inherit; color: inherit; }
   .capture .actions label:has(#c-file) { order: -2; }
   .capture .actions label:has(#c-lock) { order: -1; }
   .capture .actions #capture-cancel, .capture .actions #np-cancel { order: 2; }
+  .capture .actions { flex-wrap: wrap; justify-content: flex-start; } /* Book page made the row wider than a phone, pushing Save off the left */
 
   /* tag picker: the filter sits at the bottom, above the keyboard */
   #tag-sheet .sheet { display: flex; flex-direction: column; overflow: hidden; }

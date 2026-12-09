@@ -1,4 +1,5 @@
-"""Capture smoke test: adding images to a new note (Image button, paste, drag and drop, remove, the four-image cap).
+"""Capture smoke test: adding images to a new note (Image button, paste, drag and drop, remove, the twelve-image cap),
+saving several as one note each, and images dropped on a project page saving into that project (9 Dec 2026).
 
 Runs the real app against a fake API in headless Chrome, like feed_check.py.
 Run:  python3 tests/capture_check.py         (needs: pip install playwright, and Chrome or Chromium)
@@ -19,7 +20,8 @@ const createClient = () => ({ auth: {
 window.CALLS = [];
 window.fetch = async (url, o) => {
   const b = JSON.parse(o.body); CALLS.push(b); let r = {};
-  if (b.action === "projects") r = { projects: [] };
+  if (b.action === "projects") r = { projects: [{ id: "11111111-1111-4111-8111-111111111111", name: "Hord", notes: 0 }] };
+  else if (b.action === "topics") r = { topics: [] };
   else if (b.action === "feed") r = { notes: [] };
   else if (b.action === "capture") r = { saved: { id: "x" }, filed: [] };
   return new Response(JSON.stringify(r), { status: 200 });
@@ -54,7 +56,7 @@ def main():
     js, n = re.subn(r'^import \{ createClient \} from .*$', STUB, js, count=1, flags=re.M)
     assert n == 1, "couldn't find the Supabase import in app.js to replace"
     open(os.path.join(tmp, "app.js"), "w").write(js)
-    for i, w in enumerate((800, 400, 600)):
+    for i, w in enumerate((800, 400, 600, 500, 450, 420, 410, 405, 404, 403, 402, 401)):
         open(os.path.join(tmp, f"pic{i}.png"), "wb").write(png(w, 300))
 
     class Quiet(http.server.SimpleHTTPRequestHandler):
@@ -94,11 +96,15 @@ def main():
             pg.wait_for_timeout(300)
             check(pg.evaluate(thumbs) == 4, f"{w}: a dropped image is added ({pg.evaluate(thumbs)})")
 
+            check(pg.is_visible("label:has(#c-split)"), f"{w}: with several images the sheet offers one note each")
+            pg.set_input_files("#c-file", [os.path.join(tmp, f"pic{i}.png") for i in range(4, 12)]); pg.wait_for_timeout(300)
+            check(pg.evaluate(thumbs) == 12, f"{w}: a note takes twelve images ({pg.evaluate(thumbs)})")
             pg.set_input_files("#c-file", [os.path.join(tmp, "pic2.png")]); pg.wait_for_timeout(200)
-            check(pg.evaluate(thumbs) == 4, f"{w}: a fifth image is refused ({pg.evaluate(thumbs)})")
-            check("Up to 4" in (pg.text_content("#toast") or ""), f"{w}: Keith is told about the four-image limit")
+            check(pg.evaluate(thumbs) == 12, f"{w}: a thirteenth image is refused ({pg.evaluate(thumbs)})")
+            check("Up to 12" in (pg.text_content("#toast") or ""), f"{w}: Keith is told about the twelve-image limit")
+            for _ in range(8): pg.click("#c-preview .p-thumb:last-child .p-drop"); pg.wait_for_timeout(60)
 
-            if SHOTS: pg.screenshot(path=os.path.join(SHOTS, f"capture-{w}.png"))
+            if SHOTS: pg.evaluate("document.getElementById('toast').hidden = true"); pg.screenshot(path=os.path.join(SHOTS, f"capture-{w}.png"))
             pg.click("#c-preview .p-thumb:nth-child(2) .p-drop"); pg.wait_for_timeout(150)
             check(pg.evaluate(thumbs) == 3, f"{w}: the ✕ removes an image ({pg.evaluate(thumbs)})")
 
@@ -123,6 +129,41 @@ def main():
             pg.click("#capture-save"); pg.wait_for_timeout(800)
             last = pg.evaluate("CALLS.filter((c) => c.action === 'capture').pop()")
             check(len(last.get("images", [])) == 1 and not last.get("text"), f"{w}: an image on its own can be saved")
+
+            # Several images, one note each.
+            pg.click("#new-btn:visible, #lb-new:visible"); pg.wait_for_timeout(200)
+            if pg.is_visible("#nw-note"): pg.click("#nw-note"); pg.wait_for_timeout(200)
+            if pg.is_visible("#nm-note"): pg.click("#nm-note"); pg.wait_for_timeout(200)
+            pg.set_input_files("#c-file", [os.path.join(tmp, "pic0.png")]); pg.wait_for_timeout(200)
+            check(pg.is_hidden("label:has(#c-split)"), f"{w}: one image gives no one-note-each choice")
+            pg.set_input_files("#c-file", [os.path.join(tmp, "pic1.png"), os.path.join(tmp, "pic2.png")]); pg.wait_for_timeout(200)
+            pg.click("label:has(#c-split)"); pg.fill("#c-note", "Menus")
+            before = pg.evaluate("CALLS.filter((c) => c.action === 'capture').length")
+            pg.click("#capture-save"); pg.wait_for_timeout(1200)
+            each = pg.evaluate(f"CALLS.filter((c) => c.action === 'capture').slice({before})")
+            check(len(each) == 3 and all(len(c.get("images", [])) == 1 and c.get("text") == "Menus" for c in each),
+                  f"{w}: one note each saves three notes of one image ({[len(c.get('images', [])) for c in each]})")
+            check("Saved 3 notes" in (pg.text_content("#toast") or ""), f"{w}: the toast counts the notes ({pg.text_content('#toast')})")
+
+            # Images dropped on a project page open the sheet filed in that project.
+            opened = pg.evaluate("""() => { const b = [...document.querySelectorAll('button, a, [role=button], .board, .card')].find((x) => x.offsetParent && /^\\s*Hord/.test(x.textContent || '')); if (b) b.click(); return !!b; }""")
+            pg.wait_for_timeout(500)
+            check(opened, f"{w}: the Hord project opens")
+            pg.evaluate(f"(async () => {{ const dt = await ({MAKE})(300); const f = document.getElementById('feed'); f.dispatchEvent(new DragEvent('dragover', {{ dataTransfer: dt, bubbles: true, cancelable: true }})); f.dispatchEvent(new DragEvent('drop', {{ dataTransfer: dt, bubbles: true, cancelable: true }})); }})()")
+            pg.wait_for_timeout(400)
+            check(pg.is_visible("#capture") and pg.evaluate(thumbs) == 1, f"{w}: an image dropped on the project page opens the sheet with it")
+            check("Hord" in (pg.text_content("#c-preview") or ""), f"{w}: the sheet says it saves into Hord")
+            if SHOTS: pg.screenshot(path=os.path.join(SHOTS, f"capture-drop-{w}.png"))
+            pg.click("#capture-save"); pg.wait_for_timeout(800)
+            last = pg.evaluate("CALLS.filter((c) => c.action === 'capture').pop()")
+            check(last.get("project_id") == "11111111-1111-4111-8111-111111111111", f"{w}: the save carries the project ({last.get('project_id')})")
+            pg.click("#new-btn:visible, #lb-new:visible"); pg.wait_for_timeout(200)
+            if pg.is_visible("#nw-note"): pg.click("#nw-note"); pg.wait_for_timeout(200)
+            if pg.is_visible("#nm-note"): pg.click("#nm-note"); pg.wait_for_timeout(200)
+            pg.set_input_files("#c-file", [os.path.join(tmp, "pic0.png")]); pg.wait_for_timeout(200)
+            pg.click("#capture-save"); pg.wait_for_timeout(800)
+            last = pg.evaluate("CALLS.filter((c) => c.action === 'capture').pop()")
+            check(not last.get("project_id"), f"{w}: a note made with + is not filed by the drop")
             check(not errors, f"{w}: no page errors {errors[:1]}")
             pg.close()
         b.close()
