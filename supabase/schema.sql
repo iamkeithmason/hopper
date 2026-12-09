@@ -37,6 +37,9 @@
 -- from hopper-motion), locking drops the read, hopper.motion_waiting(), settings.auto_motion and hopper.motion_sweep()
 -- with the hopper-motion-sweep cron job (3, 13, 23... past each hour).
 -- 20261207163805_hopper_sections: hopper.sections and hopper.note_sections (a project's own sections; below).
+-- 20261208183000_hopper_look_vectors: hopper.look_vectors (one CLIP vector per picture) and hopper.look_failures
+-- (below), hopper.looks_waiting(), hopper.look_sweep() with settings.auto_look and the hopper-look-sweep cron job
+-- (odd minutes), and the notes_drop_looks_on_lock trigger.
 --
 -- Extensions used (in schema extensions): vector, pg_net, pg_cron.
 -- Grants: every table and view here has access revoked from public, anon and authenticated.
@@ -200,6 +203,24 @@ create table hopper.note_sections (
   primary key (note_id, section_id)
 );
 create index note_sections_section on hopper.note_sections (section_id);
+
+-- Search by looks (8 Dec 2026): one CLIP ViT-B/32 vector per picture, made by the Vercel app's /api/embed through
+-- hopper-look. Only pictures on unlocked notes get one; locking a note deletes them (notes_drop_looks_on_lock).
+create table hopper.look_vectors (
+  attachment_id uuid primary key references hopper.attachments(id) on delete cascade,
+  note_id uuid not null references hopper.notes(id) on delete cascade,
+  model text not null,
+  embedding extensions.vector(512) not null,
+  made_at timestamptz not null default now()
+);
+create index look_vectors_note on hopper.look_vectors (note_id);
+create index look_vectors_hnsw on hopper.look_vectors using hnsw (embedding extensions.vector_ip_ops);
+
+create table hopper.look_failures (
+  attachment_id uuid primary key references hopper.attachments(id) on delete cascade,
+  error text,
+  failed_at timestamptz not null default now()
+);
 
 create table hopper.people (
   id uuid not null default gen_random_uuid() primary key,
@@ -387,6 +408,8 @@ create or replace view hopper.notes_for_ai as
 -- Other images waiting for their words to be read, and the sweep (bodies in 20261204120000_hopper_image_words).
 -- function hopper.words_waiting() returns setof uuid; function hopper.words_sweep() returns bigint (off unless settings.auto_words = 'on')
 -- function hopper.motion_waiting() returns setof uuid; function hopper.motion_sweep() returns bigint (off unless settings.auto_motion = 'on')
+-- Pictures waiting for a look vector, and the sweep (bodies in 20261208183000_hopper_look_vectors).
+-- function hopper.looks_waiting(p_limit int) returns table (attachment_id, note_id, storage_path); function hopper.look_sweep() returns bigint (off unless settings.auto_look = 'on')
 
 -- HOP-61 and book pages: locking a note drops its video summaries and what hopper-book wrote, as it drops the note's own summary and embedding.
 create or replace function hopper.clear_ai_on_lock() returns trigger
