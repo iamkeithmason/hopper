@@ -3046,7 +3046,9 @@ async function saveShare(s) {
     if (s.blobs?.length) payload.images = await Promise.all(s.blobs.slice(0, MAX_IMAGES).map(shrink));
     const r = await api(payload);
     clearSharedImages();
-    toast(savedMessage(r), { label: "Add note", onclick: () => openCapture(s, r.saved) });
+    // A link already in Hopper isn't saved twice (10 Dec 2026): the toast says so and opens the note it's in.
+    if (r.already) toast(`Already in Hopper, saved ${fmtDate(r.saved.created_at)}`, { label: "Open", onclick: () => openNote(r.saved.id) });
+    else toast(savedMessage(r), { label: "Add note", onclick: () => openCapture(s, r.saved) });
     if (!state.q && !state.archived) resetFeed();
   } catch (err) {
     openCapture(s);
@@ -3212,7 +3214,8 @@ $("capture-form").addEventListener("submit", async (e) => {
       r = await api(payload);
     }
     closeCapture();
-    toast(each ? savedMessage(r).replace(/^Saved/, `Saved ${shrunk.length} notes`) : savedMessage(r));
+    if (r?.already) toast(`Already in Hopper, saved ${fmtDate(r.saved.created_at)}`, { label: "Open", onclick: () => openNote(r.saved.id) });
+    else toast(each ? savedMessage(r).replace(/^Saved/, `Saved ${shrunk.length} notes`) : savedMessage(r));
     if (!state.q && !state.archived) resetFeed();
   }
   catch (err) { toast(err.message); if (each) renderCapturePreview(); }
