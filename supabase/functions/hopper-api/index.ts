@@ -40,6 +40,9 @@ const NOTE_IMAGES = 12;
 // Desktop gallery (4 Dec 2026): "note" gives each image its swatches (the measured palette, largest share first), and
 // "same_look" { id, image_id? } returns the notes whose pictures look most like it: palette closeness, then shared
 // aesthetic tags and visual moves. Measured numbers only, no model call.
+// Search by colour (10 Dec 2026): "search" reads colour words and hex codes in the query ("navy", "teal and orange",
+// "pale pink type", "#3a5f8a") and brings first the notes whose pictures carry them, from each picture's measured
+// palette; it returns colour { name, swatches, notes, order, board }. Measured numbers only, no model call.
 // Sections (7 Dec 2026, hybrid topics): a project can have its own sections (hopper.sections), which replace the shared
 // tagger topics as its topic cards. "topics" returns a sectioned project's sections; "feed" and "stacked" read topic as
 // a section name there. "create_section" { project_id, name }, "rename_section" { section_id, name },
@@ -1073,6 +1076,122 @@ function lookScore(a: any, b: any) {
   const light = Math.abs((a.lightness ?? 50) - (b.lightness ?? 50)) / 100;
   return Math.max(0, 1 - d / 45) - 0.2 * light;
 }
+// ---- Search by colour (10 Dec 2026) ----
+// Notes found by the colours of their pictures, from the palette measured with each design read (measured.palette:
+// hex values with the share of the picture each covers). Measured numbers only, no model call. A colour is a family
+// word (blue, warm brown, pale pink), a named shade (navy, terracotta, sage) or a hex code; light, dark, pale, bright,
+// muted and deep narrow a family. Each picture scores the share it covers in the colour; a note scores its best picture.
+const COLOUR_FAMILIES: Record<string, string> = {
+  red: "#c0392b", orange: "#e67e22", yellow: "#f1c40f", green: "#27ae60", teal: "#16a085", blue: "#2f6fb5",
+  purple: "#8e44ad", pink: "#e86a9a", brown: "#8b5a2b", beige: "#e8dcc0", black: "#111111", white: "#ffffff", grey: "#8a8a8a",
+};
+const COLOUR_WORDS: Record<string, string> = {
+  gray: "grey", aqua: "teal", cyan: "teal", violet: "purple", cream: "beige", creamy: "beige", golden: "yellow",
+  reds: "red", oranges: "orange", yellows: "yellow", greens: "green", blues: "blue", purples: "purple", pinks: "pink",
+  browns: "brown", greys: "grey", grays: "grey", blacks: "black", whites: "white", neutral: "beige", neutrals: "beige",
+};
+// Named shades: a hex each, matched by closeness (CIELAB distance), so "navy" finds navy and not every blue.
+const COLOUR_SHADES: Record<string, string> = {
+  navy: "#1c2a4a", cobalt: "#0047ab", ultramarine: "#2a3fc2", indigo: "#3f2b8c", sky: "#87ceeb", turquoise: "#40e0d0",
+  mint: "#98e3c1", sage: "#9caf88", olive: "#6b6b2a", forest: "#2c5e2e", emerald: "#2e9b6a", lime: "#a4d233",
+  mustard: "#d4a017", ochre: "#cc7722", gold: "#d4af37", amber: "#ffb000", terracotta: "#c0603a", rust: "#b7410e",
+  burgundy: "#7a1f33", maroon: "#6d1a1a", crimson: "#b0172f", scarlet: "#e0301e", coral: "#ff7f50", salmon: "#f08070",
+  peach: "#ffcba4", blush: "#f1c6c2", lavender: "#b9a6e0", lilac: "#c8a2c8", plum: "#6e3a5e", magenta: "#d0208c",
+  charcoal: "#36393d", ivory: "#fffff0", tan: "#d2b48c", khaki: "#c3b091", sand: "#d8c39a", chocolate: "#5a3825",
+};
+const COLOUR_MODS: Record<string, (L: number, C: number) => boolean> = {
+  light: (L) => L >= 65, dark: (L) => L <= 40, pale: (L, C) => L >= 72 && C <= 45, pastel: (L, C) => L >= 72 && C <= 45,
+  bright: (_L, C) => C >= 55, vivid: (_L, C) => C >= 55, saturated: (_L, C) => C >= 55,
+  muted: (_L, C) => C <= 35, dusty: (_L, C) => C <= 35, dull: (_L, C) => C <= 35, deep: (L, C) => L <= 45 && C >= 30,
+};
+const COLOUR_FILLER = new Set(["and", "with", "in", "of", "colour", "colours", "color", "colors", "coloured", "colored", "tones", "tone", "toned", "ish"]);
+// The families one colour belongs to, from its lightness L, chroma C and hue h (degrees) in CIELAB.
+function colourFamilies(L: number, C: number, h: number): string[] {
+  const out: string[] = [];
+  if (L >= 70 && C < 30 && C >= 6 && h >= 40 && h < 112) out.push("beige");
+  if (C < 15) { out.push(L < 22 ? "black" : L > 90 ? "white" : "grey"); return out; }
+  if (L < 12) out.push("black");
+  if (h >= 30 && h < 90 && L < 50 && C < 60) { out.push("brown"); return out; }
+  if (h >= 340 || h < 20) out.push(L >= 50 ? "pink" : "red");
+  else if (h < 50) out.push(L >= 72 ? "pink" : "red");
+  else if (h < 75) out.push("orange");
+  else if (h < 112) { if (!out.includes("beige")) out.push(L >= 58 ? "yellow" : "green"); }
+  else if (h < 170) out.push("green");
+  else if (h < 225) out.push("teal");
+  else if (h < 310) out.push("blue");
+  else out.push("purple");
+  return out;
+}
+function labLCh(hex: string) {
+  const [L, a, b] = hexLab(hex);
+  return { lab: [L, a, b], L, C: Math.hypot(a, b), h: (Math.atan2(b, a) * 180 / Math.PI + 360) % 360 };
+}
+type ColourWant = { label: string; hex: string; weight: (hex: string) => number };
+// How much a colour counts towards a wanted one, 0 to 1: a family (with any modifier) is all or nothing; a shade or hex
+// counts fully within a CIELAB distance of 10 and fades out by 22.
+function nearWeight(target: string) {
+  const t = hexLab(target);
+  return (hex: string) => {
+    const c = hexLab(hex), d = Math.hypot(c[0] - t[0], c[1] - t[1], c[2] - t[2]);
+    return d <= 10 ? 1 : d >= 22 ? 0 : (22 - d) / 12;
+  };
+}
+// The colours a search names, and the words left over. "teal and orange posters" gives teal, orange and "posters".
+function colourInQuery(q: string): { colours: ColourWant[]; rest: string } | null {
+  const toks = q.toLowerCase().replace(/[^\p{L}\p{N}#\s]/gu, " ").split(/\s+/).filter(Boolean);
+  const colours: ColourWant[] = [], rest: string[] = [];
+  for (let i = 0; i < toks.length; i++) {
+    let tk = toks[i];
+    const hexm = tk.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/);
+    if (hexm) {
+      const hex = `#${hexm[1].length === 3 ? [...hexm[1]].map((x) => x + x).join("") : hexm[1]}`;
+      colours.push({ label: hex, hex, weight: nearWeight(hex) });
+      continue;
+    }
+    const mod = COLOUR_MODS[tk] ? tk : null;
+    if (mod && i + 1 < toks.length) tk = toks[i + 1];
+    const shade = COLOUR_SHADES[tk];
+    const fam = COLOUR_FAMILIES[tk] ? tk : COLOUR_WORDS[tk] ?? null;
+    if (!shade && !fam) { if (!COLOUR_FILLER.has(toks[i])) rest.push(toks[i]); continue; }
+    if (mod) i++;
+    if (shade) {
+      // "sky blue", "forest green", "olive green": the shade, with the family word after it taken too.
+      const next = toks[i + 1];
+      const label = next && (COLOUR_FAMILIES[next] || COLOUR_WORDS[next]) ? `${tk} ${next}` : tk;
+      if (label !== tk) i++;
+      colours.push({ label: mod ? `${mod} ${label}` : label, hex: COLOUR_SHADES[tk], weight: nearWeight(COLOUR_SHADES[tk]) });
+    } else {
+      const test = mod ? COLOUR_MODS[mod] : null;
+      colours.push({ label: mod ? `${mod} ${fam}` : fam!, hex: COLOUR_FAMILIES[fam!], weight: (hex: string) => {
+        const c = labLCh(hex);
+        return colourFamilies(c.L, c.C, c.h).includes(fam!) && (!test || test(c.L, c.C)) ? 1 : 0;
+      } });
+    }
+  }
+  if (!colours.length) return null;
+  // A colour word on its own inside a longer phrase can be a name ("Blue Note", "Black Mirror"): the plain search
+  // still runs on the whole query, so those notes come after the colour matches.
+  return { colours: colours.slice(0, 3), rest: rest.join(" ") };
+}
+// One picture's share in every wanted colour (0 to 1): the least of them, so "teal and orange" needs both.
+function colourCover(palette: any[], want: ColourWant[]) {
+  const cols = (palette ?? []).filter((p: any) => /^#[0-9a-f]{6}$/i.test(String(p.hex)) && +p.share > 0);
+  const tot = cols.reduce((s: number, p: any) => s + +p.share, 0);
+  if (!tot) return 0;
+  return Math.min(...want.map((w) => cols.reduce((s: number, p: any) => s + +p.share * w.weight(String(p.hex)), 0) / tot));
+}
+// A note shows a colour when at least this share of one of its pictures is in it.
+const COLOUR_MIN = 0.12;
+// Every live, unlocked note with a picture in the wanted colours, most covered first, with its best picture's share.
+async function colourNotes(want: ColourWant[]) {
+  const rows = await sql`
+    select a.note_id, a.design_read->'measured'->'palette' as palette from hopper.attachments a join hopper.notes n on n.id = a.note_id
+    where a.design_read->'measured'->'palette' is not null and coalesce(a.image_role, '') <> 'first-screen-390'
+      and not n.is_locked and n.deleted_at is null`;
+  const best = new Map<string, number>();
+  for (const r of rows) { const c = colourCover(r.palette, want); if (c > (best.get(r.note_id) ?? 0)) best.set(r.note_id, c); }
+  return [...best].filter(([, c]) => c >= COLOUR_MIN).sort((a, b) => b[1] - a[1]).map(([id, cover]) => ({ id, cover }));
+}
 // Same look's CLIP term (9 Dec 2026): picture-to-picture similarity runs about 0.5 for unrelated pictures and 0.75 to
 // 0.85 for close ones in Keith's library, so it counts from SAME_LOOK_FROM and reaches SAME_LOOK_W at 0.3 above it.
 const SAME_LOOK_FROM = 0.55;
@@ -1811,11 +1930,33 @@ Deno.serve(async (req: Request) => {
               .slice(0, 100);
           }
         }
+        // Search by colour (10 Dec 2026): a search naming colours ("blue", "teal and orange posters", "#3a5f8a") brings
+        // the notes whose pictures carry them first: most covered first, or, with other words, closest to those words
+        // first. A board named too ("blue posters") keeps them to that board. The plain hits for the whole query follow,
+        // so a note called "Blue Note" is still found.
+        const col = colourInQuery(q);
+        let colour = null;
+        if (col) {
+          let hits = await colourNotes(col.colours);
+          if (named) { const on = new Set(boardIds); hits = hits.filter((h) => on.has(h.id)); }
+          const words = (named ? colourInQuery(named.rest)?.rest ?? named.rest : col.rest).trim();
+          const cover = new Map(hits.map((h) => [h.id, h.cover]));
+          const wv = words ? await embed(words) : null;
+          let mine = await sql`
+            select n.*, case when ${wv}::text is null then null else 1 - (e.embedding <=> ${wv}::extensions.vector) end as near
+            from hopper.note_cards n left join hopper.note_embeddings e on e.note_id = n.id
+            where n.id = any(${sql.array(hits.map((h) => h.id))}::uuid[]) and not n.is_locked and n.deleted_at is null`;
+          mine = mine.sort((a: any, z: any) => wv ? (z.near ?? 0) - (a.near ?? 0) : cover.get(z.id)! - cover.get(a.id)!).slice(0, 150);
+          const ids = new Set(mine.map((r: any) => r.id));
+          found = [...mine, ...found.filter((r: any) => !ids.has(r.id))];
+          colour = { name: col.colours.map((c) => c.label).join(" and "), swatches: col.colours.map((c) => c.hex), notes: hits.length,
+                     order: words ? "closest" : "share", board: named ? named.board.name : null };
+        }
         // HOP-63: Keith searched in the app. Only the query's length is kept, never its words.
         const device = b.device === "phone" || b.device === "desktop" ? b.device : null;
         await sql`insert into hopper.ui_events (event, actor, device, query_len, result_ids)
                   values ('search', 'keith', ${device}, ${q.length}, ${sql.array(found.map((r: any) => r.id))}::uuid[])`.catch(() => {});
-        return json({ notes: await cards(found),
+        return json({ notes: await cards(found), colour,
           board: named ? { key: named.board.key, name: named.board.name, notes: boardIds.length, narrowed: Boolean(named.rest) } : null });
       }
       case "note": {
