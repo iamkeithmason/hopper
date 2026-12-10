@@ -3415,8 +3415,8 @@ function rvSlug(n) {
   return [what, savedWhen(n.created_at), n.kept_before ? `kept ${n.kept_before === 1 ? "once" : `${n.kept_before} times`} before` : null].filter(Boolean).join(" · ");
 }
 function rvCard(n) {
-  const title = n.title || n.display_title;
-  // A quote's title is often its own first words; it would only repeat them.
+  const title = n.display_title || n.title;
+  // display_title stands in for a file-name title ("Screenshot (4 Dec 2024 07:23:17)"). A quote's title is often its own first words; it would only repeat them.
   const showTitle = title && !(n.text && n.text.slice(0, 40).includes(title.slice(0, 24)));
   const items = Array.isArray(n.list_items) ? n.list_items.slice(0, 12) : [];
   return el("article", { class: `rv-card${n.passage ? " passage" : ""}`, "data-id": n.id },

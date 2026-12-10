@@ -45,7 +45,7 @@
 -- 20261209201900_hopper_books_board: works.reading_status, status_at and not_book (the Books board).
 -- 20261209210000_hopper_book_blurbs: works.blurb, hopper.blurbs_waiting(), book_sweep writes six blurbs a run after
 -- pages and lists, locking a note clears the blurbs of the books it mentions.
--- 20261210170000_hopper_look_back (HOP-19): note_reviews, review_rounds, passage_source, review_pick.
+-- 20261210162530_hopper_look_back (HOP-19): note_reviews, review_rounds, passage_source, review_pick.
 --
 -- Extensions used (in schema extensions): vector, pg_net, pg_cron.
 -- Grants: every table and view here has access revoked from public, anon and authenticated.
@@ -409,7 +409,7 @@ create or replace view hopper.notes_for_ai as
  from hopper.notes
  where is_locked = false and deleted_at is null;
 
--- Look back (HOP-19, 20261210170000_hopper_look_back): a daily round of old notes, and the digest's themed batch.
+-- Look back (HOP-19, 20261210162530_hopper_look_back): a daily round of old notes, and the digest's themed batch.
 create table hopper.note_reviews (
   note_id uuid primary key references hopper.notes(id) on delete cascade,
   kept integer not null default 0,           -- times kept in a round
