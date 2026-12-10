@@ -1195,15 +1195,18 @@ async function loadMore() {
       const { notes } = await api({ action: "stack", key: state.stack.key });
       if (await placeSized($("feed"), notes.map(card), gen)) state.done = true;
     } else if (state.q) {
-      const { notes, board = null } = await api({ action: "search", q: state.q, device: device() });
+      const { notes, board = null, colour = null } = await api({ action: "search", q: state.q, device: device() });
       if (await placeSized($("feed"), notes.map(card), gen)) {
         // A search that names a smart board ("app screenshots") brings the whole board first, and says so.
         const open = board && state.kinds.some((k) => k.key === board.key)
           ? el("button", { type: "button", class: "linkish", onclick: () => pickKind(board.key) }, `Open ${board.name}`) : null;
-        $("status").replaceChildren(...[!notes.length ? `Nothing close to “${state.q}”`
+        // A search that names a colour ("navy", "teal and orange posters") brings the pictures in it first (10 Dec 2026).
+        const dots = colour ? colour.swatches.map((hex) => el("span", { class: "colour-dot", style: `background:${hex}`, "aria-hidden": "true" })) : [];
+        $("status").replaceChildren(...[...dots, !notes.length ? `Nothing close to “${state.q}”`
+          : colour ? colourStatus(colour)
           : board && !board.narrowed ? `All ${plural(board.notes, "note")} in ${board.name} first, then other close matches. `
           : board ? `Closest matches for “${state.q}”, ${board.name} first among equals. ` : `Closest matches for “${state.q}”`,
-          notes.length ? open : null].filter(Boolean));
+          notes.length && !colour ? open : null].filter(Boolean));
         state.done = true;
       }
     } else {
@@ -1227,6 +1230,20 @@ async function loadMore() {
   // The observer only fires when "more" crosses into range. If a batch didn't push it back out (a tall screen,
   // short cards), nothing would fire again, so look again: observing afresh reports the current state.
   if (!state.done) { moreObserver.unobserve($("more")); moreObserver.observe($("more")); }
+}
+
+// What a colour search found, in words: how many notes have pictures in the colour, and how they're ordered.
+function colourStatus(c) {
+  const where = c.board ? ` in ${c.board}` : "";
+  if (!c.notes) return `No pictures${where} in ${c.name}, so these are the closest matches.`;
+  return `${plural(c.notes, "note")}${where} with ${c.name} in their pictures, ${c.order === "share" ? `most ${c.name} first` : "closest to your other words first"}, then other close matches.`;
+}
+// Search for a colour from a swatch (10 Dec 2026): the note closes and the search runs across every note.
+async function searchColour(hex) {
+  if (state.note) { if (history.state?.note) history.back(); else { await closeDetail(); history.replaceState({}, "", "/"); } }
+  setView(null);
+  state.project = null; state.topic = null; state.topics = []; renderPills(); $("subpills").hidden = true;
+  clearTimeout(searchTimer); $("q").value = hex; state.q = hex; resetFeed();
 }
 
 const moreObserver = new IntersectionObserver((es) => { if (es[0].isIntersecting) loadMore(); }, { rootMargin: "800px" });
@@ -1703,7 +1720,9 @@ const VIDEO = [
 const HEX = /^#[0-9a-f]{6}$/i;
 async function copyHex(hex, name) {
   const label = name ? `${name} (${hex})` : hex;
-  try { await navigator.clipboard.writeText(hex); toast(`Copied ${label}`); } catch { toast(label); }
+  // The toast also offers every other note in this colour (search by colour, 10 Dec 2026).
+  const find = { label: "Find this colour", onclick: () => searchColour(hex) };
+  try { await navigator.clipboard.writeText(hex); toast(`Copied ${label}`, find); } catch { toast(label, find); }
 }
 
 // The palette as one strip across the container, each colour as wide as the share of the image it covers.
@@ -2410,7 +2429,7 @@ function stageShow(i) {
   // The stage stays one dark ground for every picture (Keith, 4 Dec); the swatches copy their hex code.
   const sw = im.swatches || [];
   $("s-swatches").replaceChildren(...sw.map((c) => el("button", { style: `background:${c.hex}`, title: `Copy ${c.hex}`, "aria-label": `Copy colour ${c.hex}`,
-    onclick: async () => { try { await navigator.clipboard.writeText(c.hex); toast(`Copied ${c.hex}`); } catch { toast(c.hex); } } })));
+    onclick: () => copyHex(c.hex) })));
   $("s-look").hidden = !sw.length || !gal.n;
   $("s-loupe").style.backgroundImage = video || !im.url ? "" : `url("${im.url}")`;
   if (im.url) $("s-map").querySelector("img").src = im.url;
