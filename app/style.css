@@ -875,6 +875,8 @@ body.file-over main { outline: 2px dashed var(--mid); outline-offset: -6px; } /*
 @media (min-width: 700px) { body.all-notes #pills { display: none; } }
 @media (max-width: 699px) { .notes-stack { display: none; } .notes-stack + .home-switch { margin-left: auto; } }
 .notes-head:not([hidden]) { display: flex; align-items: center; margin: var(--space-8) 0 var(--gutter); }
+/* Search by colour: the colours a search names, as dots before the status line. */
+#status .colour-dot { display: inline-block; width: 12px; height: 12px; border-radius: var(--radius-full); box-shadow: var(--ring); vertical-align: -1px; margin-right: var(--space-4); }
 #status .linkish { font: inherit; color: var(--ink); text-decoration: underline; text-underline-offset: 2px; padding: 0; background: none; }
 @media (max-width: 699px) {
   #boards > .boards-head { order: 0; } #kinds { order: 1; } #boards-grid { order: 2; }
