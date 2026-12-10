@@ -13,6 +13,8 @@ const NOTE_IMAGES = 12;
 // POST body: { action: "projects" | "create_project" | "topics" | "feed" | "search" | "note" | "capture" | "bin" | "restore" | "empty_bin" | "event", ... }
 // "capture" also takes, from the invoke token only, projects: exact project names to file the note in (hopper-mcp);
 // from Keith's app, project_id: the project page images were dropped on.
+// "capture" of a bare link already in Hopper returns that note with already: true instead of saving it again (X posts
+// match by status id, whatever share tags the link carries); again: true saves a second copy.
 // "capture" records its route (HOP-43): route "share" or "new" from the app, "extension" (with the browser's user_agent)
 // from hopper-clip, "mcp" for source "assistant"; capture_device comes from the user agent.
 // "capture" also takes image_urls (fetched and kept by Hopper), screenshot (first screen and whole page of the url,
@@ -261,6 +263,25 @@ async function xLongText(id: string): Promise<string | null> {
     return raw ? raw.replace(/\s*https:\/\/t\.co\/\w+$/, "").split("\n").map(decode).join("\n").replace(/\n{3,}/g, "\n\n").trim() || null : null;
   } catch (_) { return null; }
 }
+// The note already holding a link, oldest first, or null. Binned notes don't count. An X post matches by its status id
+// whatever the host (x.com, twitter.com, mobile.), handle or share tags: X's share sheet adds ?s= and a different ?a=
+// each time, so the same post shared five times looked like five links (5 Dec 2026). Other links match with tracking
+// parameters (cleanUrl) and a trailing slash ignored.
+const xStatusPattern = (id: string) => `^https?://(www\\.|mobile\\.)?(x|twitter)\\.com/[^/?#]+/status(es)?/${id}([/?#]|$)`;
+async function savedAlready(url: string) {
+  const xid = url.match(X_STATUS)?.[1];
+  if (xid) {
+    const [row] = await sql`select n.id, n.title, n.created_at, n.is_locked from hopper.note_links l join hopper.notes n on n.id = l.note_id
+                            where n.deleted_at is null and l.url ~* ${xStatusPattern(xid)} order by n.created_at limit 1`;
+    return row ?? null;
+  }
+  const clean = cleanUrl(url).replace(/\/+$/, "");
+  const forms = [...new Set([url, url.replace(/\/+$/, ""), clean, clean + "/"])];
+  const [row] = await sql`select n.id, n.title, n.created_at, n.is_locked from hopper.note_links l join hopper.notes n on n.id = l.note_id
+                          where n.deleted_at is null and l.url = any(${forms}::text[]) order by n.created_at limit 1`;
+  return row ?? null;
+}
+
 // pbs.twimg.com/media/ABC.jpg becomes pbs.twimg.com/media/ABC?format=jpg&name=large (up to 2048 px, the size X shows).
 // Video poster frames (amplify_video_thumb, ext_tw_video_thumb, tweet_video_thumb) are sized the same way.
 function xPhoto(u: string): string | null {
@@ -2084,6 +2105,14 @@ Deno.serve(async (req: Request) => {
           .map((u: unknown) => String(u ?? "").trim()).filter((u: string) => /^https?:\/\//i.test(u)).slice(0, 4 - images.length);
         if (!title && !text && !url && !why && !images.length && !imageUrls.length) return json({ error: "nothing to save" }, 400);
         const wantShot = Boolean(b.screenshot) && Boolean(url) && /^https?:\/\//i.test(url ?? "");
+        // A bare link already in Hopper isn't saved twice (10 Dec 2026): the existing note comes back with already: true.
+        // A capture carrying its own words, pictures, a screenshot or a transcript is new material and saves as usual,
+        // so two quotes from one article stay two notes. again: true saves a second copy anyway.
+        const bare = url && !text && !why && !images.length && !imageUrls.length && !wantShot && !b.transcript && !b.book_page && b.again !== true;
+        if (bare) {
+          const had = await savedAlready(url);
+          if (had) return json({ saved: { id: had.id, title: had.is_locked ? null : had.title, created_at: had.created_at }, already: true, filed: [] });
+        }
         // Only trusted server-side callers (hopper-mcp) may mark a note as saved by Claude; everything else is the app.
         const source = user.email === "service" && b.source === "assistant" ? "assistant" : "app";
         const lock = Boolean(b.lock);
