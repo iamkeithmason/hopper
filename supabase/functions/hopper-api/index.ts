@@ -942,6 +942,86 @@ function displayTitle(title: string | null, body: string | null, summary: string
 
 // Card fields for lists. Locked notes are reduced to title, date and the lock.
 // Binned notes also carry deleted_at and erases_at (the earliest time the nightly job erases them).
+// ---------- Look back (HOP-19, 10 Dec 2026) ----------
+// A daily round of ten old notes, after Readwise's Daily Review: hopper.review_pick chooses them (through notes_for_ai, so
+// never a locked, archived or binned note), up to half passages (quotes and book pages, one per book). The round is
+// kept for the London day, so reopening it shows the same notes. Keep sends a note away for 4 weeks, then 10, then
+// 6 months, then a year; Forget bins it (7 days to change his mind, and Undo in the round).
+const ROUND_SIZE = 10;
+const KEEP_DAYS = [28, 70, 182, 365];
+async function lookBackRound() {
+  const today = sql`(now() at time zone 'Europe/London')::date`;
+  const [r] = await sql`select day::text as day, note_ids, answers from hopper.review_rounds where day = ${today}`;
+  if (r) return r;
+  const ids = (await sql`select hopper.review_pick(${ROUND_SIZE}) as id`).map((x: any) => x.id);
+  const [made] = await sql`insert into hopper.review_rounds (day, note_ids) values (${today}, ${sql.array(ids)}::uuid[])
+                           on conflict (day) do nothing returning day::text as day, note_ids, answers`;
+  if (!made) return (await sql`select day::text as day, note_ids, answers from hopper.review_rounds where day = ${today}`)[0];
+  if (ids.length) {
+    await sql`insert into hopper.note_reviews (note_id, last_shown_at) select unnest(${sql.array(ids)}::uuid[]), now()
+              on conflict (note_id) do update set last_shown_at = now()`;
+  }
+  return made;
+}
+// The round's notes still to answer, in order: unanswered, and still unlocked, unarchived and out of the Bin.
+async function lookBackLeft(r: any): Promise<string[]> {
+  const waiting = r.note_ids.filter((id: string) => !r.answers?.[id]);
+  if (!waiting.length) return [];
+  const live = new Set((await sql`select id from hopper.notes_for_ai where id = any(${sql.array(waiting)}::uuid[]) and not archived`)
+    .map((x: any) => x.id));
+  return waiting.filter((id: string) => live.has(id));
+}
+function lookBackCounts(r: any, left: string[]) {
+  const answers = Object.values(r.answers ?? {}) as any[];
+  return {
+    day: r.day, total: answers.length + left.length, left: left.length,
+    kept: answers.filter((a) => a.a === "keep").length, forgot: answers.filter((a) => a.a === "forget").length,
+  };
+}
+// Each note as the round shows it: its card, plus the words to read (a passage's text, or a book page's transcribed
+// words), the book it is from, its why-saved line and how often Keith has kept it before.
+async function lookBackNotes(ids: string[]) {
+  if (!ids.length) return [];
+  const rows = await sql`select c.* from hopper.note_cards c join hopper.notes_for_ai n on n.id = c.id where c.id = any(${sql.array(ids)}::uuid[])`;
+  const shown = new Map((await cards(rows)).map((c: any) => [c.id, c]));
+  const more = new Map((await sql`
+    select n.id, n.body, n.why_saved, n.list_items, n.medium, n.summary, coalesce(r.kept, 0) as kept,
+      coalesce(n.format = 'quote' or n.medium = 'book-page', false) as passage,
+      (select string_agg(a.text_in_image, E'\n\n' order by coalesce(a.original_file, a.storage_path), a.id) from hopper.attachments a
+        where a.note_id = n.id and a.image_role is null and a.text_in_image is not null) as pages_text,
+      (select json_build_object('title', w.title, 'author', case when nw.added_by <> 'ai' then p.name end)
+        from hopper.note_works nw join hopper.works w on w.id = nw.work_id left join hopper.people p on p.id = w.person_id
+        where nw.note_id = n.id order by nw.confirmed desc, (nw.added_by in ('reader', 'keith')) desc, nw.work_id limit 1) as work
+    from hopper.notes_for_ai n left join hopper.note_reviews r on r.note_id = n.id
+    where n.id = any(${sql.array(ids)}::uuid[])`).map((x: any) => [x.id, x]));
+  const LIMIT = 1600;
+  return ids.filter((id) => shown.has(id) && more.has(id)).map((id) => {
+    const c: any = shown.get(id), m: any = more.get(id);
+    const words = String((m.medium === "book-page" && m.pages_text) || m.body || "").trim();
+    return {
+      ...c, passage: m.passage, why_saved: m.why_saved || null, kept_before: m.kept, work: m.work ?? null,
+      text: words.length > LIMIT ? `${words.slice(0, LIMIT).replace(/\s+\S*$/, "")}…` : words || null, more: words.length > LIMIT,
+      list_items: m.list_items ?? null, summary: m.summary ?? null,
+    };
+  });
+}
+// The boards home's tile: how many are left today, and a line from the first one still waiting.
+async function lookBackTile() {
+  const r = await lookBackRound();
+  const left = await lookBackLeft(r);
+  const counts = lookBackCounts(r, left);
+  if (!counts.total) return null;
+  let line: string | null = null;
+  if (left.length) {
+    const [n] = await sql`select n.title, n.body, n.summary, n.format, (select a.text_in_image from hopper.attachments a
+                            where a.note_id = n.id and a.image_role is null and a.text_in_image is not null limit 1) as page
+                          from hopper.notes_for_ai n where n.id = ${left[0]}`;
+    const words = String(n?.page || (n?.format === "quote" ? n?.body : null) || displayTitle(n?.title, n?.body, n?.summary, n?.format) || "").trim();
+    line = words ? shorten(words.replace(/\s+/g, " "), 120) : null;
+  }
+  return { ...counts, line };
+}
+
 async function cards(rows: any[]) {
   const open = rows.filter((r) => !r.is_locked).map((r) => r.id);
   // A card whose cover is a post's poster frame also carries the clip, so the feed can play it while it is on screen
@@ -1455,6 +1535,7 @@ Deno.serve(async (req: Request) => {
           boards: smart.map(({ bd, mine }) => ({ key: bd.key, name: bd.name, notes: mine.length,
             cover: mine.filter((r: any) => r.image_path || r.link_thumb).slice(0, 3).map(pic).filter(Boolean).map((image: string) => ({ image })) })),
                  books: bookTile[0]?.n ? { count: bookTile[0].n, cover: bookTile[0].covers.map((id: number) => ({ image: OL_COVER(id) })) } : null,
+          look_back: await lookBackTile().catch(() => null),
         });
       }
       case "create_project": {
@@ -1685,6 +1766,50 @@ Deno.serve(async (req: Request) => {
         const [s] = await sql`delete from hopper.sections where id = ${b.section_id ?? null}::uuid returning id`;
         if (!s) return json({ error: "not found" }, 404);
         return json({ ok: true });
+      }
+      case "look_back": {
+        // Look back (HOP-19): today's round, the notes still to answer in order, and how far Keith has got.
+        const r = await lookBackRound();
+        const left = await lookBackLeft(r);
+        return json({ ...lookBackCounts(r, left), notes: await lookBackNotes(left) });
+      }
+      case "look_back_answer": {
+        // Keep sends a note away for longer each time; Forget moves it to the Bin; undo puts back what either changed.
+        const r = await lookBackRound();
+        const id = String(b.id ?? "");
+        const answer = String(b.answer ?? "");
+        if (!r.note_ids.includes(id)) return json({ error: "That note isn't in today's look back." }, 404);
+        if (!["keep", "forget", "undo"].includes(answer)) return json({ error: "answer is keep, forget or undo" }, 400);
+        const prev = r.answers?.[id];
+        if (answer === "undo") {
+          if (prev) {
+            if (prev.a === "forget") {
+              const [back] = await sql`update hopper.notes set deleted_at = null where id = ${id} and deleted_at is not null returning id, is_locked`;
+              if (back && !back.is_locked) { try { await embedAndFile(id, false); } catch (_) { /* search catches up on the next edit */ } }
+            }
+            await sql`update hopper.note_reviews set kept = ${prev.kept ?? 0}, due_at = ${prev.due_at ?? null}, last_answer = ${prev.last_answer ?? null},
+                      answered_at = ${prev.answered_at ?? null} where note_id = ${id}`;
+            await sql`update hopper.review_rounds set answers = answers - ${id}::text where day = ${r.day}`;
+          }
+        } else if (!prev) {
+          const [nr] = await sql`select kept, due_at, last_answer, answered_at from hopper.note_reviews where note_id = ${id}`;
+          const was = { a: answer, kept: nr?.kept ?? 0, due_at: nr?.due_at ?? null, last_answer: nr?.last_answer ?? null, answered_at: nr?.answered_at ?? null };
+          if (answer === "keep") {
+            const kept = was.kept + 1;
+            const days = KEEP_DAYS[Math.min(kept, KEEP_DAYS.length) - 1];
+            await sql`insert into hopper.note_reviews (note_id, kept, due_at, last_answer, answered_at, last_shown_at)
+                      values (${id}, ${kept}, now() + make_interval(days => ${days}), 'keep', now(), now())
+                      on conflict (note_id) do update set kept = excluded.kept, due_at = excluded.due_at, last_answer = 'keep', answered_at = now()`;
+          } else {
+            await sql`update hopper.notes set deleted_at = now() where id = ${id} and deleted_at is null`;
+            await sql`delete from hopper.note_embeddings where note_id = ${id}`;
+            await sql`insert into hopper.note_reviews (note_id, last_answer, answered_at, last_shown_at) values (${id}, 'forget', now(), now())
+                      on conflict (note_id) do update set last_answer = 'forget', answered_at = now()`;
+          }
+          await sql`update hopper.review_rounds set answers = answers || jsonb_build_object(${id}::text, ${sql.json(was)}::jsonb) where day = ${r.day}`;
+        }
+        const now = await lookBackRound();
+        return json({ ok: true, ...lookBackCounts(now, await lookBackLeft(now)) });
       }
       case "stack": {
         // One stack's notes, newest first (HOP-85).

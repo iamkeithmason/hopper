@@ -45,6 +45,7 @@
 -- 20261209201900_hopper_books_board: works.reading_status, status_at and not_book (the Books board).
 -- 20261209210000_hopper_book_blurbs: works.blurb, hopper.blurbs_waiting(), book_sweep writes six blurbs a run after
 -- pages and lists, locking a note clears the blurbs of the books it mentions.
+-- 20261210170000_hopper_look_back (HOP-19): note_reviews, review_rounds, passage_source, review_pick.
 --
 -- Extensions used (in schema extensions): vector, pg_net, pg_cron.
 -- Grants: every table and view here has access revoked from public, anon and authenticated.
@@ -407,6 +408,25 @@ create or replace view hopper.notes_for_ai as
    aesthetics, why_saved, anti_reference, set_read, medium, borrow, medium_inferred, borrow_inferred
  from hopper.notes
  where is_locked = false and deleted_at is null;
+
+-- Look back (HOP-19, 20261210170000_hopper_look_back): a daily round of old notes, and the digest's themed batch.
+create table hopper.note_reviews (
+  note_id uuid primary key references hopper.notes(id) on delete cascade,
+  kept integer not null default 0,           -- times kept in a round
+  due_at timestamptz,                        -- not shown again before this (Keep: 28, 70, 182, then 365 days)
+  last_shown_at timestamptz,
+  last_answer text check (last_answer in ('keep', 'forget')),
+  answered_at timestamptz,
+  digest_at timestamptz                      -- last in the Monday digest's look_back batch
+);
+create table hopper.review_rounds (
+  day date primary key,                      -- London date
+  note_ids uuid[] not null,
+  answers jsonb not null default '{}'::jsonb, -- { "<note id>": { a, kept, due_at, last_answer, answered_at } }, for Undo
+  made_at timestamptz not null default now()
+);
+-- function hopper.passage_source(p_note uuid) returns text (the work a passage is from, else the note itself)
+-- function hopper.review_pick(p_n integer default 10, p_min_age interval default '30 days') returns setof uuid
 
 -- Functions
 

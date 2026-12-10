@@ -191,8 +191,8 @@ const device = () => (window.matchMedia("(max-width: 699px)").matches ? "phone" 
 function track(event, extra = {}) { api({ action: "event", event, device: device(), ...extra }).catch(() => {}); }
 
 async function loadProjects() {
-  const { projects, all = null, boards = [], books = null } = await api({ action: "projects" });
-  state.projects = projects; state.all = all; state.kinds = boards; state.bookTile = books;
+  const { projects, all = null, boards = [], books = null, look_back = null } = await api({ action: "projects" });
+  state.projects = projects; state.all = all; state.kinds = boards; state.bookTile = books; state.lookBack = look_back;
   // Boards home: Hopper opens on the project boards once there are projects to show.
   if (state.boards === null) state.boards = projects.length > 0;
   renderPills();
@@ -398,8 +398,20 @@ function kindBoard(k) {
 }
 function renderKinds() {
   const books = state.bookTile ? booksBoard(state.bookTile) : null;
-  $("kinds").hidden = !state.kinds.length && !books;
-  $("kinds-grid").replaceChildren(...[books, ...state.kinds.map(kindBoard)].filter(Boolean));
+  const look = state.lookBack ? lookBackBoard(state.lookBack) : null;
+  $("kinds").hidden = !state.kinds.length && !books && !look;
+  $("kinds-grid").replaceChildren(...[look, books, ...state.kinds.map(kindBoard)].filter(Boolean));
+}
+// Look back (HOP-19, Keith chose the tile before Books): today's round of old notes. The cover is a line from the first
+// note still waiting, set like a page; once the round is done it says so until tomorrow's.
+function lookBackBoard(t) {
+  const done = !t.left;
+  return el("button", { type: "button", class: `board kind look-tile${done ? " done" : ""}`, "data-kind": "look-back",
+    onclick: () => { track("board", { kind: "look-back" }); openLookBack(); } },
+    el("div", { class: "bcover lk-page", "aria-hidden": "true" },
+      done ? el("span", { class: "lk-done" }, "✓") : el("q", {}, t.line || "Ten notes from before")),
+    el("span", { class: "b-name" }, "Look back"),
+    el("span", { class: "b-meta" }, done ? `Done today · ${t.kept} kept` : t.left < t.total ? `${t.left} of ${t.total} left today` : `${plural(t.total, "note")} from before`));
 }
 // The Books board's tile leads Hopper's own boards: the covers of the books mentioned most recently.
 function booksBoard(t) {
@@ -3169,6 +3181,8 @@ function renderNav() {
   const kinds = state.kinds.filter((k) => match(k.name)).slice().reverse()
     .map((k) => row(k.name, "folder", normal && state.kind === k.key, () => { closeNav(); setView(null); pickKind(k.key); }, k.notes));
   if (state.bookTile && match("Books")) kinds.push(row("Books", "book", !!state.books, () => { closeNav(); openView("books"); }, state.bookTile.count));
+  // Look back sits nearest the thumb of Hopper's own rows (the list runs bottom-up), as its tile leads them.
+  if (state.lookBack && match("Look back")) kinds.push(row("Look back", "clock", false, () => { closeNav(); openLookBack(); }, state.lookBack.left || null));
   if (kinds.length) kids.push(group("Sorted by Hopper"), ...kinds);
   if (projs.length || all || make || boards) kids.push(group("Projects · hold one to pin it"), make, ...projs.map(projectRow), all, boards);
   if (!fl && normal && state.project && state.topics.length) {
@@ -3205,6 +3219,129 @@ $("ns-form").addEventListener("submit", (e) => {
   clearTimeout(searchTimer); $("q").value = v; state.q = v; resetFeed();
 });
 $("nav-sheet").addEventListener("click", (e) => { if (e.target.id === "nav-sheet") closeNav(); });
+// ---------- Look back (HOP-19, 10 Dec 2026) ----------
+// A daily round of ten old notes, one at a time, after Readwise's Daily Review: passages (quotes and book pages) take
+// up to half, one per book. Keep (bottom left, by Keith's thumb) sends a note away for longer each time; Forget moves it
+// to the Bin. A swipe moves the card towards the button it means (left keeps, right forgets), as do the arrow keys.
+const rv = { notes: [], i: 0, counts: null, busy: false };
+const KEEP_BACK = ["4 weeks", "10 weeks", "6 months", "a year"];
+async function openLookBack() {
+  $("review-sheet").hidden = false;
+  $("rv-stage").replaceChildren(el("p", { class: "muted rv-wait" }, "Finding notes from before…"));
+  $("rv-actions").hidden = true; $("rv-count").textContent = "";
+  try {
+    const r = await api({ action: "look_back" });
+    rv.notes = r.notes; rv.i = 0; rv.counts = r;
+    renderLookBack();
+  } catch (e) { $("rv-stage").replaceChildren(el("p", { class: "muted rv-wait" }, `Couldn't load today's notes: ${e.message}`)); }
+}
+const savedWhen = (d) => {
+  const t = new Date(d);
+  if (!d || t.getFullYear() < 1990) return "saved long ago";
+  return `saved ${t.toLocaleDateString("en-GB", { month: "long", year: "numeric" })}`;
+};
+function rvSlug(n) {
+  const what = n.passage ? (n.format === "quote" ? "A passage" : "Book pages") : n.format === "list" ? "A list" : n.host ? "A link" : n.image && !n.text ? "A picture" : "A note";
+  return [what, savedWhen(n.created_at), n.kept_before ? `kept ${n.kept_before === 1 ? "once" : `${n.kept_before} times`} before` : null].filter(Boolean).join(" · ");
+}
+function rvCard(n) {
+  const title = n.title || n.display_title;
+  // A quote's title is often its own first words; it would only repeat them.
+  const showTitle = title && !(n.text && n.text.slice(0, 40).includes(title.slice(0, 24)));
+  const items = Array.isArray(n.list_items) ? n.list_items.slice(0, 12) : [];
+  return el("article", { class: `rv-card${n.passage ? " passage" : ""}`, "data-id": n.id },
+    el("p", { class: "rv-slug" }, rvSlug(n)),
+    n.image && !n.passage ? el("img", { class: "rv-img", src: n.image, alt: "", loading: "eager" }) : null,
+    showTitle ? el("h3", { class: "rv-title" }, title) : null,
+    n.text ? el("div", { class: "rv-text" }, ...n.text.split(/\n{2,}/).slice(0, 12).map((para) => el("p", {}, para))) : null,
+    items.length ? el("ul", { class: "rv-list" }, ...items.map((x) => el("li", {}, `${x.checked ? "☑" : "☐"} ${x.text ?? ""}`))) : null,
+    !n.text && !items.length && n.summary ? el("p", { class: "rv-text muted" }, n.summary) : null,
+    n.work ? el("p", { class: "rv-from" }, "From ", el("cite", {}, n.work.title), n.work.author ? `, ${n.work.author}` : "") : null,
+    n.host ? el("p", { class: "rv-from" }, n.host) : null,
+    n.why_saved ? el("p", { class: "rv-why" }, el("span", { class: "rv-why-k" }, "You saved it "), `“${n.why_saved}”`) : null,
+    n.more ? el("button", { type: "button", class: "rv-more", onclick: () => rvOpen(n) }, "Read the rest") : null,
+  );
+}
+function renderLookBack() {
+  const c = rv.counts, n = rv.notes[rv.i];
+  $("rv-count").textContent = c && c.total ? `${Math.min(c.total - c.left + 1, c.total)} of ${c.total}` : "";
+  if (!n) {
+    $("rv-actions").hidden = true; $("rv-count").textContent = "";
+    $("rv-stage").replaceChildren(!c?.total
+      ? el("div", { class: "rv-end" }, el("h3", {}, "Nothing to look back on yet"), el("p", { class: "muted" }, "Notes come back here a month after you save them."))
+      : el("div", { class: "rv-end" }, el("div", { class: "tick", "aria-hidden": "true" }, "✓"), el("h3", {}, "Done for today"),
+        el("p", { class: "muted" }, [c.kept ? `${c.kept} kept` : null, c.forgot ? `${c.forgot} in the Bin` : null].filter(Boolean).join(", ") + ". A new round tomorrow."),
+        el("button", { type: "button", class: "chip-btn", onclick: () => closeLookBack() }, "Back to Hopper")));
+    return;
+  }
+  $("rv-actions").hidden = false;
+  const card = rvCard(n);
+  swipeCard(card);
+  $("rv-stage").replaceChildren(card);
+  $("rv-stage").scrollTop = 0;
+}
+function swipeCard(card) {
+  let x0 = null, y0 = 0, dx = 0, sideways = null;
+  card.addEventListener("pointerdown", (e) => { if (e.pointerType === "mouse") return; x0 = e.clientX; y0 = e.clientY; dx = 0; sideways = null; });
+  card.addEventListener("pointermove", (e) => {
+    if (x0 === null) return;
+    dx = e.clientX - x0;
+    if (sideways === null && (Math.abs(dx) > 10 || Math.abs(e.clientY - y0) > 10)) sideways = Math.abs(dx) > Math.abs(e.clientY - y0);
+    if (!sideways) return;
+    card.classList.add("dragging");
+    card.style.translate = `${dx}px 0`;
+    card.dataset.toward = dx < -60 ? "keep" : dx > 60 ? "forget" : "";
+  });
+  const end = () => {
+    if (x0 === null) return;
+    x0 = null; card.classList.remove("dragging");
+    if (sideways && Math.abs(dx) > 90) answerLookBack(dx < 0 ? "keep" : "forget");
+    else { card.style.translate = ""; card.dataset.toward = ""; }
+  };
+  card.addEventListener("pointerup", end); card.addEventListener("pointercancel", end);
+}
+async function answerLookBack(answer) {
+  const n = rv.notes[rv.i];
+  if (!n || rv.busy) return;
+  rv.busy = true;
+  const card = $("rv-stage").querySelector(".rv-card");
+  if (card && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    card.classList.add(answer === "keep" ? "out-keep" : "out-forget");
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  rv.i += 1; renderLookBack();
+  try {
+    const c = await api({ action: "look_back_answer", id: n.id, answer });
+    rv.counts = c; state.lookBack = { ...(state.lookBack || {}), ...c }; renderLookBack();
+    const back = KEEP_BACK[Math.min(n.kept_before + 1, KEEP_BACK.length) - 1];
+    toast(answer === "keep" ? `Kept · back in ${back}` : "Moved to the Bin", { label: "Undo", onclick: () => undoLookBack(n) });
+  } catch (e) { rv.i -= 1; renderLookBack(); toast(e.message); }
+  rv.busy = false;
+}
+async function undoLookBack(n) {
+  try {
+    const c = await api({ action: "look_back_answer", id: n.id, answer: "undo" });
+    // Put the note back in front of the round, whether or not the round has moved on since.
+    rv.notes.splice(rv.i, 0, n); rv.notes = rv.notes.filter((x, i, a) => a.findIndex((y) => y.id === x.id) === i);
+    rv.i = rv.notes.indexOf(n); rv.counts = c; state.lookBack = { ...(state.lookBack || {}), ...c };
+    if (!$("review-sheet").hidden) renderLookBack();
+    if (state.boards) renderKinds();
+  } catch (e) { toast(e.message); }
+}
+function rvOpen(n) { closeLookBack(); openNote(n.id); }
+function closeLookBack() { closeOverlay("review-sheet"); if (state.boards && !$("boards").hidden) renderKinds(); }
+$("rv-keep").addEventListener("click", () => answerLookBack("keep"));
+$("rv-close").addEventListener("click", () => closeLookBack());
+$("rv-forget").addEventListener("click", () => answerLookBack("forget"));
+$("rv-open").addEventListener("click", () => { const n = rv.notes[rv.i]; if (n) rvOpen(n); });
+addEventListener("keydown", (e) => {
+  if ($("review-sheet").hidden || e.target.closest?.("input, textarea, [contenteditable]")) return;
+  if (e.key === "Escape") { e.preventDefault(); closeLookBack(); }
+  else if (e.key === "ArrowLeft") { e.preventDefault(); answerLookBack("keep"); }
+  else if (e.key === "ArrowRight") { e.preventDefault(); answerLookBack("forget"); }
+  else if (e.key === "Enter" && !e.target.closest?.("button")) { const n = rv.notes[rv.i]; if (n) rvOpen(n); }
+});
+
 for (const b of document.querySelectorAll("[data-close]")) b.addEventListener("click", () => closeOverlay(b.dataset.close));
 function closeOverlay(id) { $(id).hidden = true; }
 

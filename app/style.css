@@ -1175,3 +1175,50 @@ body.sorting-drag .toast { visibility: hidden; }
 .bcover.bk-shelf { display: flex; justify-content: center; align-items: center; gap: var(--space-10); padding: var(--space-12); background: var(--cover-paper); }
 .bcover.bk-shelf > * { height: 100%; aspect-ratio: 2 / 3; width: auto; flex: none; object-fit: cover; border-radius: var(--radius-sm); box-shadow: var(--shadow); }
 .bcover.bk-shelf .cover .txt { display: none; }
+
+/* ---------- Look back (HOP-19, 10 Dec 2026) ----------
+   The tile leads Hopper's own boards: a line from the first note waiting, set in Fraunces on cover paper like a page
+   pulled from a book. The round opens as a tall sheet, one note at a time; Keep sits bottom left by the thumb. */
+.bcover.lk-page { display: flex; align-items: center; justify-content: center; padding: var(--space-16); background: var(--cover-paper); color: var(--cover-ink); }
+.lk-page q { font-family: var(--font-display); font-style: italic; font-variation-settings: "opsz" 18; font-size: var(--fs-label); line-height: var(--lh-label); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; overflow-wrap: break-word; hyphens: auto; }
+.lk-page .lk-done { font-size: var(--fs-display); line-height: var(--lh-display); color: var(--cover-mid); }
+@media (max-width: 699px) {
+  .kgrid .bcover.lk-page { display: flex; padding: var(--space-8); }
+  .kgrid .lk-page q { font-size: var(--fs-caption); line-height: var(--lh-caption); -webkit-line-clamp: 5; }
+}
+.sheet.review { display: flex; flex-direction: column; overflow: hidden; }
+.rv-count { margin-left: auto; font-family: var(--font-slug); font-size: var(--fs-caption); line-height: var(--lh-caption); text-transform: uppercase; letter-spacing: var(--caps); font-variant-numeric: tabular-nums; color: var(--mid); }
+.rv-stage { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: var(--space-8) 0 var(--space-16); }
+.rv-wait { text-align: center; padding: var(--space-40) 0; }
+.rv-card { max-width: 600px; margin: 0 auto; background: var(--card); border-radius: var(--radius-card); box-shadow: var(--ring); padding: var(--space-20); touch-action: pan-y;
+  transition: translate var(--dur-exit) var(--ease-exit), opacity var(--dur-exit) var(--ease-exit), box-shadow var(--dur-state) var(--ease-out); }
+.rv-card.dragging { transition: none; }
+.rv-card[data-toward="keep"] { box-shadow: 0 0 0 2px var(--brand-blue); }
+.rv-card[data-toward="forget"] { box-shadow: 0 0 0 2px var(--danger); }
+.rv-card.out-keep { translate: -40% 0; opacity: 0; }
+.rv-card.out-forget { translate: 40% 0; opacity: 0; }
+.rv-card.passage { background: var(--cover-paper); color: var(--cover-ink); }
+.rv-slug { margin: 0 0 var(--space-12); font-family: var(--font-slug); font-size: var(--fs-caption); line-height: var(--lh-caption); text-transform: uppercase; letter-spacing: var(--caps); color: var(--mid); }
+.rv-card.passage .rv-slug, .rv-card.passage .rv-from, .rv-card.passage .rv-why { color: var(--cover-mid); }
+.rv-img { display: block; width: 100%; max-height: 44vh; object-fit: contain; border-radius: var(--radius-sm); background: var(--line); margin: 0 0 var(--space-12); }
+.rv-title { margin: 0 0 var(--space-8); font-family: var(--font-display); font-variation-settings: "opsz" 36; font-weight: 600; font-size: var(--fs-title); line-height: var(--lh-title); overflow-wrap: break-word; }
+.rv-text { font-size: var(--fs-body); line-height: var(--lh-body); overflow-wrap: break-word; }
+.rv-text p { margin: 0 0 var(--space-12); white-space: pre-line; }
+.rv-card.passage .rv-text { font-family: var(--font-display); font-variation-settings: "opsz" 18; font-size: var(--fs-reading); line-height: var(--lh-reading); }
+.rv-list { list-style: none; padding: 0; margin: 0 0 var(--space-12); }
+.rv-from { margin: var(--space-12) 0 0; font-size: var(--fs-label); line-height: var(--lh-label); color: var(--mid); }
+.rv-from cite { font-style: italic; }
+.rv-why { margin: var(--space-12) 0 0; border-left: 3px solid var(--accent); padding: var(--space-4) var(--space-12); font-size: var(--fs-label); line-height: var(--lh-label); color: var(--mid); }
+.rv-why-k { font-family: var(--font-slug); font-size: var(--fs-caption); line-height: var(--lh-caption); text-transform: uppercase; letter-spacing: var(--caps); }
+.rv-more { margin-top: var(--space-12); padding: 0; font-size: var(--fs-label); line-height: var(--lh-label); font-weight: 600; color: var(--brand-ink); text-decoration: underline; text-underline-offset: 3px; }
+.rv-card.passage .rv-more { color: var(--cover-ink); }
+.rv-actions { display: flex; align-items: center; gap: var(--space-10); max-width: 600px; width: 100%; margin: 0 auto; padding-top: var(--space-12); border-top: 1px solid var(--line); }
+.rv-actions .primary { min-width: 120px; }
+.rv-actions #rv-open { padding: var(--space-10) var(--space-14); color: var(--mid); font-weight: 600; }
+.rv-actions .rv-forget { margin-left: auto; padding: var(--space-10) var(--space-16); color: var(--danger); font-weight: 600; border: 1px solid var(--line); border-radius: var(--radius-md); }
+.rv-end { text-align: center; padding: var(--space-40) var(--space-16); }
+.rv-end .tick { width: var(--space-40); height: var(--space-40); margin: 0 auto var(--space-12); border-radius: var(--radius-full); display: grid; place-items: center; background: var(--brand-ink); color: var(--card); font-size: var(--fs-title); line-height: var(--lh-title); }
+.rv-end h3 { margin: 0 0 var(--space-4); font-size: var(--fs-title); line-height: var(--lh-title); }
+.rv-end p { margin: 0 0 var(--space-16); }
+.rv-end .chip-btn { margin-left: 0; }
+@media (prefers-reduced-motion: reduce) { .rv-card { transition: none; } }
