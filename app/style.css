@@ -878,7 +878,7 @@ body.file-over main { outline: 2px dashed var(--mid); outline-offset: -6px; } /*
   #home:has(.lb-topics.cards:not([hidden])) .lbar::before { content: ""; position: absolute; z-index: -1; left: calc(-1 * var(--space-16)); right: calc(-1 * var(--space-12)); top: calc(-1 * var(--space-16)); bottom: calc(-1 * var(--space-12)); background: linear-gradient(to bottom, transparent, var(--bg) var(--space-24)); pointer-events: none; }
 }
 .lb-topics.cards button.tcard { background: none; padding: 0; border-radius: 0; box-shadow: none; color: var(--ink); }
-#home.on-boards #feed, #home.on-boards #pinned-wrap, #home.on-boards #more, #home.on-boards #status { display: none; }
+#home.on-boards #feed, #home.on-boards #pinned-wrap, #home.on-boards #more, #home.on-boards #status, #home.on-boards #empty { display: none; }
 
 /* Smart boards (7 Dec 2026): Hopper's own groupings by kind, after the projects. Smaller than project boards: they
    are a second way in, not the main one. On a phone (where the boards run bottom-up) they are one swipeable shelf just
@@ -940,11 +940,20 @@ body.file-over main { outline: 2px dashed var(--mid); outline-offset: -6px; } /*
 .sort-head { display: flex; align-items: center; gap: var(--space-16); flex-wrap: wrap; padding: var(--space-8) 0 var(--space-12); }
 .sort-head .seg { display: inline-flex; }
 .sh-hint { font-size: var(--fs-caption); line-height: var(--lh-caption); color: var(--mid); }
-.sort-empty { text-align: center; padding: var(--space-40) var(--space-16); }
-.sort-empty .tick { width: var(--space-40); height: var(--space-40); margin: 0 auto var(--space-12); border-radius: var(--radius-full); display: grid; place-items: center; background: var(--brand-ink); color: var(--card); font-size: var(--fs-title); line-height: var(--lh-title); }
-.sort-empty h3 { margin: 0 0 var(--space-4); font-size: var(--fs-title); line-height: var(--lh-title); }
-.sort-empty p { margin: 0 0 var(--space-16); }
-.sort-empty .chip-btn { margin-left: 0; }
+/* Empty and done states (10 Dec 2026): the riso mark, a heading, a line and a way on. Search's sits smaller. */
+.empty-state { text-align: center; padding: var(--space-40) var(--space-16); }
+.empty-state .riso-tick { width: var(--size-tick); height: var(--size-tick); margin: 0 auto var(--space-16); }
+.empty-state .riso-tick::before, .empty-state .riso-tick::after { inset: 0 var(--space-6) var(--space-6) 0; }
+.empty-state .riso-tick svg { width: 52%; translate: calc(var(--space-6) / -2) calc(var(--space-6) / -2); }
+.empty-state h3 { margin: 0 0 var(--space-4); font-size: var(--fs-title); line-height: var(--lh-title); }
+.empty-state p { margin: 0 0 var(--space-16); }
+.empty-state .chip-btn { margin-left: 0; }
+.empty-state.small { padding: var(--space-24) var(--space-16); }
+.empty-state.small h3 { font-size: var(--fs-body); line-height: var(--lh-body); }
+.empty-state .riso-tick.small { width: var(--space-40); height: var(--space-40); margin-bottom: var(--space-12); }
+.empty-state .riso-tick.small::before, .empty-state .riso-tick.small::after { inset: 0 var(--space-4) var(--space-4) 0; }
+.empty-state .riso-tick.small::before { translate: var(--space-4) var(--space-4); }
+.empty-state .riso-tick.small svg { translate: calc(var(--space-4) / -2) calc(var(--space-4) / -2); }
 .card .c-guess { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: var(--space-4); margin: 0 var(--space-8) var(--space-8); padding: var(--space-4) var(--space-10); border-radius: var(--radius-full); background: var(--bg); box-shadow: var(--ring); font-size: var(--fs-caption); line-height: var(--lh-caption); color: var(--ink); max-width: calc(100% - 2 * var(--space-8)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card .c-guess .arr { color: var(--mid); }
 @media (hover: hover) { .card .c-guess:hover { background: var(--brand-ink); color: var(--card); box-shadow: none; } .card .c-guess:hover .arr { color: inherit; } }
@@ -1132,7 +1141,7 @@ body.sorting-drag .toast { visibility: hidden; }
 
 /* Books board (9 Dec 2026, Keith chose "A, with B as a toggle"): every book in the notes as a wall of covers, or a
    list for marking many quickly. Open Library's cover where it has one, otherwise the book's own cloth cover. */
-#home.in-books #feed, #home.in-books #more, #home.in-books #sort-head, #home.in-books #sort-empty { display: none; }
+#home.in-books #feed, #home.in-books #more, #home.in-books #sort-head, #home.in-books #sort-empty, #home.in-books #empty { display: none; }
 .books { padding: 0 var(--space-4) var(--space-40); }
 .bk-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--space-8) var(--space-16); }
 .bk-head h2 { margin: 0; margin-right: auto; font-family: var(--font-display); font-variation-settings: "opsz" 72; font-weight: 600; font-size: var(--fs-display); line-height: var(--lh-display); }
@@ -1211,8 +1220,8 @@ body.sorting-drag .toast { visibility: hidden; }
    fluorescent pink plate a touch out of register. It fills the tile's cover, and stands alone on the Done screen. */
 .riso-tick { position: relative; display: grid; place-items: center; width: 100%; height: 100%; }
 .riso-tick::before, .riso-tick::after { content: ""; position: absolute; inset: 14% 18% 18% 14%; }
-.riso-tick::before { background: var(--riso-fluorescent-pink); translate: var(--space-8) var(--space-6); }
-.riso-tick::after { background: var(--riso-blue); }
+.riso-tick::before { background: var(--mark-plate, var(--riso-fluorescent-pink)); translate: var(--space-8) var(--space-6); }
+.riso-tick::after { background: var(--mark-ink, var(--riso-blue)); }
 .riso-tick svg { position: relative; z-index: 1; width: 34%; height: auto; aspect-ratio: 1; fill: var(--cover-paper); }
 .bcover.lk-page:has(.riso-tick) { padding: 0; }
 .rv-end .riso-tick { width: var(--size-tick); height: var(--size-tick); margin: 0 auto var(--space-16); }

@@ -108,8 +108,9 @@
     </section>
     <!-- Sorting into sections (7 Dec 2026): inside a project with sections, Unsorted | All, then the inbox or All sorted. -->
     <div id="sort-head" class="sort-head" hidden></div>
-    <div id="sort-empty" class="sort-empty" hidden><div class="tick" aria-hidden="true">✓</div><h3>All sorted</h3><p class="muted">Every note in this project is in a section.</p><button type="button" id="sort-all" class="chip-btn">Show all notes</button></div>
+    <div id="sort-empty" class="empty-state" hidden><span class="riso-tick" aria-hidden="true"><svg viewBox="0 0 256 256" aria-hidden="true"><use href="/icons/ph/check-fat.svg#f"/></svg></span><h3>All sorted</h3><p class="muted">Every note in this project is in a section.</p><button type="button" id="sort-all" class="chip-btn">Show all notes</button></div>
     <p id="status" class="muted center"></p>
+    <div id="empty" hidden></div>
     <div id="pinned-wrap" hidden><h4 class="section-label">Pinned</h4><div id="pinned" class="feed"></div><h4 class="section-label">Others</h4></div>
     <div id="feed" class="feed"></div>
     <div id="more" class="center muted"></div>

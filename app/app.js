@@ -406,12 +406,22 @@ function renderKinds() {
 // note still waiting, set like a page; once the round is done it says so until tomorrow's.
 // The done mark (Keith, 10 Dec 2026: riso, overcut): a block of Hopper blue with the tick knocked out to the paper,
 // over a fluorescent pink plate printed a touch out of register. The plates are the mark's ::before and ::after.
-function risoTick() {
+// Every empty and done state wears the same mark (Keith chose "Build all eight as shown", 10 Dec 2026): the tick for
+// done, a Phosphor icon's outline for empty, a project's own ink and icon for a project with nothing in it yet.
+function risoTick(icon = "check-fat", { ink = null, small = false } = {}) {
   const NS = "http://www.w3.org/2000/svg", s = document.createElementNS(NS, "svg");
   s.setAttribute("viewBox", "0 0 256 256"); s.setAttribute("aria-hidden", "true");
-  const u = document.createElementNS(NS, "use"); u.setAttribute("href", "/icons/ph/check-fat.svg#f"); s.append(u);
-  return el("span", { class: "riso-tick" }, s);
+  const u = document.createElementNS(NS, "use"); u.setAttribute("href", `/icons/ph/${icon}.svg#${icon === "check-fat" ? "f" : "l"}`); s.append(u);
+  const m = el("span", { class: `riso-tick${small ? " small" : ""}` }, s);
+  if (ink) m.style.setProperty("--mark-ink", `var(--riso-${ink})`);
+  return m;
 }
+// An empty or done state: the mark, a heading, a line, and a way on. Search's is smaller, under the bar.
+function emptyState({ icon, ink, title, text, action, small = false }) {
+  return el("div", { class: `empty-state${small ? " small" : ""}` }, ...[risoTick(icon, { ink, small }), el("h3", {}, title),
+    el("p", { class: "muted" }, text), action ? el("button", { type: "button", class: "chip-btn", onclick: action[1] }, action[0]) : null].filter(Boolean));
+}
+function showEmpty(node) { $("empty").replaceChildren(...[node].filter(Boolean)); $("empty").hidden = !node; }
 function lookBackBoard(t) {
   const done = !t.left;
   return el("button", { type: "button", class: `board kind look-tile${done ? " done" : ""}`, "data-kind": "look-back",
@@ -718,7 +728,7 @@ function suggestChips(n, c) {
   const go = (added) => async (e) => {
     e.stopPropagation();
     c.classList.add("filing");
-    setTimeout(() => { c.remove(); if (suggesting() && !hasCards($("feed")) && projectById(state.project)?.suggested) resetFeed(); }, 260);
+    setTimeout(() => { c.remove(); if (suggesting() && !hasCards($("feed"))) { if (projectById(state.project)?.suggested) resetFeed(); else showEmpty(feedEmpty(false, true)); } }, 260);
     try { await answerSuggestion(n, s, added); }
     catch (err) { toast(err.message); resetFeed(); return; }
     toast(added ? `Added to ${s.name}` : `Hopper won't suggest ${s.name} for this note again`, { label: "Undo", onclick: async () => {
@@ -1167,15 +1177,27 @@ function resetFeed() {
   showBoards(!!state.boards);
   renderBar();
   renderSortHead();
-  if (state.books) { $("feed").gen = ($("feed").gen || 0) + 1; layout($("feed")); $("status").textContent = ""; $("pinned-wrap").hidden = true; window.scrollTo({ top: 0, behavior: "instant" }); loadBooks(); return; }
+  if (state.books) { $("feed").gen = ($("feed").gen || 0) + 1; layout($("feed")); $("status").textContent = ""; $("pinned-wrap").hidden = true; window.scrollTo({ top: 0, behavior: "instant" }); showEmpty(null); loadBooks(); return; }
   if (state.boards) { window.scrollTo({ top: flipped() ? document.scrollingElement.scrollHeight : 0, behavior: "instant" }); return; }
-  state.oldest = null; state.binOffset = 0; state.done = false; layout($("feed")); $("status").textContent = "";
+  state.oldest = null; state.binOffset = 0; state.done = false; layout($("feed")); $("status").textContent = ""; showEmpty(null);
   // On the flipped phone feed the newest notes are at the bottom, so a fresh board starts there.
   window.scrollTo({ top: flipped() ? document.scrollingElement.scrollHeight : 0, behavior: "instant" });
   loadPinned();
   loadMore();
 }
 
+// What an empty feed says: the Archive, a project's Suggested list, or a project with nothing in it yet. An empty
+// Unsorted inbox has its own All sorted (#sort-empty).
+function feedEmpty(inbox, sug) {
+  const back = ["Back to notes", () => $("view-exit").click()];
+  if (state.archived) return emptyState({ icon: "archive", title: "Nothing archived", text: "Archived notes rest here, out of the feed.", action: back });
+  if (sug) return emptyState({ title: "No suggestions waiting", text: "Hopper suggests notes for this project as you save them.",
+    action: ["Back to the project", () => { state.sortView = "unsorted"; resetFeed(); }] });
+  const p = projectById(state.project);
+  if (inProjectHome() && !inbox && p && !p.notes) return emptyState({ icon: iconOf(p), ink: inkOf(p), title: "Nothing here yet",
+    text: `Save into ${p.name} with +, or ask Claude to file notes here.` });
+  return null;
+}
 async function loadMore() {
   if (state.loading || state.done || state.boards || state.books) return;
   state.loading = true;
@@ -1196,7 +1218,9 @@ async function loadMore() {
       if (await placeSized($("feed"), notes.map(card), gen)) {
         state.binOffset += notes.length;
         if (notes.length < 60) state.done = true;
-        $("status").textContent = !total ? "The Bin is empty."
+        $("view-empty").hidden = !total; // nothing to empty
+        if (!total) showEmpty(emptyState({ icon: "trash", title: "The Bin is empty", text: `Deleted notes wait here for ${bin_days} days, then they're erased.`, action: ["Back to notes", () => $("view-exit").click()] }));
+        $("status").textContent = !total ? ""
           : `${total} note${total === 1 ? "" : "s"} in the Bin. Notes are erased ${bin_days} days after you delete them.`;
       }
     } else if (state.stack) {
@@ -1210,7 +1234,8 @@ async function loadMore() {
           ? el("button", { type: "button", class: "linkish", onclick: () => pickKind(board.key) }, `Open ${board.name}`) : null;
         // A search that names a colour ("navy", "teal and orange posters") brings the pictures in it first (10 Dec 2026).
         const dots = colour ? colour.swatches.map((hex) => el("span", { class: "colour-dot", style: `background:${hex}`, "aria-hidden": "true" })) : [];
-        $("status").replaceChildren(...[...dots, !notes.length ? `Nothing close to “${state.q}”`
+        if (!notes.length) showEmpty(emptyState({ icon: "magnifying-glass", small: true, title: `Nothing close to “${state.q}”`, text: "Search goes by meaning: try fewer or plainer words." }));
+        $("status").replaceChildren(...[...(notes.length ? dots : []), !notes.length ? null
           : colour ? colourStatus(colour)
           : board && !board.narrowed ? `All ${plural(board.notes, "note")} in ${board.name} first, then other close matches. `
           : board ? `Closest matches for “${state.q}”, ${board.name} first among equals. ` : `Closest matches for “${state.q}”`,
@@ -1229,7 +1254,7 @@ async function loadMore() {
       if (await placeSized($("feed"), items, gen)) {
         if (notes.length) state.oldest = notes[notes.length - 1].created_at;
         if (notes.length < 40) state.done = true;
-        if (state.archived && !hasCards($("feed"))) $("status").textContent = "Nothing archived.";
+        if (state.done && !hasCards($("feed"))) showEmpty(feedEmpty(inbox, sug));
       }
     }
   } catch (e) { if ($("feed").gen === gen) { $("status").textContent = e.message; state.done = true; } }
@@ -3446,7 +3471,7 @@ function renderLookBack() {
   if (!n) {
     $("rv-actions").hidden = true; $("rv-count").textContent = "";
     $("rv-stage").replaceChildren(!c?.total
-      ? el("div", { class: "rv-end" }, el("h3", {}, "Nothing to look back on yet"), el("p", { class: "muted" }, "Notes come back here a month after you save them."))
+      ? el("div", { class: "rv-end" }, risoTick("hourglass-medium"), el("h3", {}, "Nothing to look back on yet"), el("p", { class: "muted" }, "Notes come back here a month after you save them."))
       : el("div", { class: "rv-end" }, risoTick(), el("h3", {}, "Done for today"),
         el("p", { class: "muted" }, [c.kept ? `${c.kept} kept` : null, c.forgot ? `${c.forgot} in the Bin` : null].filter(Boolean).join(", ") + ". A new round tomorrow."),
         el("button", { type: "button", class: "chip-btn", onclick: () => closeLookBack() }, "Back to Hopper")));
