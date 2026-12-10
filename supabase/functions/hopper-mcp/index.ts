@@ -34,6 +34,8 @@ import { encodeBase64 } from "jsr:@std/encoding@1/base64";
 // Version 16 (9 Dec 2026, Keith): projects are deliberate. Only what Keith filed, himself or by asking Claude, is in a
 // project; Hopper's own filings are suggestions (unconfirmed note_projects rows), listed by get_note as suggested_projects
 // and left out of every project filter and count.
+// Version 18 (10 Dec 2026, HOP-19): look_back brings back older passages (quotes and book pages), one per book, on a
+// theme, for the Monday digest's themed batch, and marks them so neither the digest nor the app's Look back repeats them.
 // Version 15 (9 Dec 2026): search by looks. search_notes and search_references also match the query against each
 // picture's CLIP vector (hopper.look_vectors), so pictures are found by what they show, not only by what a read says.
 // Lets Claude search Hopper and use its design reference library from any MCP client, and save new
@@ -334,6 +336,21 @@ const TOOLS = [
       required: ["id", "transcript"],
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "look_back",
+    title: "Look back at old passages",
+    description: "Bring back passages Keith saved a while ago (quotes and book pages, never locked notes), one per book, for the Monday digest's themed batch: give a theme (a few words, e.g. from the week's saves) and get the closest older passages by meaning, or no theme for a random few. Each comes with its words, the book it is from, when it was saved and his why-saved line. Passages shown here are marked so they don't come back for 8 weeks, in the digest or in the app's daily Look back; pass mark false to only look.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        theme: { type: "string", description: "What the passages should be about. Leave out for a random few." },
+        count: { type: "integer", description: "How many, 1 to 5 (default 3), each from a different book." },
+        before: { type: "string", description: "Only passages saved before this date (YYYY-MM-DD; default 30 days ago)." },
+        mark: { type: "boolean", description: "Mark them as shown (default true)." },
+      },
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   },
 ];
 
@@ -1695,11 +1712,61 @@ async function addTranscript(a: any) {
   })];
 }
 
+// Look back (HOP-19, 10 Dec 2026): the Monday digest's themed batch, after Readwise's Themed Connections. Passages are
+// quotes and book pages from hopper.notes_for_ai (never a locked, archived or binned note), saved before a date, not
+// shown in the past 8 weeks and not sent away by a Keep in the app's daily round; one per book (hopper.passage_source).
+async function lookBack(a: any) {
+  const theme = String(a.theme ?? "").trim();
+  const count = clamp(a.count, 1, 5, 3);
+  let before = new Date(Date.now() - 30 * 86400000);
+  if (a.before != null && String(a.before).trim()) {
+    const d = new Date(String(a.before).trim());
+    if (isNaN(d.getTime())) return [text(`Couldn't read before: ${a.before}. Use a date such as 2026-11-01.`)];
+    before = d;
+  }
+  const vec = theme ? await embed(theme) : null;
+  const rows = await sql`
+    with cand as (
+      select n.id, hopper.passage_source(n.id) as src,
+        ${vec ? sql`coalesce(1 - (e.embedding <=> ${vec}::extensions.vector), 0)` : sql`random()`} as score
+      from hopper.notes_for_ai n
+      left join hopper.note_reviews r on r.note_id = n.id
+      ${vec ? sql`join hopper.note_embeddings e on e.note_id = n.id` : sql``}
+      where not n.archived and (n.format = 'quote' or n.medium = 'book-page')
+        and n.created_at < ${before.toISOString()}::timestamptz
+        and (r.due_at is null or r.due_at <= now())
+        and (r.digest_at is null or r.digest_at < now() - interval '8 weeks')),
+    best as (select distinct on (src) id, score from cand order by src, score desc)
+    select n.id, n.title, n.summary, n.why_saved, n.format, n.medium, n.created_at, n.body, b.score,
+      (select string_agg(x.text_in_image, E'\n\n' order by coalesce(x.original_file, x.storage_path), x.id) from hopper.attachments x
+        where x.note_id = n.id and x.image_role is null and x.text_in_image is not null) as pages_text,
+      (select json_build_object('title', w.title, 'author', case when nw.added_by <> 'ai' then p.name end)
+        from hopper.note_works nw join hopper.works w on w.id = nw.work_id left join hopper.people p on p.id = w.person_id
+        where nw.note_id = n.id order by nw.confirmed desc, (nw.added_by in ('reader', 'keith')) desc, nw.work_id limit 1) as work
+    from best b join hopper.notes_for_ai n on n.id = b.id
+    order by b.score desc limit ${count}`;
+  if (!rows.length) return [text("No older passages to bring back right now.")];
+  if (a.mark !== false) {
+    await sql`insert into hopper.note_reviews (note_id, digest_at) select unnest(${sql.array(rows.map((r: any) => r.id))}::uuid[]), now()
+              on conflict (note_id) do update set digest_at = now()`;
+  }
+  const LIMIT = 1200;
+  return [text(rows.map((r: any) => {
+    const words = String((r.medium === "book-page" && r.pages_text) || r.body || "").trim();
+    return {
+      id: r.id, display_title: displayTitle(r.title, r.body?.slice(0, 300) ?? null, r.summary, r.format) ?? undefined,
+      book: r.work ?? undefined, saved: day(r.created_at), why_saved: r.why_saved || undefined,
+      passage: words.length > LIMIT ? `${words.slice(0, LIMIT).replace(/\s+\S*$/, "")}…` : words,
+      truncated: words.length > LIMIT || undefined, score: theme ? Number(Number(r.score).toFixed(3)) : undefined,
+    };
+  }))];
+}
+
 const HANDLERS: Record<string, (a: any) => Promise<any[]>> = {
   search_references: searchReferences, get_reference: getReference, list_aesthetics: listAesthetics, list_moves: listMoves,
   search_notes: searchNotes, get_note: getNote, list_projects: listProjects, list_boards: listBoards, save_to_hopper: saveToHopper, create_project: createProject,
   set_note_projects: setNoteProjects, list_videos: listVideos, add_transcript: addTranscript, get_video_motion: getVideoMotion,
-  list_benchmarks: listBenchmarks,
+  list_benchmarks: listBenchmarks, look_back: lookBack,
 };
 
 // HOP-63: what Claude pulls up through the MCP, in hopper.ui_events with actor 'claude'. Opening a note or reference is
@@ -1737,7 +1804,7 @@ async function handle(msg: any) {
       return ok({
         protocolVersion: typeof params?.protocolVersion === "string" ? params.protocolVersion : PROTOCOL,
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: "hopper", title: "Hopper", version: "1.26.0" },
+        serverInfo: { name: "hopper", title: "Hopper", version: "1.27.0" },
         instructions: INSTRUCTIONS,
       });
     case "ping":
