@@ -67,12 +67,12 @@ as $$
     order by hopper.passage_source(c.id), c.fresh desc, c.page desc, random()
   ),
   passages as (
-    select id, row_number() over (order by fresh desc, page desc, random()) as k
-    from one_per_book order by fresh desc, page desc, random() limit ceil(p_n / 2.0)::int
+    select id, k from (select id, row_number() over (order by fresh desc, page desc, random()) as k from one_per_book) p
+    where k <= ceil(p_n / 2.0)
   ),
   others as (
-    select id, row_number() over (order by fresh desc, random()) as k
-    from cand where not passage order by fresh desc, random() limit p_n
+    select id, k from (select id, row_number() over (order by fresh desc, random()) as k from cand where not passage) o
+    where k <= p_n
   )
   select id from (
     select id, k, 0 as side from passages union all select id, k, 1 as side from others
