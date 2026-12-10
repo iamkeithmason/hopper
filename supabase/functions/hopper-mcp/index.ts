@@ -743,7 +743,7 @@ async function searchReferences(a: any) {
   if (col && !rows.length) return [text(`No ${offset ? "more " : ""}references with ${col.name} in their pictures${board ? ` on ${board.name}` : ""}${offset ? ` after ${offset}` : ""}.`)];
   if (board && !rows.length) return [text(`No more references on ${board.name}${offset ? ` after ${offset}` : ""}.`)];
   if (!rows.length) return [text("No references matched. Try a broader query, fewer aesthetic tags, moves or borrow values, or list_aesthetics and list_moves to see the vocabularies.")];
-  const share = (id: string) => cover.has(id) ? Math.round(cover.get(id)! * 100) / 100 : undefined;
+  const colourShare = (id: string) => cover.has(id) ? Math.round(cover.get(id)! * 100) / 100 : undefined;
   const wrap = (items: any[]) => paged
     ? text({ board: board?.key, name: board?.name, board_from_query: picked.fromQuery || undefined, within_board_query: board && q || undefined,
              board_notes: board ? onBoard.length : undefined,
@@ -758,7 +758,7 @@ async function searchReferences(a: any) {
       id: r.id, title: r.title || undefined,
       display_title: displayTitle(r.title, null, r.pages?.[0]?.read?.summary ?? r.reads?.[0]?.read?.summary ?? null) ?? undefined,
       ...model(r), why_saved: r.why_saved || undefined, link: r.link || undefined,
-      score: r.score == null ? undefined : Math.round(r.score * 1000) / 1000, colour_share: share(r.id),
+      score: r.score == null ? undefined : Math.round(r.score * 1000) / 1000, colour_share: colourShare(r.id),
       summary: r.pages?.[0]?.read?.summary ?? r.reads?.[0]?.read?.summary ?? undefined,
       kind: r.pages?.length ? undefined : r.reads?.[0]?.read?.kind ?? undefined,
       images: r.reads?.length ?? 0, pages: r.pages?.length ?? 0,
@@ -767,7 +767,7 @@ async function searchReferences(a: any) {
   return [wrap(rows.map((r: any) => ({
     id: r.id, title: r.title || undefined, why_saved: r.why_saved || undefined, ...model(r), aesthetics: r.aesthetics,
     display_title: displayTitle(r.title, null, r.pages?.[0]?.read?.summary ?? r.reads?.[0]?.read?.summary ?? null) ?? undefined,
-    score: r.score == null ? undefined : Math.round(r.score * 1000) / 1000, colour_share: share(r.id), link: r.link || undefined,
+    score: r.score == null ? undefined : Math.round(r.score * 1000) / 1000, colour_share: colourShare(r.id), link: r.link || undefined,
     pages: r.pages?.length ? r.pages.map((x: any) => ({ url: x.url, ...pageRead(x.read) })) : undefined,
     reads: r.reads?.length ? r.reads.map((x: any) => brief(x.read, x.img, !!r.pages?.length)) : undefined,
   })))];
