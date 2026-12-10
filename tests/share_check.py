@@ -3,7 +3,7 @@
 Opens the app as Android's share sheet does (/share?text=<link>) and checks: one capture call goes out with route
 "share" and no note, no sheet stands in the way, and the toast says Saved with an "Add note" button. Add note opens
 the sheet on the saved note (Save note, no Image button); saving sends the why-saved line as an update and the lock
-as a lock call, with no second capture. A failed save opens the sheet with the share on it, so nothing is lost.
+as a lock call, with no second capture. A link already in Hopper says when it was saved and opens that note. A failed save opens the sheet with the share on it, so nothing is lost.
 Runs the real app against a fake API in headless Chrome, like capture_check.py.
 Run:  python3 tests/share_check.py         (needs: pip install playwright, and Chrome or Chromium)
 """
@@ -27,10 +27,13 @@ window.fetch = async (url, o) => {
   else if (b.action === "feed") r = { notes: [] };
   else if (b.action === "capture") {
     if (window.FAIL_CAPTURE) return new Response(JSON.stringify({ error: "offline" }), { status: 500 });
+    if (window.ALREADY) return new Response(JSON.stringify({ saved: { id: "44444444-4444-4444-4444-444444444444", title: "Old save",
+      created_at: "2026-12-05T07:42:24Z" }, already: true, filed: [] }), { status: 200 });
     await new Promise((res) => setTimeout(res, 150));
     r = { saved: { id: "33333333-3333-3333-3333-333333333333", title: "Brand system" }, filed: [{ project: "Portfolio", band: "In" }] };
   }
   else if (b.action === "update") r = { note: { id: b.id } };
+  else if (b.action === "note") r = { note: { id: b.id, title: "Old save", images: [], links: [], projects: [] } };
   else if (b.action === "lock") r = { ok: true, locked: b.lock };
   return new Response(JSON.stringify(r), { status: 200 });
 };
@@ -111,6 +114,20 @@ def main():
             check(pg.text_content("#capture-save") == "Save" and pg.is_visible("label:has(#c-file)"), f"{w}: the + sheet is back to normal afterwards")
             pg.click("#capture-cancel")
             check(not errors, f"{w}: no page errors {errors[:1]}")
+            pg.close()
+
+            # A link already in Hopper isn't saved again: the toast says when it was saved and opens that note.
+            pg = b.new_page(viewport={"width": w, "height": h})
+            errors = []; pg.on("pageerror", lambda e: errors.append(str(e)))
+            pg.add_init_script("window.ALREADY = true;" + share)
+            pg.goto(url); pg.wait_for_timeout(1000)
+            t = pg.text_content("#toast") or ""
+            check("Already in Hopper, saved 5 Dec 2026" in t, f"{w}: a link already saved says so ({t})")
+            check(pg.text_content("#toast .toast-act") == "Open", f"{w}: the toast offers Open")
+            pg.click("#toast .toast-act"); pg.wait_for_timeout(400)
+            opened = [c for c in calls(pg, "note") if c.get("id") == "44444444-4444-4444-4444-444444444444"]
+            check(len(opened) >= 1, f"{w}: Open opens the note it's already in")
+            check(not errors, f"{w}: no page errors on an already-saved link {errors[:1]}")
             pg.close()
 
             # A failed save keeps the share on the sheet.

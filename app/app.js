@@ -956,6 +956,13 @@ function card(n) {
   if (suggesting() && !n.locked && n.suggest_project) c.append(suggestChips(n, c));
   return c;
 }
+// A checklist on its card (HOP-97): the first items still to do, then how many more and how many are ticked.
+function cardList(l) {
+  const tail = [l.more ? `${l.more} more` : null, l.ticked ? `${l.ticked} ticked` : null].filter(Boolean).join(" · ");
+  return el("div", { class: "c-list" },
+    l.items.length ? el("ul", {}, l.items.map((t) => el("li", {}, el("span", { class: "c-box", "aria-hidden": "true" }), t))) : null,
+    tail ? el("p", { class: "c-list-more" }, tail) : null);
+}
 function cardOnly(n) {
   // Cards in the Bin say when they'll be erased.
   const erase = n.erases_at ? el("div", { class: "c-erase" }, `Erased ${fmtDate(n.erases_at)}`) : null;
@@ -968,6 +975,9 @@ function cardOnly(n) {
   const shownTitle = n.title ? (n.display_title || n.title) : null;
   const text = n.image
     ? (line ? el("div", { class: "c-text one" }, el("p", { class: "c-line" }, line)) : null)
+    : n.list ? el("div", { class: "c-text" },
+        shownTitle ? el("p", { class: "c-title" }, shownTitle) : null,
+        cardList(n.list))
     : ((shownTitle || n.excerpt) ? el("div", { class: "c-text" },
         shownTitle ? el("p", { class: "c-title" }, shownTitle) : null,
         n.excerpt ? el("div", { class: "c-excerpt" }, n.excerpt) : null) : null);
@@ -1250,6 +1260,87 @@ function refreshCard(id, next) {
   }
 }
 
+// ---------- checklists (HOP-97, 10 Dec 2026) ----------
+// A checklist as Keep has it: a box to tick on each item, Enter for the next item, Backspace on an empty one to take it
+// away. Ticked items sink into a "ticked" group below, struck through, and keep their place in the list, so unticking
+// one puts it back where it was. onChange gets the list without empty items, each time it changes.
+function checklistEditor(start, onChange, { readOnly = false } = {}) {
+  const items = (Array.isArray(start) ? start : []).map((i) => ({ text: String(i?.text ?? ""), checked: !!i?.checked }));
+  if (!items.length && !readOnly) items.push({ text: "", checked: false });
+  const box = el("div", { class: "checklist" });
+  let showTicked = true;
+  const changed = () => onChange(items.filter((i) => i.text.trim()).map((i) => ({ text: i.text, checked: i.checked })));
+  // Focus moves in the same turn as the redraw, so a fast typist's next key lands in the new item.
+  const focusAt = (idx, caret = "end") => {
+    const t = box.querySelector(`.cl-item[data-i="${idx}"] .cl-text`);
+    if (!t) return;
+    t.focus({ preventScroll: false });
+    const at = caret === "end" ? t.value.length : caret;
+    t.setSelectionRange(at, at);
+  };
+  const row = (item, idx) => {
+    const tick = el("input", { type: "checkbox", class: "cl-tick", "aria-label": item.checked ? "Untick" : "Tick", disabled: readOnly });
+    tick.checked = item.checked;
+    tick.addEventListener("change", () => { item.checked = tick.checked; render(); changed(); });
+    const text = el("textarea", { class: "cl-text", rows: 1, placeholder: "List item", "aria-label": "List item" });
+    text.value = item.text; text.readOnly = readOnly;
+    text.addEventListener("input", () => {
+      // A pasted run of lines becomes one item per line.
+      if (text.value.includes("\n")) {
+        const [first, ...rest] = text.value.split(/\r?\n/);
+        item.text = first;
+        items.splice(idx + 1, 0, ...rest.map((t) => ({ text: t, checked: false })));
+        render(); changed(); focusAt(idx + rest.length); return;
+      }
+      item.text = text.value; autosize(text); changed();
+    });
+    text.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        // Enter on an empty last item ends the list, as in Keep: nothing more is added.
+        if (!item.text.trim() && idx === items.length - 1 && items.length > 1) { text.blur(); return; }
+        const at = text.selectionStart ?? item.text.length;
+        const after = item.text.slice(at); item.text = item.text.slice(0, at);
+        items.splice(idx + 1, 0, { text: after, checked: false });
+        render(); changed(); focusAt(idx + 1, 0);
+      } else if (e.key === "Backspace" && text.selectionStart === 0 && text.selectionEnd === 0 && items.length > 1) {
+        // At the start of an item: join it to the item before it (or drop it when it has no words).
+        e.preventDefault();
+        const prev = idx - 1;
+        if (prev < 0) { if (!item.text) { items.splice(idx, 1); render(); changed(); focusAt(0); } return; }
+        const join = items[prev].text.length;
+        items[prev].text += item.text; items.splice(idx, 1);
+        render(); changed(); focusAt(prev, join);
+      }
+    });
+    const drop = readOnly ? null : el("button", { type: "button", class: "cl-drop", "aria-label": "Remove item",
+      onclick: () => { items.splice(idx, 1); if (!items.length) items.push({ text: "", checked: false }); render(); changed(); } }, icon("close"));
+    return el("li", { class: `cl-item${item.checked ? " ticked" : ""}`, "data-i": idx }, tick, text, drop);
+  };
+  function render() {
+    const open = [], done = [];
+    items.forEach((item, idx) => (item.checked ? done : open).push(row(item, idx)));
+    const add = readOnly ? null : el("button", { type: "button", class: "cl-add",
+      onclick: () => { items.push({ text: "", checked: false }); render(); focusAt(items.length - 1); } }, inlineIcon("plus"), "List item");
+    const toggle = done.length ? el("button", { type: "button", class: "cl-done-head", "aria-expanded": String(showTicked),
+      onclick: () => { showTicked = !showTicked; render(); } }, `${done.length} ticked ${done.length === 1 ? "item" : "items"}`) : null;
+    box.replaceChildren(...[
+      el("ul", { class: "cl-list" }, open),
+      add,
+      toggle,
+      done.length && showTicked ? el("ul", { class: "cl-list cl-ticked" }, done) : null,
+    ].filter(Boolean));
+    requestAnimationFrame(() => box.querySelectorAll(".cl-text").forEach(autosize));
+  }
+  render();
+  return box;
+}
+// Words of a note as checklist items: one item per line, with any bullet or box at its start taken off.
+function linesToItems(text) {
+  return String(text || "").split(/\r?\n/).map((l) => l.replace(/^\s*(?:[-*•·]|\[[ xX]?\]|[☐☑✓✔])\s*/, "").trimEnd())
+    .filter((l) => l.trim()).map((l) => ({ text: l, checked: false }));
+}
+
 // ---------- note editor (with its own address) ----------
 let saveTimer = null, pending = {};
 function queueSave(fields) {
@@ -1275,7 +1366,14 @@ function cardFromNote(n) {
   // The display title holds only while the title is as it was when the note opened.
   const display_title = (n.title || "") === (n.title0 ?? "") ? n.display_title ?? null : null;
   return { id: n.id, locked: false, title: n.title, display_title, excerpt: (n.body || n.summary || "").slice(0, 220), format: n.format, created_at: n.created_at,
-    image: n.images?.[0]?.url ?? n.links?.[0]?.thumbnail_url ?? null, video: n.images?.[0]?.video ?? null, host, projects: (n.tags || []).filter((t) => t.kind === "project").map((t) => t.name), pinned: n.pinned, color: n.color };
+    image: n.images?.[0]?.url ?? n.links?.[0]?.thumbnail_url ?? null, video: n.images?.[0]?.video ?? null, host, projects: (n.tags || []).filter((t) => t.kind === "project").map((t) => t.name), pinned: n.pinned, color: n.color,
+    list: listPeek(n.list_items) };
+}
+// The first items a checklist's card shows (hopper-api sends the same for the board).
+function listPeek(items) {
+  if (!Array.isArray(items) || !items.length) return undefined;
+  const todo = items.filter((i) => !i.checked);
+  return { items: todo.slice(0, 8).map((i) => i.text), more: Math.max(0, todo.length - 8), ticked: items.length - todo.length };
 }
 
 function setEditorChrome(n) {
@@ -2546,7 +2644,11 @@ async function openNote(id, push = true, from = null) {
     const bodyBox = el("textarea", { class: `quiet body ${n.format === "quote" ? "quote" : ""}`, rows: 3, placeholder: "Note" });
     bodyBox.value = n.body || "";
     bodyBox.addEventListener("input", () => { autosize(bodyBox); queueSave({ body: bodyBox.value }); });
-    const hasList = Array.isArray(n.list_items) && n.list_items.length;
+    // A List note with no words yet opens as an empty checklist (HOP-97).
+    const hasList = (Array.isArray(n.list_items) && n.list_items.length) || (n.format === "list" && !n.body && !n.deleted_at);
+    // A List note written as lines (the tagger calls many notes lists) can become a checklist in one tap.
+    const toChecklist = n.format === "list" && !hasList && n.body && !n.deleted_at
+      ? el("button", { type: "button", class: "cl-convert", onclick: () => makeChecklist(n, bodyBox.value) }, inlineIcon("checklist"), "Make these lines a checklist") : null;
     if (n.deleted_at) { title.readOnly = true; bodyBox.readOnly = true; }
     const lead = spread ? null : leadMedia(n);
     const top = spread ? el("div", { id: "s-acts", class: "s-acts" }) : (imageBlock(n) || lead);
@@ -2559,8 +2661,9 @@ async function openNote(id, push = true, from = null) {
       title,
       n.deleted_at ? null : Object.assign(chipsFor(n), { id: "d-chips" }),
       n.why_saved ? el("p", { class: "why-line" }, n.why_saved) : null,
-      hasList ? el("ul", { class: "list-items" }, n.list_items.map((i) => el("li", {}, i.checked ? "☑ " : "☐ ", i.text))) : null,
+      hasList ? checklistEditor(n.list_items, (list_items) => queueSave({ list_items }), { readOnly: !!n.deleted_at }) : null,
       (!hasList || n.body) ? bodyBox : null,
+      toChecklist,
       // Book pages: the book and each page's words, after Keith's own note.
       bookPages(n),
       // Book lists: the books a list names, each with its cover and where to find it.
@@ -2822,9 +2925,20 @@ $("d-lock").addEventListener("click", async () => {
     else { refreshCard(n.id, { id: n.id, locked: true, title: n.title, created_at: n.created_at, user_locked: true }); $("detail-close").click(); }
   } catch (e) { toast(e.message); }
 });
-$("d-format").addEventListener("change", () => {
+$("d-format").addEventListener("change", async () => {
   const n = state.note; if (!n) return;
+  const was = n.format, hasList = Array.isArray(n.list_items) && n.list_items.length;
   n.format = $("d-format").value;
+  // Choosing List turns the note's lines into a checklist; leaving List turns a checklist back into lines (HOP-97).
+  const toList = n.format === "list" && !hasList;
+  const fromList = was === "list" && n.format !== "list" && hasList;
+  if (toList) { makeChecklist(n, $("d-body").querySelector(".quiet.body")?.value ?? n.body ?? ""); return; }
+  if (fromList) {
+    const body = $("d-body").querySelector(".quiet.body")?.value ?? n.body ?? "";
+    queueSave({ format: n.format, list_items: null, body: [body.trim(), ...n.list_items.map((i) => i.text)].filter(Boolean).join("\n") });
+    await flushSave(); if (!Object.keys(pending).length) openNote(n.id, false);
+    return;
+  }
   queueSave({ format: n.format });
   document.querySelector("#d-body .quiet.body")?.classList.toggle("quote", n.format === "quote");
 });
@@ -2944,7 +3058,9 @@ async function saveShare(s) {
     if (s.blobs?.length) payload.images = await Promise.all(s.blobs.slice(0, MAX_IMAGES).map(shrink));
     const r = await api(payload);
     clearSharedImages();
-    toast(savedMessage(r), { label: "Add note", onclick: () => openCapture(s, r.saved) });
+    // A link already in Hopper isn't saved twice (10 Dec 2026): the toast says so and opens the note it's in.
+    if (r.already) toast(`Already in Hopper, saved ${fmtDate(r.saved.created_at)}`, { label: "Open", onclick: () => openNote(r.saved.id) });
+    else toast(savedMessage(r), { label: "Add note", onclick: () => openCapture(s, r.saved) });
     if (!state.q && !state.archived) resetFeed();
   } catch (err) {
     openCapture(s);
@@ -2965,7 +3081,7 @@ const MAX_IMAGES = 12;
 // saved: the note a share has already been saved as. The sheet then edits that note (title, why-saved line, lock)
 // instead of making a new one, and adding images is left to the open note.
 // project: images dropped on a project page (9 Dec 2026) save straight into that project.
-function openCapture(s = null, saved = null, project = null) {
+function openCapture(s = null, saved = null, project = null, checklist = false) {
   state.share = s;
   state.saved = saved;
   state.capProject = project;
@@ -2979,10 +3095,33 @@ function openCapture(s = null, saved = null, project = null) {
   $("c-lock").checked = false;
   $("c-book").checked = false;
   $("c-split").checked = false;
+  // Checklist (HOP-97): a new note can start as a list to tick; a share or a saved note can't.
+  $("c-list").closest("label").hidden = !!(saved || (s && (s.url || s.text || s.blobs?.length)));
+  $("c-list").checked = checklist && !$("c-list").closest("label").hidden;
+  setCaptureList();
   renderCapturePreview();
   $("capture").hidden = false;
-  requestAnimationFrame(() => { autosize($("c-title")); autosize($("c-note")); $("c-note").focus(); });
+  requestAnimationFrame(() => { autosize($("c-title")); autosize($("c-note"));
+    ($("c-list").checked ? $("c-checklist").querySelector(".cl-text") : $("c-note")).focus(); });
 }
+function setCaptureList() {
+  const on = $("c-list").checked;
+  $("c-note").hidden = on;
+  const slot = $("c-checklist");
+  if (!on) { slot.hidden = true; slot.replaceChildren(); state.capList = null; return; }
+  // The note's words so far become the first items.
+  const start = linesToItems($("c-note").value);
+  state.capList = start;
+  slot.replaceChildren(checklistEditor(start, (items) => { state.capList = items; }));
+  slot.hidden = false;
+}
+$("c-list").addEventListener("change", () => {
+  // Back to a note: the items become its lines.
+  if (!$("c-list").checked && state.capList?.length) $("c-note").value = state.capList.map((i) => i.text).join("\n");
+  setCaptureList();
+  if ($("c-list").checked) requestAnimationFrame(() => $("c-checklist").querySelector(".cl-text")?.focus());
+  else { autosize($("c-note")); $("c-note").focus(); }
+});
 function renderCapturePreview() {
   const s = state.share, pv = $("c-preview"), capProject = projectById(state.capProject);
   for (const u of state.capUrls || []) URL.revokeObjectURL(u);
@@ -3016,6 +3155,7 @@ function closeCapture() {
   if (state.share?.blobs?.length) clearSharedImages();
   for (const u of state.capUrls || []) URL.revokeObjectURL(u);
   $("capture").hidden = true; state.share = null; state.saved = null; state.capProject = null; state.capImages = []; state.capUrls = [];
+  $("c-list").checked = false; setCaptureList();
 }
 for (const id of ["c-title", "c-note"]) $(id).addEventListener("input", () => autosize($(id)));
 $("c-title").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("c-note").focus(); } });
@@ -3050,6 +3190,7 @@ function newMenu(open) {
 }
 $("new-btn").addEventListener("click", (e) => { e.stopPropagation(); newMenu($("new-menu").hidden); });
 $("nm-note").addEventListener("click", () => { newMenu(false); openCapture(); });
+$("nm-list").addEventListener("click", () => { newMenu(false); openCapture(null, null, null, true); });
 $("nm-project").addEventListener("click", () => { newMenu(false); openNewProject(); });
 addEventListener("click", (e) => { if (!$("new-menu").hidden && !e.target.closest("#new-menu")) newMenu(false); });
 addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("new-menu").hidden) { newMenu(false); $("new-btn").focus(); } });
@@ -3060,13 +3201,14 @@ $("capture-form").addEventListener("submit", async (e) => {
   if (state.saved) { addNoteToSaved(); return; }
   const s = state.share;
   const shared = state.capShared, pics = state.capImages || [];
-  const typed = $("c-note").value;
+  const listing = $("c-list").checked && !shared;
+  const typed = listing ? "" : $("c-note").value;
   const payload = { action: "capture", title: $("c-title").value, url: s?.url || "", lock: $("c-lock").checked,
     text: shared ? (s.text || "") : typed, note: shared ? typed : "",
     // HOP-43: how the note came in, and whether the screen takes touch (iPads report themselves as Macs).
     route: s ? "share" : "new", touch: navigator.maxTouchPoints > 1, book_page: $("c-book").checked && pics.length > 0,
-    project_id: state.capProject || undefined };
-  if (!payload.title.trim() && !payload.text.trim() && !payload.url && !payload.note.trim() && !pics.length) { toast("Nothing to save yet"); return; }
+    project_id: state.capProject || undefined, list_items: listing && state.capList?.length ? state.capList : undefined };
+  if (!payload.title.trim() && !payload.text.trim() && !payload.url && !payload.note.trim() && !payload.list_items && !pics.length) { toast("Nothing to save yet"); return; }
   $("capture-save").disabled = true;
   let shrunk = [];
   if (pics.length) {
@@ -3084,7 +3226,8 @@ $("capture-form").addEventListener("submit", async (e) => {
       r = await api(payload);
     }
     closeCapture();
-    toast(each ? savedMessage(r).replace(/^Saved/, `Saved ${shrunk.length} notes`) : savedMessage(r));
+    if (r?.already) toast(`Already in Hopper, saved ${fmtDate(r.saved.created_at)}`, { label: "Open", onclick: () => openNote(r.saved.id) });
+    else toast(each ? savedMessage(r).replace(/^Saved/, `Saved ${shrunk.length} notes`) : savedMessage(r));
     if (!state.q && !state.archived) resetFeed();
   }
   catch (err) { toast(err.message); if (each) renderCapturePreview(); }
@@ -3110,6 +3253,13 @@ async function addNoteToSaved() {
     if (!state.q && !state.archived) resetFeed();
   } catch (err) { toast(err.message); }
   $("capture-save").disabled = false;
+}
+
+// A note's lines become checklist items, and the note opens again as a checklist (HOP-97).
+async function makeChecklist(n, body) {
+  queueSave({ format: "list", list_items: linesToItems(body), body: "" });
+  await flushSave();
+  if (!Object.keys(pending).length) openNote(n.id, false); // not saved: stay, so nothing typed is lost
 }
 
 // ---------- menu ----------
@@ -3205,6 +3355,7 @@ function renderNav() {
 // + on the phone asks: a note or a project.
 $("lb-new").addEventListener("click", () => { $("new-sheet").hidden = false; $("nw-note").focus(); });
 $("nw-note").addEventListener("click", () => { closeOverlay("new-sheet"); openCapture(); });
+$("nw-list").addEventListener("click", () => { closeOverlay("new-sheet"); openCapture(null, null, null, true); });
 $("nw-project").addEventListener("click", () => { closeOverlay("new-sheet"); openNewProject(); });
 $("new-sheet").addEventListener("click", (e) => { if (e.target.id === "new-sheet") closeOverlay("new-sheet"); });
 $("lb-open").addEventListener("click", openNav);

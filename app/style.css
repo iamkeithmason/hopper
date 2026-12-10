@@ -366,7 +366,30 @@ button.chip { font: inherit; color: inherit; }
 .pg-fig { display: grid; grid-template-columns: 120px 1fr; gap: var(--space-10); margin: var(--space-10) 0; font-size: var(--fs-label); line-height: var(--lh-label); }
 .pg-fig img { width: 100%; border-radius: var(--radius-sm); box-shadow: var(--ring); display: block; }
 .pg-fig p { margin: 0 0 var(--space-4); } .pg-fig .chips { margin: var(--space-4) 0 0; }
-.list-items { list-style: none; padding: 0; margin: var(--space-6) 0; } .list-items li { padding: var(--space-4) 0; }
+/* Checklists (HOP-97, 10 Dec 2026): a box to tick on each item, Keep's way. Ticked items sit in their own group below,
+   struck through and quieter. The box takes the reading text's line, so a long item wraps under its own words. */
+.checklist { margin: var(--space-6) 0; }
+.cl-list { list-style: none; padding: 0; margin: 0; }
+.cl-item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: var(--space-10); padding: var(--space-2) 0; }
+.cl-tick { width: 1em; height: 1em; margin: 0; margin-top: calc((var(--lh-reading) - 1em) / 2); accent-color: var(--ink); cursor: pointer; font-size: var(--fs-reading); }
+.cl-text { font-size: var(--fs-reading); line-height: var(--lh-reading); border: 0; background: none; color: inherit; resize: none; padding: 0; width: 100%; overflow: hidden; font-family: inherit; }
+.cl-text:focus { outline: none; }
+.cl-item.ticked .cl-text { text-decoration: line-through; color: var(--soft); }
+.cl-drop { color: var(--soft); display: inline-flex; align-items: center; height: var(--lh-reading); opacity: 0; }
+.cl-drop svg { width: 1em; height: 1em; fill: currentColor; }
+.cl-item:focus-within .cl-drop { opacity: 1; }
+@media (hover: hover) and (pointer: fine) { .cl-item:hover .cl-drop { opacity: 1; } }
+.cl-add, .cl-convert { display: inline-flex; align-items: center; gap: var(--space-10); color: var(--soft); padding: var(--space-6) 0; font-size: var(--fs-reading); line-height: var(--lh-reading); }
+.cl-convert { font-size: var(--fs-label); line-height: var(--lh-label); gap: var(--space-6); }
+.cl-done-head { display: block; color: var(--soft); font-size: var(--fs-label); line-height: var(--lh-label); padding: var(--space-8) 0 var(--space-4); border-top: 1px solid var(--line); width: 100%; text-align: left; margin-top: var(--space-6); }
+.cl-done-head::before { content: "▾ "; } .cl-done-head[aria-expanded="false"]::before { content: "▸ "; }
+#c-checklist { padding: 0 var(--space-2); }
+@media (pointer: coarse) { .cl-item { padding: var(--space-6) 0; } } /* a finger needs more room than a pointer */
+/* On a card: the first items still to do, each after an empty box. */
+.c-list ul { list-style: none; padding: 0; margin: var(--space-4) 0 0; font-size: var(--fs-label); line-height: var(--lh-label); color: var(--mid); }
+.c-list li { display: flex; gap: var(--space-6); align-items: baseline; overflow-wrap: anywhere; }
+.c-box { flex: none; width: .8em; height: .8em; border: 1px solid currentColor; opacity: .6; transform: translateY(1px); }
+.c-list-more { margin: var(--space-4) 0 0; color: var(--soft); font-size: var(--fs-caption); line-height: var(--lh-caption); }
 
 .tag-list { display: grid; gap: var(--space-2); }
 .tag-list .group { font-size: var(--fs-caption); line-height: var(--lh-caption); text-transform: uppercase; font-weight: 600; letter-spacing: var(--caps); color: var(--soft); margin: var(--space-12) 0 var(--space-4); }
@@ -402,7 +425,7 @@ button.chip { font: inherit; color: inherit; }
 .p-thumb { position: relative; }
 .p-thumb .p-drop { display: grid; place-items: center; position: absolute; top: -6px; right: -6px; width: 22px; height: 22px; border-radius: var(--radius-full); padding: 0; border: 0; background: var(--ink); color: var(--bg); font-size: var(--fs-caption); line-height: var(--lh-caption); cursor: pointer; }
 .capture.dragging { outline: 2px dashed var(--mid); outline-offset: -6px; }
-.capture-split:has(label:not([hidden])) { display: flex; margin-bottom: var(--space-6); } .capture-split:not(:has(label:not([hidden]))) { display: none; }
+.capture-split:has(label:not([hidden])) { display: flex; flex-wrap: wrap; gap: var(--space-8); margin-bottom: var(--space-6); } .capture-split:not(:has(label:not([hidden]))) { display: none; }
 body.file-over main { outline: 2px dashed var(--mid); outline-offset: -6px; } /* images over a project page */
 
 /* Keep's palette: light, then dark */

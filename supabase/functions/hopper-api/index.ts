@@ -13,6 +13,8 @@ const NOTE_IMAGES = 12;
 // POST body: { action: "projects" | "create_project" | "topics" | "feed" | "search" | "note" | "capture" | "bin" | "restore" | "empty_bin" | "event", ... }
 // "capture" also takes, from the invoke token only, projects: exact project names to file the note in (hopper-mcp);
 // from Keith's app, project_id: the project page images were dropped on.
+// "capture" of a bare link already in Hopper returns that note with already: true instead of saving it again (X posts
+// match by status id, whatever share tags the link carries); again: true saves a second copy.
 // "capture" records its route (HOP-43): route "share" or "new" from the app, "extension" (with the browser's user_agent)
 // from hopper-clip, "mcp" for source "assistant"; capture_device comes from the user agent.
 // "capture" also takes image_urls (fetched and kept by Hopper), screenshot (first screen and whole page of the url,
@@ -261,6 +263,25 @@ async function xLongText(id: string): Promise<string | null> {
     return raw ? raw.replace(/\s*https:\/\/t\.co\/\w+$/, "").split("\n").map(decode).join("\n").replace(/\n{3,}/g, "\n\n").trim() || null : null;
   } catch (_) { return null; }
 }
+// The note already holding a link, oldest first, or null. Binned notes don't count. An X post matches by its status id
+// whatever the host (x.com, twitter.com, mobile.), handle or share tags: X's share sheet adds ?s= and a different ?a=
+// each time, so the same post shared five times looked like five links (5 Dec 2026). Other links match with tracking
+// parameters (cleanUrl) and a trailing slash ignored.
+const xStatusPattern = (id: string) => `^https?://(www\\.|mobile\\.)?(x|twitter)\\.com/[^/?#]+/status(es)?/${id}([/?#]|$)`;
+async function savedAlready(url: string) {
+  const xid = url.match(X_STATUS)?.[1];
+  if (xid) {
+    const [row] = await sql`select n.id, n.title, n.created_at, n.is_locked from hopper.note_links l join hopper.notes n on n.id = l.note_id
+                            where n.deleted_at is null and l.url ~* ${xStatusPattern(xid)} order by n.created_at limit 1`;
+    return row ?? null;
+  }
+  const clean = cleanUrl(url).replace(/\/+$/, "");
+  const forms = [...new Set([url, url.replace(/\/+$/, ""), clean, clean + "/"])];
+  const [row] = await sql`select n.id, n.title, n.created_at, n.is_locked from hopper.note_links l join hopper.notes n on n.id = l.note_id
+                          where n.deleted_at is null and l.url = any(${forms}::text[]) order by n.created_at limit 1`;
+  return row ?? null;
+}
+
 // pbs.twimg.com/media/ABC.jpg becomes pbs.twimg.com/media/ABC?format=jpg&name=large (up to 2048 px, the size X shows).
 // Video poster frames (amplify_video_thumb, ext_tw_video_thumb, tweet_video_thumb) are sized the same way.
 function xPhoto(u: string): string | null {
@@ -909,6 +930,18 @@ function deviceFrom(ua: string, touch: boolean): string | null {
 // Who can unlock a note in the app: Keith's own locks, and safety-check locks on notes he captured
 // himself (in the app, or clipped to Notion before Hopper existed), or asked Claude to save for him.
 const OWN_CAPTURES = ["app", "notion-clip", "assistant"];
+
+// Checklists (HOP-97, 10 Dec 2026): notes.list_items is Keep's own shape, [{ text, checked }], in Keith's order.
+// Items without words are dropped; an empty list is stored as no list. Returns undefined for anything that isn't a list.
+const LIST_MAX = 500, LIST_ITEM_MAX = 2000;
+function cleanList(v: unknown): { text: string; checked: boolean }[] | null | undefined {
+  if (v === null) return null;
+  if (!Array.isArray(v)) return undefined;
+  const items = v.slice(0, LIST_MAX).map((i: any) => ({ text: String(i?.text ?? "").replace(/\r?\n/g, " ").slice(0, LIST_ITEM_MAX), checked: i?.checked === true }))
+    .filter((i) => i.text.trim());
+  return items.length ? items : null;
+}
+const listWords = (v: any) => Array.isArray(v) ? v.map((i: any) => String(i?.text ?? "")).join("\n") : "";
 const canUnlock = (n: any) => n.lock_source === "user" || (OWN_CAPTURES.includes(n.source) && ["classifier", "pattern"].includes(n.lock_source));
 
 // HOP-36: a readable display title for notes with no title, or a file or site name for one. The stored title is never
@@ -1033,7 +1066,9 @@ async function cards(rows: any[]) {
   const urls = await signed([...covers, ...[...clips.values()].map((c: any) => c.video_path)]);
   const media = await mediaKinds(open);
   // HOP-36: the note's first line and summary, for a display title where the title is missing or a file name.
-  const heads = new Map((open.length ? await sql`select id, left(body, 300) as head, summary from hopper.notes
+  // A checklist's card shows its first items, as Keep's does (HOP-97): the first few still to do, and how many more.
+  const heads = new Map((open.length ? await sql`select id, left(body, 300) as head, summary,
+                          case when jsonb_typeof(list_items) = 'array' then list_items end as list_items from hopper.notes
                           where id = any(${sql.array(open)}::uuid[]) and not is_locked` : []).map((h: any) => [h.id, h]));
   // Projects on a card are the ones Keith filed it in (9 Dec 2026); Hopper's own guesses are suggestions, not projects.
   const filed = new Map((open.length ? await sql`select np.note_id, array_agg(p.name order by p.name) as names
@@ -1050,10 +1085,16 @@ async function cards(rows: any[]) {
         video: clips.has(r.image_path) ? { url: urls[clips.get(r.image_path).video_path] ?? null, loops: !!clips.get(r.image_path).video_loops } : null,
         host: r.link_url ? String(r.link_url).replace(/^https?:\/\/(www\.)?/, "").split("/")[0] : null,
         projects: filed.get(r.id) ?? [], score: r.score ?? undefined, pinned: !!r.pinned, color: r.keep_color ?? null,
-        media: media.get(r.id) ?? null, ...bin,
+        media: media.get(r.id) ?? null, ...bin, list: listPeek(heads.get(r.id)?.list_items),
         display_title: displayTitle(r.title, heads.get(r.id)?.head ?? null, heads.get(r.id)?.summary ?? null, r.format),
       };
   });
+}
+
+function listPeek(items: any) {
+  if (!Array.isArray(items) || !items.length) return undefined;
+  const todo = items.filter((i: any) => !i?.checked), ticked = items.length - todo.length;
+  return { items: todo.slice(0, 8).map((i: any) => String(i?.text ?? "").slice(0, 120)), more: Math.max(0, todo.length - 8), ticked };
 }
 
 // What each card's thumbnail holds, for the small icon in its corner (HOP-44), by priority: a video, audio or PDF link,
@@ -2029,11 +2070,16 @@ Deno.serve(async (req: Request) => {
       case "update": {
         // Title, body, why-saved line, format, colour, pin and archive. Locked and binned notes can't be edited here.
         // why_saved is how a share gets its note after it has been saved (shares save on arrival; the note is optional).
-        const [n] = await sql`select id, is_locked, format, source, deleted_at from hopper.notes where id = ${b.id}`;
+        const [n] = await sql`select id, is_locked, format, source, deleted_at, list_items from hopper.notes where id = ${b.id}`;
         if (!n) return json({ error: "not found" }, 404);
         if (n.deleted_at) return IN_BIN();
         if (n.is_locked) return json({ error: "locked" }, 403);
         const has = (k: string) => Object.prototype.hasOwnProperty.call(b, k);
+        // A checklist (HOP-97): the whole list each time, ticks and words together.
+        const list = has("list_items") ? cleanList(b.list_items) : undefined;
+        if (has("list_items") && list === undefined) return json({ error: "bad list" }, 400);
+        // Only a change of words sends the note back to the tagger; a tick doesn't.
+        const listWordsChanged = has("list_items") && listWords(list) !== listWords(n.list_items);
         const FORMATS = ["note", "list", "quote", "bookmark", "image", "scratch", "reference", "component"];
         const COLOURS = ["RED", "ORANGE", "YELLOW", "GREEN", "TEAL", "BLUE", "CERULEAN", "PURPLE", "PINK", "BROWN", "GRAY"];
         if (has("format") && b.format !== null && !FORMATS.includes(b.format)) return json({ error: "bad format" }, 400);
@@ -2047,10 +2093,11 @@ Deno.serve(async (req: Request) => {
             keep_color = case when ${has("color")}::boolean then ${b.color ?? null}::text else keep_color end,
             pinned = case when ${has("pinned")}::boolean then ${Boolean(b.pinned)}::boolean else pinned end,
             archived = case when ${has("archived")}::boolean then ${Boolean(b.archived)}::boolean else archived end,
+            list_items = case when ${has("list_items")}::boolean then ${list ? sql.json(list) : null}::jsonb else list_items end,
             edited_at = now()
           where id = ${b.id}
-          returning id, edited_at, format, keep_color, pinned, archived, why_saved`;
-        if ((has("title") || has("body") || has("why_saved")) && OWN_CAPTURES.includes(n.source)) {
+          returning id, edited_at, format, keep_color, pinned, archived, why_saved, list_items`;
+        if ((has("title") || has("body") || has("why_saved") || listWordsChanged) && OWN_CAPTURES.includes(n.source)) {
           // Marked for a fresh Claude tagging pass; the sweep runs it once the note has been still for two minutes.
           await sql`update hopper.notes set tagged_at = null where id = ${n.id} and not is_locked`;
           const [{ c }] = await sql`select count(*)::int as c from hopper.note_projects where note_id = ${n.id}`;
@@ -2201,14 +2248,24 @@ Deno.serve(async (req: Request) => {
         const text = (b.text ?? "").trim() || null;
         const url = (b.url ?? "").trim() || null;
         const why = (b.note ?? "").trim() || null;
+        // A checklist made in the app (HOP-97).
+        const list = cleanList(b.list_items) ?? null;
         // HOP-7: up to four shared images, already shrunk to JPEG by the app.
         const images = (Array.isArray(b.images) ? b.images : []).slice(0, NOTE_IMAGES)
           .filter((im: any) => typeof im?.data === "string" && im.data.length < 4_000_000);
         // Image addresses for Hopper to fetch and keep (hopper-mcp's save tool: Claude can see a page's pictures but not hand over their bytes).
         const imageUrls: string[] = (Array.isArray(b.image_urls) ? b.image_urls : [])
           .map((u: unknown) => String(u ?? "").trim()).filter((u: string) => /^https?:\/\//i.test(u)).slice(0, 4 - images.length);
-        if (!title && !text && !url && !why && !images.length && !imageUrls.length) return json({ error: "nothing to save" }, 400);
+        if (!title && !text && !url && !why && !list && !images.length && !imageUrls.length) return json({ error: "nothing to save" }, 400);
         const wantShot = Boolean(b.screenshot) && Boolean(url) && /^https?:\/\//i.test(url ?? "");
+        // A bare link already in Hopper isn't saved twice (10 Dec 2026): the existing note comes back with already: true.
+        // A capture carrying its own words, pictures, a screenshot or a transcript is new material and saves as usual,
+        // so two quotes from one article stay two notes. again: true saves a second copy anyway.
+        const bare = url && !text && !why && !images.length && !imageUrls.length && !wantShot && !b.transcript && !b.book_page && b.again !== true;
+        if (bare) {
+          const had = await savedAlready(url);
+          if (had) return json({ saved: { id: had.id, title: had.is_locked ? null : had.title, created_at: had.created_at }, already: true, filed: [] });
+        }
         // Only trusted server-side callers (hopper-mcp) may mark a note as saved by Claude; everything else is the app.
         const source = user.email === "service" && b.source === "assistant" ? "assistant" : "app";
         const lock = Boolean(b.lock);
@@ -2227,9 +2284,10 @@ Deno.serve(async (req: Request) => {
           : projectId ? await sql`select id, name from hopper.projects where id = ${projectId}::uuid` : [];
         if (chosen.length < new Set(projectNames).size || (projectId && !chosen.length)) return json({ error: "unknown project" }, 400);
         const [n] = await sql`
-          insert into hopper.notes (source, title, body, why_saved, is_locked, lock_source, lock_reason, format, capture_route, capture_device)
+          insert into hopper.notes (source, title, body, why_saved, is_locked, lock_source, lock_reason, format, capture_route, capture_device, list_items)
           values (${source}, ${title}, ${text}, ${why}, ${lock}, ${lock ? "user" : null}, ${lock ? "Locked at capture" : null},
-                  ${(images.length || imageUrls.length) && !url && !text ? "image" : null}, ${route}, ${device})
+                  ${list ? "list" : (images.length || imageUrls.length) && !url && !text ? "image" : null}, ${route}, ${device},
+                  ${list ? sql.json(list) : null}::jsonb)
           returning id, created_at`;
         // Keith's Book page switch: the medium is stated, so the tagger's guess never replaces it.
         if (b.book_page === true) await sql`update hopper.notes set medium = 'book-page', medium_inferred = false where id = ${n.id}`;
