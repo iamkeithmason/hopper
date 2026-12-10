@@ -404,12 +404,20 @@ function renderKinds() {
 }
 // Look back (HOP-19, Keith chose the tile before Books): today's round of old notes. The cover is a line from the first
 // note still waiting, set like a page; once the round is done it says so until tomorrow's.
+// The done mark (Keith, 10 Dec 2026: riso, overcut): a block of Hopper blue with the tick knocked out to the paper,
+// over a fluorescent pink plate printed a touch out of register. The plates are the mark's ::before and ::after.
+function risoTick() {
+  const NS = "http://www.w3.org/2000/svg", s = document.createElementNS(NS, "svg");
+  s.setAttribute("viewBox", "0 0 256 256"); s.setAttribute("aria-hidden", "true");
+  const u = document.createElementNS(NS, "use"); u.setAttribute("href", "/icons/ph/check-fat.svg#f"); s.append(u);
+  return el("span", { class: "riso-tick" }, s);
+}
 function lookBackBoard(t) {
   const done = !t.left;
   return el("button", { type: "button", class: `board kind look-tile${done ? " done" : ""}`, "data-kind": "look-back",
     onclick: () => { track("board", { kind: "look-back" }); openLookBack(); } },
     el("div", { class: "bcover lk-page", "aria-hidden": "true" },
-      done ? el("span", { class: "lk-done" }, "✓") : el("q", {}, t.line || "Ten notes from before")),
+      done ? risoTick() : el("q", {}, t.line || "Ten notes from before")),
     el("span", { class: "b-name" }, "Look back"),
     el("span", { class: "b-meta" }, done ? `Done today · ${t.kept} kept` : t.left < t.total ? `${t.left} of ${t.total} left today` : `${plural(t.total, "note")} from before`));
 }
@@ -3439,7 +3447,7 @@ function renderLookBack() {
     $("rv-actions").hidden = true; $("rv-count").textContent = "";
     $("rv-stage").replaceChildren(!c?.total
       ? el("div", { class: "rv-end" }, el("h3", {}, "Nothing to look back on yet"), el("p", { class: "muted" }, "Notes come back here a month after you save them."))
-      : el("div", { class: "rv-end" }, el("div", { class: "tick", "aria-hidden": "true" }, "✓"), el("h3", {}, "Done for today"),
+      : el("div", { class: "rv-end" }, risoTick(), el("h3", {}, "Done for today"),
         el("p", { class: "muted" }, [c.kept ? `${c.kept} kept` : null, c.forgot ? `${c.forgot} in the Bin` : null].filter(Boolean).join(", ") + ". A new round tomorrow."),
         el("button", { type: "button", class: "chip-btn", onclick: () => closeLookBack() }, "Back to Hopper")));
     return;

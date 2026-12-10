@@ -27,6 +27,7 @@
   /* Topic cards above the bar: the bar's inner gap, the row's padding, a card and its two lines of text. */
   --clear-bar-cards: calc(var(--clear-bar) + var(--space-8) + 2 * var(--space-6) + var(--size-tcard) + var(--space-4) + var(--lh-label) + var(--lh-caption) + var(--space-8));
   --size-tcard: 88px;
+  --size-tick: 88px; /* Look back's done mark on the Done screen */
   --size-tcard-drop: 64px; /* section cards while a note is dragged onto one, on a phone */
   /* Radius: small parts (thumbnails, tinted labels), controls and panels, cards, sheets. Anything pill-shaped or
      round takes --radius-full, so it stays a pill whatever its height. */
@@ -1206,9 +1207,21 @@ body.sorting-drag .toast { visibility: hidden; }
    pulled from a book. The round opens as a tall sheet, one note at a time; Keep sits bottom left by the thumb. */
 .bcover.lk-page { display: flex; align-items: center; justify-content: center; padding: var(--space-16); background: var(--cover-paper); color: var(--cover-ink); }
 .lk-page q { font-family: var(--font-display); font-style: italic; font-variation-settings: "opsz" 18; font-size: var(--fs-label); line-height: var(--lh-label); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; overflow-wrap: break-word; hyphens: auto; }
-.lk-page .lk-done { font-size: var(--fs-display); line-height: var(--lh-display); color: var(--cover-mid); }
+/* The done mark (Keith chose C, overcut): a block of Hopper blue with the tick knocked out to the cover paper, over a
+   fluorescent pink plate a touch out of register. It fills the tile's cover, and stands alone on the Done screen. */
+.riso-tick { position: relative; display: grid; place-items: center; width: 100%; height: 100%; }
+.riso-tick::before, .riso-tick::after { content: ""; position: absolute; inset: 14% 18% 18% 14%; }
+.riso-tick::before { background: var(--riso-fluorescent-pink); translate: var(--space-8) var(--space-6); }
+.riso-tick::after { background: var(--riso-blue); }
+.riso-tick svg { position: relative; z-index: 1; width: 34%; height: auto; aspect-ratio: 1; fill: var(--cover-paper); }
+.bcover.lk-page:has(.riso-tick) { padding: 0; }
+.rv-end .riso-tick { width: var(--size-tick); height: var(--size-tick); margin: 0 auto var(--space-16); }
+.rv-end .riso-tick::before, .rv-end .riso-tick::after { inset: 0 var(--space-6) var(--space-6) 0; }
+.rv-end .riso-tick svg { width: 56%; }
 @media (max-width: 699px) {
   .kgrid .bcover.lk-page { display: flex; padding: var(--space-8); }
+  .kgrid .bcover.lk-page:has(.riso-tick) { padding: 0; }
+  .kgrid .riso-tick::before { translate: var(--space-4) var(--space-4); }
   .kgrid .lk-page q { font-size: var(--fs-caption); line-height: var(--lh-caption); -webkit-line-clamp: 5; }
 }
 .sheet.review { display: flex; flex-direction: column; overflow: hidden; }
@@ -1242,7 +1255,6 @@ body.sorting-drag .toast { visibility: hidden; }
 .rv-actions #rv-open { padding: var(--space-10) var(--space-14); color: var(--mid); font-weight: 600; }
 .rv-actions .rv-forget { margin-left: auto; padding: var(--space-10) var(--space-16); color: var(--danger); font-weight: 600; border: 1px solid var(--line); border-radius: var(--radius-md); }
 .rv-end { text-align: center; padding: var(--space-40) var(--space-16); }
-.rv-end .tick { width: var(--space-40); height: var(--space-40); margin: 0 auto var(--space-12); border-radius: var(--radius-full); display: grid; place-items: center; background: var(--brand-ink); color: var(--card); font-size: var(--fs-title); line-height: var(--lh-title); }
 .rv-end h3 { margin: 0 0 var(--space-4); font-size: var(--fs-title); line-height: var(--lh-title); }
 .rv-end p { margin: 0 0 var(--space-16); }
 .rv-end .chip-btn { margin-left: 0; }

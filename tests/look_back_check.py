@@ -5,7 +5,7 @@ that it opens a sheet showing one note at a time with how far through the round 
 page with the book it is from and his why-saved line; that Keep (bottom left on a phone, by the left thumb) sends the
 note away and says when it comes back, with Undo putting it back in front; that Forget moves it to the Bin; that the
 arrow keys answer (left keeps, right forgets) and a swipe on a phone moves the card towards the button it means; that
-the round ends with "Done for today" and the tile then says so; and that the phone's navigation sheet lists Look back.
+the round ends with "Done for today" under a riso tick (overcut: Hopper blue with the tick knocked out, over a pink plate out of register) and the tile then shows it; and that the phone's navigation sheet lists Look back.
 Runs the real app against a fake API in headless Chrome.
 Run:  python3 tests/look_back_check.py      (LOOK_SHOTS=dir to save screenshots)
 """
@@ -145,9 +145,11 @@ def main():
         end = pg.inner_text("#rv-stage")
         check("Done for today" in end and "3 kept" in end and "1 in the Bin" in end, f"the round ends with what was done ({end!r})")
         check(pg.is_hidden("#rv-actions"), "no answer buttons once the round is done")
+        check(pg.locator(".rv-end .riso-tick svg").count() == 1, "the done screen shows the riso tick (overcut)")
         shot(pg, "desktop-done")
         pg.keyboard.press("Escape"); pg.wait_for_timeout(500)
         tile = pg.inner_text('.board[data-kind="look-back"]')
+        check(pg.locator('.board[data-kind="look-back"] .riso-tick').count() == 1, "the finished tile carries the riso tick")
         check(pg.is_hidden("#review-sheet") and "done today" in tile.lower(), f"closing returns to the boards, the tile says done ({tile!r})")
         check(not errors, f"no script errors on a computer ({errors[:2]})")
         pg.close()
