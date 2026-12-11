@@ -268,7 +268,38 @@ function headers(key: string, model: string) {
 
 type Ctx = { system: string; tool: any; lightSystem: string; lightTool: any; pageSystem: string; pageTool: any };
 
+// A picture over 5 MB (Claude's limit) is read from a smaller JPEG copy made by the Vercel app's /api/shrink, and the
+// size is looked up first so the original is never downloaded only to be refused (11 Dec 2026: one 5.8 MB picture
+// was fetched 66 times a day, about 380 MB of egress, because every sweep tried it again and it never got a read).
+const READ_SIDE = 1568;
 async function fetchImage(path: string, mime0?: string) {
+  const [o] = await sql`select (metadata->>'size')::bigint as size from storage.objects where bucket_id = ${IMAGE_BUCKET} and name = ${path}`;
+  if (o && Number(o.size) > 5_000_000) return (await readCopy(path)) ?? { error: "image over 5 MB" };
+  return await fetchOriginal(path, mime0);
+}
+
+// The smaller copy: JPEG, at most READ_SIDE px on its long side. Null if shrinking isn't set up or fails.
+async function readCopy(path: string) {
+  try {
+    const [cfg] = await sql`select (select value from hopper.settings where key = 'shot_url') as shot_url,
+      (select decrypted_secret from vault.decrypted_secrets where name = 'hopper_shot_token') as tok`;
+    if (!cfg?.shot_url || !cfg?.tok) return null;
+    const url = Deno.env.get("SUPABASE_URL"), srk = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    const sr = await fetch(`${url}/storage/v1/object/sign/${IMAGE_BUCKET}/${path}`, {
+      method: "POST", headers: { authorization: `Bearer ${srk}`, "content-type": "application/json" }, body: JSON.stringify({ expiresIn: 300 }) });
+    const signed = (await sr.json().catch(() => ({})))?.signedURL;
+    if (!sr.ok || !signed) return null;
+    const r = await fetch(String(cfg.shot_url).replace(/\/api\/shot$/, "/api/shrink"), {
+      method: "POST", signal: AbortSignal.timeout(45000),
+      headers: { "content-type": "application/json", "x-shot-token": cfg.tok },
+      body: JSON.stringify({ url: `${url}/storage/v1${signed}`, read: READ_SIDE }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.data) return null;
+    return { bytes: decodeBase64(j.data), mime: "image/jpeg", copy: true };
+  } catch (_) { return null; }
+}
+
+async function fetchOriginal(path: string, mime0?: string) {
   const url = Deno.env.get("SUPABASE_URL"), srk = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   const r = await fetch(`${url}/storage/v1/object/${IMAGE_BUCKET}/${path}`, { headers: { authorization: `Bearer ${srk}` } });
   if (!r.ok) return { error: `storage ${r.status}` };
@@ -334,7 +365,11 @@ async function readOne(a: any, model: string, key: string, ctx: Ctx) {
   const { bytes, mime } = img;
 
   let m;
-  try { m = await measure(bytes); } catch (e) { return { error: `decode: ${String(e).slice(0, 120)}` }; }
+  try { m = await measure(bytes); } catch (e) {
+    // The decoder here can't read every file (some GIFs): measure the shrunk copy instead, still sending the original.
+    m = await shrunkMeasure(a.storage_path);
+    if (!m) return { error: `decode: ${String(e).slice(0, 120)}` };
+  }
   if (!m.sampled) {
     const small = await shrunkMeasure(a.storage_path);
     if (small) m = { ...small, width: m.width || small.width, height: m.height || small.height };

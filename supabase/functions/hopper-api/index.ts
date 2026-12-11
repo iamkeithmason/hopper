@@ -103,12 +103,41 @@ async function owner(req: Request) {
   return u;
 }
 
+// Signed addresses are reused (11 Dec 2026, Storage egress): each is made for 7 days and handed out again until it has
+// under 2 days left, so a picture keeps one address and the browser and the CDN can cache it. Signing afresh on every
+// call (as before) gave each picture a new address each time, so every board loaded every original again.
+const SIGN_FOR_S = 7 * 24 * 3600;
 async function signed(paths: string[]) {
-  const clean = paths.filter(Boolean);
-  if (!clean.length) return {} as Record<string, string>;
-  const { data } = await storage.createSignedUrls(clean, 3600);
+  const clean = [...new Set(paths.filter(Boolean))];
   const out: Record<string, string> = {};
-  for (const d of data ?? []) if (d.signedUrl && d.path) out[d.path] = d.signedUrl;
+  if (!clean.length) return out;
+  const have = await sql`select path, url from hopper.signed_urls
+                         where path = any(${sql.array(clean)}::text[]) and expires_at > now() + interval '2 days'`;
+  for (const h of have as any[]) out[h.path] = h.url;
+  const need = clean.filter((p) => !out[p]);
+  if (!need.length) return out;
+  const { data } = await storage.createSignedUrls(need, SIGN_FOR_S);
+  const fresh = (data ?? []).filter((d: any) => d.signedUrl && d.path);
+  for (const d of fresh) out[d.path!] = d.signedUrl;
+  if (fresh.length) {
+    await sql`insert into hopper.signed_urls (path, url, expires_at)
+              select p, u, now() + make_interval(secs => ${SIGN_FOR_S - 60}) from unnest(${sql.array(fresh.map((d: any) => d.path))}::text[], ${sql.array(fresh.map((d: any) => d.signedUrl))}::text[]) as x(p, u)
+              on conflict (path) do update set url = excluded.url, expires_at = excluded.expires_at`.catch(() => null);
+  }
+  return out;
+}
+
+// Pictures in a grid (cards, project and board covers, topic cards) use their small WebP copy (hopper-thumb) where it
+// has been made, keyed by the original's path so callers don't change; the note view keeps the original.
+async function gridSigned(paths: string[]) {
+  const clean = [...new Set(paths.filter(Boolean))];
+  if (!clean.length) return {} as Record<string, string>;
+  const th = new Map((await sql`select distinct on (storage_path) storage_path, thumbnail_path from hopper.attachments
+                                where storage_path = any(${sql.array(clean)}::text[]) and thumbnail_path is not null` as any[])
+                     .map((r) => [r.storage_path, r.thumbnail_path]));
+  const urls = await signed(clean.map((p) => th.get(p) ?? p));
+  const out: Record<string, string> = {};
+  for (const p of clean) { const u = urls[th.get(p) ?? p]; if (u) out[p] = u; }
   return out;
 }
 
@@ -1066,7 +1095,8 @@ async function cards(rows: any[]) {
   const clips = new Map((covers.length ? await sql`select storage_path, video_path, video_loops from hopper.attachments
                           where storage_path = any(${sql.array(covers)}::text[]) and video_path is not null` : [])
                           .map((c: any) => [c.storage_path, c]));
-  const urls = await signed([...covers, ...[...clips.values()].map((c: any) => c.video_path)]);
+  const [pics, clipUrls] = await Promise.all([gridSigned(covers), signed([...clips.values()].map((c: any) => c.video_path))]);
+  const urls = { ...clipUrls, ...pics };
   const media = await mediaKinds(open);
   // HOP-36: the note's first line and summary, for a display title where the title is missing or a file name.
   // A checklist's card shows its first items, as Keep's does (HOP-97): the first few still to do, and how many more.
@@ -1675,7 +1705,7 @@ Deno.serve(async (req: Request) => {
         const smart = BOARDS.map((bd) => ({ bd, mine: pairs.filter((r: any) => r.board === bd.key) }))
           .filter((x) => x.mine.length >= MIN_BOARD);
         const smartPics = smart.flatMap((x) => x.mine.filter((r: any) => r.image_path || r.link_thumb).slice(0, 3));
-        const urls = await signed([...live, ...allPics, ...smartPics].map((r: any) => r.image_path));
+        const urls = await gridSigned([...live, ...allPics, ...smartPics].map((r: any) => r.image_path));
         const pic = (r: any) => (r.image_path ? urls[r.image_path] : r.link_thumb) ?? null;
         const metaOf = new Map(meta.map((m: any) => [m.id, m]));
         const cover = (id: string) => {
@@ -1809,7 +1839,7 @@ Deno.serve(async (req: Request) => {
                 and not n.is_locked and not n.archived and n.deleted_at is null
                 and (n.image_path is not null or n.link_thumb is not null)) x
             where rn <= 4`;
-          const urls = await signed(pics.map((r: any) => r.image_path));
+          const urls = await gridSigned(pics.map((r: any) => r.image_path));
           return json({ sections: true, topics: own.map((s: any) => ({
             name: s.name, section_id: s.id, notes: counts.find((c: any) => c.section_id === s.id)?.notes ?? 0,
             cover: pics.filter((r: any) => r.section_id === s.id).map((r: any) => (r.image_path ? urls[r.image_path] : r.link_thumb) ?? null).filter(Boolean),
@@ -1832,7 +1862,7 @@ Deno.serve(async (req: Request) => {
             where np.project_id = ${b.project_id} and np.confirmed and not n.is_locked and not n.archived and n.deleted_at is null
               and (n.image_path is not null or n.link_thumb is not null)) x
           where rn <= 4`;
-        const urls = await signed(pics.map((r: any) => r.image_path));
+        const urls = await gridSigned(pics.map((r: any) => r.image_path));
         return json({ sections: false, topics: rows.map((t: any) => ({ ...t, cover: pics.filter((r: any) => r.name === t.name)
           .map((r: any) => (r.image_path ? urls[r.image_path] : r.link_thumb) ?? null).filter(Boolean) })) });
       }
