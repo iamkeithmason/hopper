@@ -46,6 +46,9 @@
 -- 20261209210000_hopper_book_blurbs: works.blurb, hopper.blurbs_waiting(), book_sweep writes six blurbs a run after
 -- pages and lists, locking a note clears the blurbs of the books it mentions.
 -- 20261210162530_hopper_look_back (HOP-19): note_reviews, review_rounds, passage_source, review_pick.
+-- 20261211090000_hopper_thumbnails: hopper.signed_urls and hopper.thumb_failures (below), attachments.thumbnail_path
+-- filled by hopper-thumb, hopper.thumbs_waiting(), thumbs_orphaned(), thumb_sweep() with settings.auto_thumbs and
+-- thumb_width, the hopper-thumb-sweep cron job (even minutes), and the notes_forget_signed_on_lock trigger.
 --
 -- Extensions used (in schema extensions): vector, pg_net, pg_cron.
 -- Grants: every table and view here has access revoked from public, anon and authenticated.
@@ -226,6 +229,20 @@ create index look_vectors_hnsw on hopper.look_vectors using hnsw (embedding exte
 create table hopper.look_failures (
   attachment_id uuid primary key references hopper.attachments(id) on delete cascade,
   error text,
+  failed_at timestamptz not null default now()
+);
+
+-- Signed Storage addresses hopper-api hands out, reused until under 2 days from expiry (20261211090000).
+create table hopper.signed_urls (
+  path text primary key,
+  url text not null,
+  expires_at timestamptz not null
+);
+
+create table hopper.thumb_failures (
+  attachment_id uuid primary key references hopper.attachments(id) on delete cascade,
+  error text,
+  tries int not null default 1,
   failed_at timestamptz not null default now()
 );
 
@@ -444,6 +461,9 @@ create table hopper.review_rounds (
 -- function hopper.motion_waiting() returns setof uuid; function hopper.motion_sweep() returns bigint (off unless settings.auto_motion = 'on')
 -- Pictures waiting for a look vector, and the sweep (bodies in 20261208183000_hopper_look_vectors).
 -- function hopper.looks_waiting(p_limit int) returns table (attachment_id, note_id, storage_path); function hopper.look_sweep() returns bigint (off unless settings.auto_look = 'on')
+-- Pictures waiting for a grid thumbnail, thumbnails nothing points at, and the sweep (bodies in 20261211090000_hopper_thumbnails).
+-- function hopper.thumbs_waiting(p_limit int) returns table (attachment_id, storage_path, mime, bytes); function hopper.thumbs_orphaned(p_limit int) returns table (name);
+-- function hopper.thumb_sweep() returns bigint (off unless settings.auto_thumbs = 'on')
 
 -- HOP-61 and book pages: locking a note drops its video summaries and what hopper-book wrote, as it drops the note's own summary and embedding.
 create or replace function hopper.clear_ai_on_lock() returns trigger
