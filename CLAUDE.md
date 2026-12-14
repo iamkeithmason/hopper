@@ -1,6 +1,6 @@
 # Working on Hopper
 
-Read `README.md` for the layout. Project docs (decisions, build log, runbooks) live in the claude.ai Project "Hopper"; the feature backlog is in Notion (Hopper hub → Feature Backlog, ICE scored).
+Read `README.md` for the layout. Project docs (decisions, build log, runbooks) live in the claude.ai Project "Hopper"; the feature backlog is in Hord: table `hopper-backlog` in the Hopper area (hord-keith.vercel.app/c/hopper-backlog, rows HOP-n, ICE Score worked out from Impact, Confidence and Ease). Read and write it through the Hord connector (`query`, `fetch`, `create`, `update` with collection `hopper-backlog`); a row's longer notes go in its body. The Notion Feature Backlog is an old copy from before 14 Dec 2026: don't write to it.
 
 Every backlog ticket carries a **Hands-off** flag: *Runs unattended* (Claude can do it start to finish), *Needs a pop-up* (only a Supabase confirmation), or *Needs Keith* (design calls, phone testing, secrets). Set it when you create or rescope a ticket, and say which tickets are hands-off when Keith asks what to work on.
 
