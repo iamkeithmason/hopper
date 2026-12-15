@@ -1,7 +1,7 @@
 """Boards home (7 Dec 2026, Keith picked "A · Boards home"): Hopper opens on its projects as boards, after Pinterest's
 profile page, and a project shows its topics as cards.
 
-Checks that the app opens on the boards with All notes first, that each cover is the project's newest three pictures
+Checks that the app opens on every note (15 Dec 2026), that Projects opens the boards, that back returns to the notes, that each cover is the project's newest three pictures
 (note titles in the spare places, the project's icon on a halftone of its ink when it has neither), that a board opens its project with
 the name, description and topic cards (a card filters by its topic), that the ‹ Projects pill and the back button return to the
 boards, and on a phone that the grid runs bottom-up (All notes by the thumb, ＋ New project just above the bar) and the
@@ -38,6 +38,11 @@ window.fetch = async (url, o) => {
 };
 """
 
+
+
+def to_boards(pg):
+    """Hopper opens on every note (15 Dec 2026); the project boards are a tap on the Projects | Notes switch."""
+    pg.locator("#notes-head .home-switch button:has-text('Projects')").click(); pg.wait_for_timeout(500)
 
 def chrome():
     for p in ("/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/opt/pw-browsers/chromium",
@@ -79,11 +84,19 @@ def main():
         pg = b.new_page(viewport={"width": 1440, "height": 900})
         errors = []; pg.on("pageerror", lambda e: errors.append(str(e)))
         pg.goto(url); pg.wait_for_timeout(800)
-        check(pg.is_visible("#boards") and pg.is_hidden("#feed") and pg.is_hidden("#pills"), "Hopper opens on the boards, not the feed or the pill row")
+        # 15 Dec 2026 (Keith): Hopper leads with every note; the boards are a tap on Projects.
+        check(pg.is_hidden("#boards") and pg.is_visible("#feed") and pg.is_visible("#notes-head")
+              and pg.get_attribute("#notes-head .home-switch button:has-text('Notes')", "aria-pressed") == "true", "Hopper opens on every note, Notes pressed")
+        before = len(pg.evaluate(feeds))
+        to_boards(pg)
+        check(pg.is_visible("#boards") and pg.is_hidden("#feed") and pg.is_hidden("#pills"), "Projects shows the boards, not the feed or the pill row")
         check(pg.evaluate(names) == ["Lurûn", "Essays", "Pilgrimage", "Intruder"], f"the projects in the API's order; All notes is the switch's Notes, not a board (8 Dec 2026) ({pg.evaluate(names)})")
         cols = pg.evaluate("[getComputedStyle(document.querySelector('#boards-grid')).gridTemplateColumns.split(' ').length, getComputedStyle(document.documentElement).getPropertyValue('--cols').trim()]")
         check(str(cols[0]) == cols[1] == "4", f"the boards take the notes' columns (4 at 1440px) ({cols})")
-        check(not pg.evaluate(feeds), "no feed is loaded behind the boards")
+        check(before == 1 and len(pg.evaluate(feeds)) == before, "no feed is loaded behind the boards")
+        pg.go_back(); pg.wait_for_timeout(500)
+        check(pg.is_hidden("#boards") and pg.is_visible("#feed"), "back from the boards returns to every note")
+        to_boards(pg)
         lb = '.board[data-project="l"]'
         check(pg.locator(f"{lb} .bcover img").count() == 3, "a project with pictures shows its newest three")
         check(pg.locator('.board[data-project="e"] .bcover img').count() == 1 and pg.locator('.board[data-project="e"] .bcover .tt').count() == 0
@@ -127,7 +140,7 @@ def main():
         W, H = 412, 892
         ph = b.new_page(viewport={"width": W, "height": H}, has_touch=True, is_mobile=True)
         perr = []; ph.on("pageerror", lambda e: perr.append(str(e)))
-        ph.goto(url); ph.wait_for_timeout(800)
+        ph.goto(url); ph.wait_for_timeout(800); to_boards(ph)
         check(ph.is_visible("#boards") and ph.text_content("#lb-where") == "Projects", "phone: opens on the boards and the bar says Projects")
         boards = ph.eval_on_selector_all("#boards-grid .board", "(bs) => bs.map((b) => [b.dataset.project, b.getBoundingClientRect().x, b.getBoundingClientRect().bottom])")
         # 7 Dec 2026 (Keith): on a phone All notes is the Notes side of a Projects | Notes switch, not a board, and New

@@ -52,6 +52,11 @@ window.fetch = async (url, o) => {
 """
 
 
+
+def to_boards(pg):
+    """Hopper opens on every note (15 Dec 2026); the project boards are a tap on the Projects | Notes switch."""
+    pg.locator("#notes-head .home-switch button:has-text('Projects')").click(); pg.wait_for_timeout(500)
+
 def chrome():
     for p in ("/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/opt/pw-browsers/chromium",
               "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"):
@@ -89,7 +94,7 @@ def main():
         # ---- computer ----
         pg = b.new_page(viewport={"width": 1440, "height": 900})
         errors = []; pg.on("pageerror", lambda e: errors.append(str(e)))
-        pg.goto(url); pg.wait_for_timeout(900)
+        pg.goto(url); pg.wait_for_timeout(900); to_boards(pg)
         check(pg.is_visible("#hstat"), "the boards home shows Hopper's progress while work waits")
         text = pg.inner_text("#hstat")
         check("Hopper has read 475 of 1,003 pictures" in text and "about 4 days to go" in text,
@@ -127,14 +132,14 @@ def main():
         pg.route("**/app.js", lambda route: route.fulfill(status=200, content_type="text/javascript",
             body=js.replace("step(\"design\", \"Design read\", \"picture\", 475, 1003, 88)", "step(\"design\", \"Design read\", \"picture\", 1003, 1003, 0)")
                    .replace("step(\"words\", \"Words\", \"picture\", 879, 904, 0.7)", "step(\"words\", \"Words\", \"picture\", 904, 904, 0)")))
-        pg.goto(url); pg.wait_for_timeout(900)
+        pg.goto(url); pg.wait_for_timeout(900); to_boards(pg)
         check(pg.is_hidden("#hstat"), "the bar is gone when nothing waits")
         pg.close()
 
         # ---- phone ----
         ph = b.new_page(viewport={"width": 412, "height": 892}, has_touch=True, is_mobile=True)
         perr = []; ph.on("pageerror", lambda e: perr.append(str(e)))
-        ph.goto(url); ph.wait_for_timeout(900)
+        ph.goto(url); ph.wait_for_timeout(900); to_boards(ph)
         meta, st, bar = box(ph, "#boards-meta"), box(ph, "#hstat"), box(ph, "#lb-open")
         check(st and st["y"] >= meta["y"] + meta["height"] and st["y"] + st["height"] <= bar["y"] and st["width"] > 300,
               f"phone: the progress has its own line below the project count and above the bar ({st})")

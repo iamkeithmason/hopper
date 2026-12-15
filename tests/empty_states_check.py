@@ -46,6 +46,11 @@ window.fetch = async (url, o) => {
 """
 
 
+
+def to_boards(pg):
+    """Hopper opens on every note (15 Dec 2026); the project boards are a tap on the Projects | Notes switch."""
+    pg.locator("#notes-head .home-switch button:has-text('Projects')").click(); pg.wait_for_timeout(500)
+
 def chrome():
     for p in ("/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/opt/pw-browsers/chromium",
               "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"):
@@ -89,9 +94,10 @@ def main():
             pg = b.new_page(viewport=vp, device_scale_factor=2 if SHOTS else 1)
             errors = []
             pg.on("pageerror", lambda e: errors.append(str(e)))
-            pg.goto(url); pg.wait_for_timeout(800)
+            pg.goto(url); pg.wait_for_timeout(800); to_boards(pg)
 
             pg.click('.board[data-project="l"]'); pg.wait_for_timeout(800)
+            pg.click("#sort-head .seg button:has-text('Unsorted')"); pg.wait_for_timeout(800)  # a project opens on All (15 Dec 2026)
             m = pg.evaluate(MARK, "#sort-empty")
             check(pg.is_visible("#sort-empty") and m and m["ink"] == BLUE and m["plate"] == PINK and "check-fat" in m["icon"] and m["h"] == "All sorted",
                   f"{label}: All sorted wears the riso tick ({m})")
@@ -100,14 +106,14 @@ def main():
             pg.click("#sort-all"); pg.wait_for_timeout(600)
             check(pg.is_hidden("#sort-empty") and pg.is_hidden("#empty"), f"{label}: Show all notes leaves the done state")
 
-            pg.goto(url); pg.wait_for_timeout(800)
+            pg.goto(url); pg.wait_for_timeout(800); to_boards(pg)
             pg.click('.board[data-project="t"]'); pg.wait_for_timeout(800)
             m = pg.evaluate(MARK, "#empty")
             check(pg.is_visible("#empty") and m and m["ink"] == TEAL and "feather" in m["icon"] and m["h"] == "Nothing here yet"
                   and "Tellings" in pg.inner_text("#empty"), f"{label}: a project with no notes shows its own ink and icon ({m})")
             shot(pg, f"{label}-new-project")
 
-            pg.goto(url); pg.wait_for_timeout(800)
+            pg.goto(url); pg.wait_for_timeout(800); to_boards(pg)
             pg.click('.board[data-project="e"]'); pg.wait_for_timeout(800)
             pg.click("#sort-head .seg button:has-text('Suggested')"); pg.wait_for_timeout(800)
             m = pg.evaluate(MARK, "#empty")
@@ -116,7 +122,7 @@ def main():
             pg.click("#empty .chip-btn"); pg.wait_for_timeout(700)
             check(pg.is_hidden("#empty") and pg.locator("#feed .card").count() > 0, f"{label}: Back to the project shows its notes")
 
-            pg.goto(url); pg.wait_for_timeout(800)
+            pg.goto(url); pg.wait_for_timeout(800); to_boards(pg)
             pg.evaluate("document.getElementById('bin-btn').click()"); pg.wait_for_timeout(700)
             m = pg.evaluate(MARK, "#empty")
             check(m and "trash" in m["icon"] and m["h"] == "The Bin is empty" and "30 days" in pg.inner_text("#empty"),
@@ -130,7 +136,7 @@ def main():
             m = pg.evaluate(MARK, "#empty")
             check(m and "archive" in m["icon"] and m["h"] == "Nothing archived", f"{label}: Nothing archived ({m})")
 
-            pg.goto(url); pg.wait_for_timeout(800)
+            pg.goto(url); pg.wait_for_timeout(800); to_boards(pg)
             # The phone keeps search in its sheet, so type into the box directly.
             pg.evaluate("""() => { const q = document.getElementById('q'); q.value = 'gouache tram tickets'; q.dispatchEvent(new Event('input')); }""")
             pg.wait_for_timeout(1100)
@@ -139,7 +145,7 @@ def main():
                   f"{label}: a search with nothing close gets the small mark ({m})")
             shot(pg, f"{label}-search")
 
-            pg.goto(url); pg.wait_for_timeout(800)
+            pg.goto(url); pg.wait_for_timeout(800); to_boards(pg)
             pg.click(".look-tile"); pg.wait_for_timeout(700)
             m = pg.evaluate(MARK, ".rv-end")
             check(m and "hourglass" in m["icon"] and m["h"] == "Nothing to look back on yet", f"{label}: Look back with nothing old yet ({m})")

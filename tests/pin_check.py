@@ -28,6 +28,11 @@ window.fetch = async (url, o) => {
 """
 
 
+
+def to_boards(pg):
+    """Hopper opens on every note (15 Dec 2026); the project boards are a tap on the Projects | Notes switch."""
+    pg.locator("#notes-head .home-switch button:has-text('Projects')").click(); pg.wait_for_timeout(500)
+
 def chrome():
     for p in ("/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/opt/pw-browsers/chromium",
               "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"):
@@ -63,7 +68,7 @@ def main():
         b = p.chromium.launch(**({"executable_path": exe} if exe else {}))
         pg = b.new_page(viewport={"width": 1440, "height": 900})
         errors = []; pg.on("pageerror", lambda e: errors.append(str(e)))
-        pg.goto(url); pg.wait_for_timeout(800)
+        pg.goto(url); pg.wait_for_timeout(800); to_boards(pg)
         # Hopper opens on the project boards; the pill row belongs to a project's feed (every note has its own head row
         # since 8 Dec 2026), so open Beta first.
         pg.click(".board[data-project=b]"); pg.wait_for_timeout(400)
@@ -93,7 +98,7 @@ def main():
         # tap that ends it doesn't open the project.
         ph = b.new_page(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True)
         perrors = []; ph.on("pageerror", lambda e: perrors.append(str(e)))
-        ph.goto(url); ph.wait_for_timeout(800)
+        ph.goto(url); ph.wait_for_timeout(800); to_boards(ph)
         check(ph.is_hidden("#pills") and ph.is_visible("#lb-open"), "phone: the bottom bar replaces the top pills")
         ph.tap("#lb-open"); ph.wait_for_timeout(200)
         sel = "#ns-list .ns-row:has-text('Coracle')"

@@ -13,7 +13,7 @@ const sb = createClient(SUPABASE_URL, PUBLISHABLE_KEY, {
 
 const $ = (id) => document.getElementById(id);
 const state = { projects: [], project: null, topic: null, topics: [], q: "", archived: false, bin: false, binOffset: 0, oldest: null, loading: false, done: false, share: null, note: null, tagOptions: null,
-  stacked: (() => { try { return localStorage.getItem("hopper-stacked") === "1"; } catch { return false; } })(), stack: null, boards: null, all: null, kind: null, kinds: [] };
+  stacked: (() => { try { return localStorage.getItem("hopper-stacked") === "1"; } catch { return false; } })(), stack: null, boards: false, all: null, kind: null, kinds: [] };
 
 // ---------- helpers ----------
 function el(tag, attrs = {}, ...kids) {
@@ -193,8 +193,8 @@ function track(event, extra = {}) { api({ action: "event", event, device: device
 async function loadProjects() {
   const { projects, all = null, boards = [], books = null, look_back = null } = await api({ action: "projects" });
   state.projects = projects; state.all = all; state.kinds = boards; state.bookTile = books; state.lookBack = look_back;
-  // Boards home: Hopper opens on the project boards once there are projects to show.
-  if (state.boards === null) state.boards = projects.length > 0;
+  // Hopper opens on every note (15 Dec 2026, Keith: lean on Keep's ad hoc feel and on search); the project boards are
+  // one tap away on the Projects | Notes switch.
   renderPills();
   if (state.boards && !$("boards").hidden) renderBoards();
   loadStatus();
@@ -306,9 +306,14 @@ async function togglePin(p) {
   } catch (e) { toast(e.message); }
 }
 
+// Leaving a home (the boards, or every note) for a project or a board is a step the phone's back button undoes. The
+// entry remembers which home it came from, so ‹ Projects goes back to the boards only when that was the way in.
+function leaveHome(into = true) {
+  if (state.boards) { state.boards = false; history.pushState({ feed: true, from: "boards" }, "", location.pathname); }
+  else if (into && allNotes()) history.pushState({ feed: true, from: "notes" }, "", location.pathname);
+}
 async function pickProject(id) {
-  // From the boards, a project (or All notes) is a step the phone's back button undoes.
-  if (state.boards) { state.boards = false; history.pushState({ feed: true }, "", location.pathname); }
+  leaveHome(!!id);
   state.project = id; state.kind = null; state.topic = null; state.q = ""; $("q").value = ""; state.sortView = startView(id); state.unsorted = null;
   renderPills();
   const sub = $("subpills");
@@ -441,7 +446,7 @@ function booksBoard(t) {
     el("span", { class: "b-meta" }, plural(t.count, "book")));
 }
 function pickKind(key) {
-  if (state.boards) { state.boards = false; history.pushState({ feed: true }, "", location.pathname); }
+  leaveHome();
   state.kind = key; state.project = null; state.topic = null; state.topics = []; state.q = ""; $("q").value = "";
   renderPills(); $("subpills").hidden = true;
   renderKindHead();
@@ -479,18 +484,21 @@ function renderHomeSwitch(boards = !!state.boards) {
   for (const h of document.querySelectorAll(".home-switch")) h.replaceChildren(seg(boards ? "projects" : notes ? "notes" : null));
 }
 function goBoards(push = true) {
-  if (!state.boards && push && history.state?.feed) { history.back(); return; } // the way in was a board: go back to it
+  if (!state.boards && push && history.state?.from === "boards") { history.back(); return; } // the way in was a board: go back to it
+  // Notes is the root now, so the boards are a step back undoes.
+  if (push && !state.boards && !history.state?.boards) history.pushState({ boards: true }, "", "/");
   state.boards = true; state.project = null; state.kind = null; state.topic = null; state.topics = []; state.q = ""; $("q").value = "";
   setView(null); renderPills(); resetFeed();
 }
 $("boards-new").addEventListener("click", openNewProject);
-// The wordmark is the way home: the boards, from anywhere (a note, a project, a search, Archived or the Bin).
+// The wordmark is the way home: every note, from anywhere (a note, a project, the boards, a search, Archived or the Bin).
 for (const a of document.querySelectorAll(".wm-home")) a.addEventListener("click", async (e) => {
   e.preventDefault();
   if (state.note) { await closeDetail(); }
-  // this history entry is the boards now, so back from a board or Notes opened next returns here
+  // this history entry is the home now, so back from anything opened next returns here
   history.replaceState({}, "", "/");
-  goBoards(false);
+  state.boards = false; setView(null);
+  pickProject(null);
 });
 
 // Delete a project (7 Dec 2026). Its notes stay in Hopper unless Keith ticks the Bin for those in no other project.
@@ -679,8 +687,9 @@ const sorting = () => inProjectFeed() && state.sortView === "unsorted";
 const projectById = (id) => state.projects.find((p) => p.id === id);
 const inProjectHome = () => !!(state.project && !state.topic && !state.archived && !state.bin && !state.q && !state.kind && !state.stack && !state.boards);
 const suggesting = () => inProjectHome() && state.sortView === "suggested";
-// A project with nothing filed yet but suggestions waiting opens on them.
-const startView = (id) => { const p = projectById(id); return p && !p.notes && p.suggested ? "suggested" : "unsorted"; };
+// A project with nothing filed yet but suggestions waiting opens on them. Otherwise a project opens on all its notes,
+// sorted into sections or not (15 Dec 2026, Keith); the Unsorted inbox is one tap away.
+const startView = (id) => { const p = projectById(id); return p && !p.notes && p.suggested ? "suggested" : "all"; };
 function renderSortHead() {
   const h = $("sort-head"), ph = $("project-head"), p = projectById(state.project);
   const sug = p?.suggested || 0;
@@ -693,8 +702,8 @@ function renderSortHead() {
   const seg = (v, label) => el("button", { type: "button", class: state.sortView === v ? "on" : "", "aria-pressed": String(state.sortView === v),
     onclick: () => { if (state.sortView === v) return; state.sortView = v; resetFeed(); } }, label);
   const segs = state.sectioned
-    ? [seg("unsorted", n ? `Unsorted · ${n.toLocaleString("en-GB")}` : "Unsorted"), seg("all", "All")]
-    : [seg("unsorted", `In project · ${(p?.notes || 0).toLocaleString("en-GB")}`)];
+    ? [seg("all", p?.notes ? `All · ${p.notes.toLocaleString("en-GB")}` : "All"), seg("unsorted", n ? `Unsorted · ${n.toLocaleString("en-GB")}` : "Unsorted")]
+    : [seg("all", `In project · ${(p?.notes || 0).toLocaleString("en-GB")}`)];
   if (sug || state.sortView === "suggested") segs.push(seg("suggested", sug ? `Suggested · ${sug.toLocaleString("en-GB")}` : "Suggested"));
   const hint = suggesting() ? (sug ? (flipped() ? "Hopper thinks these belong here. Tap Add to file one." : "Hopper thinks these belong here. Nothing is filed until you add it.") : null)
     : sorting() && n ? (flipped() ? "Tap a guess, or hold a note and drag it to a section" : "Click a guess, or drag a note to a section") : null;
@@ -954,7 +963,7 @@ function openStack(s) {
 }
 function setStacked(on) {
   // Switching the view from the boards opens All notes in that view.
-  if (state.boards) { state.boards = false; history.pushState({ feed: true }, "", location.pathname); }
+  leaveHome(false);
   state.stacked = on;
   try { localStorage.setItem("hopper-stacked", on ? "1" : "0"); } catch { /* private mode: this visit only */ }
   renderPills(); resetFeed();
@@ -1192,7 +1201,7 @@ function feedEmpty(inbox, sug) {
   const back = ["Back to notes", () => $("view-exit").click()];
   if (state.archived) return emptyState({ icon: "archive", title: "Nothing archived", text: "Archived notes rest here, out of the feed.", action: back });
   if (sug) return emptyState({ title: "No suggestions waiting", text: "Hopper suggests notes for this project as you save them.",
-    action: ["Back to the project", () => { state.sortView = "unsorted"; resetFeed(); }] });
+    action: ["Back to the project", () => { state.sortView = "all"; resetFeed(); }] });
   const p = projectById(state.project);
   if (inProjectHome() && !inbox && p && !p.notes) return emptyState({ icon: iconOf(p), ink: inkOf(p), title: "Nothing here yet",
     text: `Save into ${p.name} with +, or ask Claude to file notes here.` });
@@ -3057,7 +3066,8 @@ function binBanner(n) {
 function route() {
   const m = location.pathname.match(/^\/n\/([0-9a-f-]{36})$/);
   if (m) openNote(m[1], false); else if (!$("detail").hidden) closeDetail();
-  else if (booted && state.projects.length && !state.boards && !history.state?.feed && !history.state?.note) { goBoards(false); return; }
+  else if (booted && history.state?.boards) { if (!state.boards) goBoards(false); return; }
+  else if (booted && !history.state?.feed && !history.state?.note && (state.boards || !allNotes())) { state.boards = false; pickProject(null); return; }
   if (state.boards) { if ($("boards").hidden) resetFeed(); return; }
   if (!hasCards($("feed"))) resetFeed();
 }

@@ -44,6 +44,11 @@ window.fetch = async (url, o) => {
 NAMED = "() => [...document.querySelectorAll('*')].filter((e) => e.style.viewTransitionName).length"
 
 
+
+def to_boards(pg):
+    """Hopper opens on every note (15 Dec 2026); the project boards are a tap on the Projects | Notes switch."""
+    pg.locator("#notes-head .home-switch button:has-text('Projects')").click(); pg.wait_for_timeout(500)
+
 def main():
     tmp = tempfile.mkdtemp()
     shutil.copytree(os.path.join(ROOT, "app"), tmp, dirs_exist_ok=True)

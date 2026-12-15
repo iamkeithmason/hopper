@@ -35,6 +35,11 @@ MAKE = """async (w) => { const c = document.createElement('canvas'); c.width = w
   const dt = new DataTransfer(); dt.items.add(new File([blob], 'shot.png', { type: 'image/png' })); return dt; }"""
 
 
+
+def to_boards(pg):
+    """Hopper opens on every note (15 Dec 2026); the project boards are a tap on the Projects | Notes switch."""
+    pg.locator("#notes-head .home-switch button:has-text('Projects')").click(); pg.wait_for_timeout(500)
+
 def png(w, h):
     raw = b"".join(b"\x00" + b"\x22\x44\x88" * w for _ in range(h))
     chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
@@ -77,7 +82,7 @@ def main():
             pg = b.new_page(viewport={"width": w, "height": h})
             errors = []
             pg.on("pageerror", lambda e: errors.append(str(e)))
-            pg.goto(url); pg.wait_for_timeout(800)
+            pg.goto(url); pg.wait_for_timeout(800); to_boards(pg)
             pg.click("#new-btn:visible, #lb-new:visible"); pg.wait_for_timeout(200)
             if pg.is_visible("#nw-note"): pg.click("#nw-note"); pg.wait_for_timeout(200)  # phone: + asks note or project
             if pg.is_visible("#nm-note"): pg.click("#nm-note"); pg.wait_for_timeout(200)  # computer: so does its +

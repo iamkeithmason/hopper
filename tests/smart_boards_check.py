@@ -54,6 +54,11 @@ window.fetch = async (url, o) => {
 """
 
 
+
+def to_boards(pg):
+    """Hopper opens on every note (15 Dec 2026); the project boards are a tap on the Projects | Notes switch."""
+    pg.locator("#notes-head .home-switch button:has-text('Projects')").click(); pg.wait_for_timeout(500)
+
 def chrome():
     for p in ("/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/opt/pw-browsers/chromium",
               "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"):
@@ -93,7 +98,7 @@ def main():
         # ---- computer ----
         pg = b.new_page(viewport={"width": 1440, "height": 900}, device_scale_factor=2 if SHOTS else 1)
         errors = []; pg.on("pageerror", lambda e: errors.append(str(e)))
-        pg.goto(url); pg.wait_for_timeout(800)
+        pg.goto(url); pg.wait_for_timeout(800); to_boards(pg)
         check(pg.is_visible("#kinds") and pg.evaluate(knames)[:2] == ["App screens", "Illustration"], f"smart boards show after the projects ({pg.evaluate(knames)})")
         kb, pb = pg.locator("#kinds").bounding_box(), pg.locator("#boards-grid").bounding_box()
         check(kb["y"] > pb["y"] + pb["height"] - 1, "on a computer they come after the project boards")
@@ -131,7 +136,7 @@ def main():
         W, H = 412, 892
         ph = b.new_page(viewport={"width": W, "height": H}, has_touch=True, is_mobile=True, device_scale_factor=2 if SHOTS else 1)
         perr = []; ph.on("pageerror", lambda e: perr.append(str(e)))
-        ph.goto(url); ph.wait_for_timeout(800)
+        ph.goto(url); ph.wait_for_timeout(800); to_boards(ph)
         kb, pb, bar = ph.locator("#kinds").bounding_box(), ph.locator("#boards-grid").bounding_box(), ph.locator("#lb-open").bounding_box()
         check(kb["y"] >= pb["y"] + pb["height"] - 1 and kb["y"] + kb["height"] <= bar["y"], "phone: smart boards are a shelf between the projects and the bar")
         tiles = ph.eval_on_selector_all("#kinds-grid .board", "(bs) => bs.map((b) => Math.round(b.getBoundingClientRect().top))")

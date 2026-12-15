@@ -3,7 +3,7 @@
 Checks that a project's ⋯ button (on a computer) and its "Delete …" row in the phone's navigation sheet open the delete
 sheet, which says the notes stay in Hopper and offers, unticked, to move notes in no other project to the Bin; that
 Delete sends delete_project (with bin_notes only when ticked) and returns to the boards; and that the wordmark goes to
-the boards from a project and from an open note. Runs the real app against a fake API in headless Chrome.
+every note (15 Dec 2026; the boards until then) from a project and from an open note. Runs the real app against a fake API in headless Chrome.
 Run:  python3 tests/project_delete_check.py      (DELETE_SHOTS=dir to save screenshots)
 """
 import functools, http.server, os, re, shutil, sys, tempfile, threading
@@ -53,6 +53,11 @@ window.fetch = async (url, o) => {
 """
 
 
+
+def to_boards(pg):
+    """Hopper opens on every note (15 Dec 2026); the project boards are a tap on the Projects | Notes switch."""
+    pg.locator("#notes-head .home-switch button:has-text('Projects')").click(); pg.wait_for_timeout(500)
+
 def chrome():
     for p in ("/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/opt/pw-browsers/chromium",
               "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"):
@@ -93,7 +98,7 @@ def main():
         pg = b.new_page(viewport={"width": 1440, "height": 900})
         errors = []; pg.on("pageerror", lambda e: errors.append(str(e)))
         calls = lambda a: pg.evaluate(f"() => CALLS.filter((c) => c.action === '{a}')")
-        pg.goto(url); pg.wait_for_timeout(800)
+        pg.goto(url); pg.wait_for_timeout(800); to_boards(pg)
         pg.click('.board[data-project="i"]'); pg.wait_for_timeout(600)
         pg.click("#ph-more"); pg.wait_for_timeout(500)
         check(pg.is_visible("#project-sheet") and pg.inner_text("#pd-head") == "Delete Intruder?", "the project's ⋯ opens the delete sheet")
@@ -111,16 +116,18 @@ def main():
         check(last.get("bin_notes") is True, "ticking the Bin sends bin_notes")
         pg.click('.board[data-project="l"]'); pg.wait_for_timeout(600)
         pg.click("#top .wm-home"); pg.wait_for_timeout(500)
-        check(pg.is_visible("#boards") and pg.is_hidden("#project-head"), "the wordmark goes to the boards from a project")
+        check(pg.is_hidden("#boards") and pg.is_visible("#notes-head") and pg.is_hidden("#project-head"), "the wordmark goes to every note from a project (15 Dec 2026)")
+        to_boards(pg); pg.click("#top .wm-home"); pg.wait_for_timeout(500)
+        check(pg.is_hidden("#boards") and pg.is_visible("#notes-head"), "the wordmark goes to every note from the boards")
         pg.fill("#q", "dragons"); pg.press("#q", "Enter"); pg.wait_for_timeout(600)
         pg.click("#top .wm-home"); pg.wait_for_timeout(600)
-        check(pg.is_visible("#boards") and pg.input_value("#q") == "", "the wordmark goes to the boards from a search, and clears it")
+        check(pg.is_hidden("#boards") and pg.is_visible("#notes-head") and pg.input_value("#q") == "", "the wordmark goes to every note from a search, and clears it")
         check(not errors, f"no script errors on a computer ({errors[:2]})")
 
         # ---- phone ----
         ph = b.new_page(viewport={"width": 412, "height": 892}, has_touch=True, is_mobile=True)
         perr = []; ph.on("pageerror", lambda e: perr.append(str(e)))
-        ph.goto(url); ph.wait_for_timeout(800)
+        ph.goto(url); ph.wait_for_timeout(800); to_boards(ph)
         ph.tap('.board[data-project="e"]'); ph.wait_for_timeout(700)
         ph.tap("#lb-open"); ph.wait_for_timeout(500)
         row = ph.locator("#ns-list .ns-row:has-text('Delete Essays')")
@@ -131,7 +138,7 @@ def main():
         ph.tap("#project-sheet [data-close]:has-text('Cancel')"); ph.wait_for_timeout(400)
         ph.evaluate("window.scrollTo(0, 0)"); ph.wait_for_timeout(300)
         ph.tap(".wm-phone"); ph.wait_for_timeout(600)
-        check(ph.is_visible("#boards"), "phone: the wordmark goes to the boards")
+        check(ph.is_hidden("#boards") and ph.is_visible("#notes-head"), "phone: the wordmark goes to every note")
         check(not perr, f"phone: no script errors ({perr[:2]})")
         b.close()
     srv.shutdown()

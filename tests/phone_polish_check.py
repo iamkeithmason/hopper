@@ -70,6 +70,11 @@ window.fetch = async (url, o) => {
 WIDE = "document.scrollingElement.scrollWidth - document.documentElement.clientWidth"
 
 
+
+def to_boards(pg):
+    """Hopper opens on every note (15 Dec 2026); the project boards are a tap on the Projects | Notes switch."""
+    pg.locator("#notes-head .home-switch button:has-text('Projects')").click(); pg.wait_for_timeout(500)
+
 def main():
     tmp = tempfile.mkdtemp()
     shutil.copytree(os.path.join(ROOT, "app"), tmp, dirs_exist_ok=True)
@@ -115,7 +120,7 @@ def main():
         for w in (360, 390, 412):
             ctx = b.new_context(viewport={"width": w, "height": 860}, has_touch=True, is_mobile=True, color_scheme="dark" if w == 412 else "light")
             pg = ctx.new_page(); errors = []; pg.on("pageerror", lambda e: errors.append(str(e)))
-            pg.goto(url); pg.wait_for_timeout(1200)
+            pg.goto(url); pg.wait_for_timeout(1200); to_boards(pg)
             check(pg.is_visible("#boards") and pg.evaluate(WIDE) <= 0, f"{w}px: the boards home doesn't scroll sideways ({pg.evaluate(WIDE)}px over)")
             wm = pg.eval_on_selector("#wm-phone", "(e) => ({ pos: getComputedStyle(e).position, top: e.querySelector('svg').getBoundingClientRect().top })")
             check(wm["pos"] == "fixed" and 0 <= wm["top"] <= 24, f"{w}px: the wordmark is pinned to the top of the boards home ({wm})")
@@ -143,8 +148,8 @@ def main():
                 check(not pg.eval_on_selector("#wm-phone", "(e) => e.classList.contains('hide')"), "it comes back heading down towards the newest")
                 check(pg.get_attribute("#notes-head .home-switch button:has-text('Notes')", "aria-pressed") == "true"
                       and "newest first" in pg.text_content("#notes-meta"), "every note: the switch shows Notes, newest first")
-                pg.tap("#wm-phone"); pg.wait_for_timeout(600)
-                check(pg.is_visible("#boards"), "the pinned wordmark still goes home")
+                to_boards(pg); pg.tap("#wm-phone"); pg.wait_for_timeout(600)
+                check(pg.is_hidden("#boards") and pg.is_visible("#notes-head"), "the pinned wordmark still goes home (every note, 15 Dec 2026)")
                 # the band behind the wordmark is solid to below it, so a board's text scrolled under it can't show through
                 solid = pg.evaluate("""(() => { const a = document.querySelector('#wm-phone'), w = a.querySelector('svg').getBoundingClientRect(),
                   r = a.getBoundingClientRect(); return { solidTo: r.bottom - 16, wordmarkBottom: w.bottom }; })()""")
@@ -154,7 +159,7 @@ def main():
                 shot(pg, "new-sheet")
                 pg.tap("#new-sheet", position={"x": 200, "y": 100}); pg.wait_for_timeout(400)
                 check(pg.is_hidden("#new-sheet"), "a tap outside the + sheet closes it")
-                pg.tap("#boards .home-switch button:has-text('Notes')"); pg.wait_for_timeout(1200)
+                to_boards(pg); pg.tap("#boards .home-switch button:has-text('Notes')"); pg.wait_for_timeout(1200)
                 shot(pg, "notes")
                 pg.tap("#notes-head .home-switch button:has-text('Projects')"); pg.wait_for_timeout(800)
                 check(pg.is_visible("#boards"), "Projects on the switch goes back to the boards")
@@ -163,7 +168,7 @@ def main():
 
         ctx = b.new_context(viewport={"width": 390, "height": 860}, has_touch=True, is_mobile=True)
         pg = ctx.new_page(); errors = []; pg.on("pageerror", lambda e: errors.append(str(e)))
-        pg.goto(url); pg.wait_for_timeout(1000)
+        pg.goto(url); pg.wait_for_timeout(1000); to_boards(pg)
         pg.tap("#boards .home-switch button:has-text('Notes')"); pg.wait_for_timeout(1500)
         TOP = "(s) => Math.round(document.querySelector(s).getBoundingClientRect().top)"
 
