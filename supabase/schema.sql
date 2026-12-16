@@ -53,6 +53,8 @@
 -- thumb_width, the hopper-thumb-sweep cron job (even minutes), and the notes_forget_signed_on_lock trigger.
 -- 20261216161546_hopper_reading_from_pages (HOP-86): works.status_by, hopper.reading_from_pages() and the
 -- note_works_reading_from_pages trigger (pages saved in the last 60 days mark their book Reading), backfill.
+-- 20261216163000_hopper_artifacts (HOP-80): hopper.artifacts and hopper.artifact_notes (below), written by hopper-mcp's
+-- attach_artifact.
 --
 -- Extensions used (in schema extensions): vector, pg_net, pg_cron.
 -- Grants: every table and view here has access revoked from public, anon and authenticated.
@@ -449,6 +451,27 @@ create table hopper.review_rounds (
 );
 -- function hopper.passage_source(p_note uuid) returns text (the work a passage is from, else the note itself)
 -- function hopper.review_pick(p_n integer default 10, p_min_age interval default '30 days') returns setof uuid
+
+-- Work Claude made from Hopper (HOP-80, 16 Dec 2026): a link back to the notes and project it came from.
+create table hopper.artifacts (
+  id uuid not null default gen_random_uuid() primary key,
+  url text not null unique,                  -- http or https
+  kind text not null,                        -- wireframe, mockup, prototype, brief, design-md, doc, deck, other
+  title text not null,                       -- up to 120 characters
+  about text,                                -- one line, up to 400 characters
+  project_id uuid references hopper.projects(id) on delete set null,
+  made_by text not null default 'claude',
+  embedding extensions.vector(384),          -- gte-small of title and about
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table hopper.artifact_notes (
+  artifact_id uuid not null references hopper.artifacts(id) on delete cascade,
+  note_id uuid not null references hopper.notes(id) on delete cascade,
+  added_at timestamptz not null default now(),
+  primary key (artifact_id, note_id)
+);
 
 -- Functions
 
