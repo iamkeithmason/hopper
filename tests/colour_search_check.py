@@ -122,7 +122,7 @@ def app():
         pg = ctx.new_page(); errors = []; pg.on("pageerror", lambda e: errors.append(str(e)))
         pg.goto(url); pg.wait_for_timeout(800)
 
-        pg.fill("#q", "navy"); pg.press("#q", "Enter"); pg.wait_for_timeout(700)
+        pg.fill("#q", "navy"); pg.wait_for_timeout(1100)  # typing searches as you go; Enter would make a chip (HOP-92)
         st = pg.inner_text("#status")
         dot = pg.locator("#status .colour-dot")
         check(dot.count() == 1 and "28, 42, 74" in pg.evaluate("getComputedStyle(document.querySelector('#status .colour-dot')).backgroundColor"),
@@ -130,9 +130,9 @@ def app():
         check("48 notes with navy in their pictures, most navy first" in st, f"and says how many notes carry it ({st})")
         check("null" not in st and "undefined" not in st, "no null or undefined in the status line")
         shot(pg, "search")
-        pg.fill("#q", "teal"); pg.press("#q", "Enter"); pg.wait_for_timeout(700)
+        pg.fill("#q", "teal"); pg.wait_for_timeout(1100)  # typing searches as you go; Enter would make a chip (HOP-92)
         check("No pictures in teal" in pg.inner_text("#status"), "a colour nothing carries says so")
-        pg.fill("#q", "rainy cottages"); pg.press("#q", "Enter"); pg.wait_for_timeout(600)
+        pg.fill("#q", "rainy cottages"); pg.wait_for_timeout(1100)  # typing searches as you go; Enter would make a chip (HOP-92)
         check(pg.inner_text("#status").startswith("Closest matches") and pg.locator("#status .colour-dot").count() == 0, "an ordinary search reads as before")
 
         # A picture's swatch in the desktop gallery: copy, then find the colour.

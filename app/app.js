@@ -12,7 +12,7 @@ const sb = createClient(SUPABASE_URL, PUBLISHABLE_KEY, {
 });
 
 const $ = (id) => document.getElementById(id);
-const state = { projects: [], project: null, topic: null, topics: [], q: "", archived: false, bin: false, binOffset: 0, oldest: null, loading: false, done: false, share: null, note: null, tagOptions: null,
+const state = { projects: [], project: null, topic: null, topics: [], q: "", chips: [], typed: "", narrow: [], archived: false, bin: false, binOffset: 0, oldest: null, loading: false, done: false, share: null, note: null, tagOptions: null,
   stacked: (() => { try { return localStorage.getItem("hopper-stacked") === "1"; } catch { return false; } })(), stack: null, boards: false, all: null, kind: null, kinds: [] };
 
 // ---------- helpers ----------
@@ -314,7 +314,7 @@ function leaveHome(into = true) {
 }
 async function pickProject(id) {
   leaveHome(!!id);
-  state.project = id; state.kind = null; state.topic = null; state.q = ""; $("q").value = ""; state.sortView = startView(id); state.unsorted = null;
+  state.project = id; state.kind = null; state.topic = null; clearSearch(); state.sortView = startView(id); state.unsorted = null;
   renderPills();
   const sub = $("subpills");
   state.topics = []; state.sectioned = false;
@@ -447,7 +447,7 @@ function booksBoard(t) {
 }
 function pickKind(key) {
   leaveHome();
-  state.kind = key; state.project = null; state.topic = null; state.topics = []; state.q = ""; $("q").value = "";
+  state.kind = key; state.project = null; state.topic = null; state.topics = []; clearSearch();
   renderPills(); $("subpills").hidden = true;
   renderKindHead();
   resetFeed();
@@ -487,7 +487,7 @@ function goBoards(push = true) {
   if (!state.boards && push && history.state?.from === "boards") { history.back(); return; } // the way in was a board: go back to it
   // Notes is the root now, so the boards are a step back undoes.
   if (push && !state.boards && !history.state?.boards) history.pushState({ boards: true }, "", "/");
-  state.boards = true; state.project = null; state.kind = null; state.topic = null; state.topics = []; state.q = ""; $("q").value = "";
+  state.boards = true; state.project = null; state.kind = null; state.topic = null; state.topics = []; clearSearch();
   setView(null); renderPills(); resetFeed();
 }
 $("boards-new").addEventListener("click", openNewProject);
@@ -926,7 +926,7 @@ function setView(view) {
   showBoards(!!state.boards && !view);
 }
 function setArchived(on) { setView(on ? "archived" : null); }
-function openView(view) { $("menu").hidden = true; state.project = null; state.kind = null; state.topic = null; state.q = ""; $("q").value = ""; setView(view); resetFeed(); }
+function openView(view) { $("menu").hidden = true; state.project = null; state.kind = null; state.topic = null; clearSearch(); setView(view); resetFeed(); }
 $("books-btn").addEventListener("click", () => openView("books"));
 $("archived-btn").addEventListener("click", () => openView("archived"));
 $("bin-btn").addEventListener("click", () => openView("bin"));
@@ -958,7 +958,7 @@ function stackCard(s) {
     coverFor(s), el("p", { class: "stack-meta" }, stackMeta(s)));
 }
 function openStack(s) {
-  state.stack = s; state.q = ""; $("q").value = "";
+  state.stack = s; clearSearch();
   setView("stack"); resetFeed();
 }
 function setStacked(on) {
@@ -1236,15 +1236,24 @@ async function loadMore() {
       const { notes } = await api({ action: "stack", key: state.stack.key });
       if (await placeSized($("feed"), notes.map(card), gen)) state.done = true;
     } else if (state.q) {
-      const { notes, board = null, colour = null } = await api({ action: "search", q: state.q, device: device() });
+      // Step-by-step search (HOP-92): the chips so far, and what's still being typed.
+      const { notes, board = null, colour = null, chips = null, narrow = [], total = notes?.length ?? 0 } = await api({ action: "search", q: state.typed, chips: state.chips, device: device() });
+      if ($("feed").gen === gen && chips) { state.chips = chips; state.narrow = narrow; syncQ(); }
       if (await placeSized($("feed"), notes.map(card), gen)) {
         // A search that names a smart board ("app screenshots") brings the whole board first, and says so.
         const open = board && state.kinds.some((k) => k.key === board.key)
           ? el("button", { type: "button", class: "linkish", onclick: () => pickKind(board.key) }, `Open ${board.name}`) : null;
         // A search that names a colour ("navy", "teal and orange posters") brings the pictures in it first (10 Dec 2026).
         const dots = colour ? colour.swatches.map((hex) => el("span", { class: "colour-dot", style: `background:${hex}`, "aria-hidden": "true" })) : [];
-        if (!notes.length) showEmpty(emptyState({ icon: "magnifying-glass", small: true, title: `Nothing close to “${state.q}”`, text: "Search goes by meaning: try fewer or plainer words." }));
-        $("status").replaceChildren(...[...(notes.length ? dots : []), !notes.length ? null
+        // One kind or colour chip reads as the board or the colour; more steps read as the steps.
+        const one = state.chips.length === 1 && (state.chips[0].t === "kind" || state.chips[0].t === "colour") ? state.chips[0].t : null;
+        const stepped = state.chips.length > 0 && !one;
+        if (!notes.length) showEmpty(emptyState({ icon: "magnifying-glass", small: true, title: `Nothing close to “${state.q}”`,
+          text: stepped ? "Take a step away: tap × on a chip to widen the search." : "Search goes by meaning: try fewer or plainer words." }));
+        $("status").replaceChildren(...[...(notes.length && !stepped ? dots : []), !notes.length ? null
+          : stepped ? `${plural(total, "note")} for ${chipWords()}`
+          : one === "kind" && board ? `${plural(total, "note")} in ${board.name}. `
+          : one === "colour" && colour ? `${plural(colour.notes, "note")} with ${colour.name} in their pictures, most ${colour.name} first.`
           : colour ? colourStatus(colour)
           : board && !board.narrowed ? `All ${plural(board.notes, "note")} in ${board.name} first, then other close matches. `
           : board ? `Closest matches for “${state.q}”, ${board.name} first among equals. ` : `Closest matches for “${state.q}”`,
@@ -1285,7 +1294,7 @@ async function searchColour(hex) {
   if (state.note) { if (history.state?.note) history.back(); else { await closeDetail(); history.replaceState({}, "", "/"); } }
   setView(null);
   state.project = null; state.topic = null; state.topics = []; renderPills(); $("subpills").hidden = true;
-  clearTimeout(searchTimer); $("q").value = hex; state.q = hex; resetFeed();
+  clearTimeout(searchTimer); startSearch(hex); resetFeed();
 }
 
 const moreObserver = new IntersectionObserver((es) => { if (es[0].isIntersecting) loadMore(); }, { rootMargin: "800px" });
@@ -1294,9 +1303,79 @@ moreObserver.observe($("more"));
 let searchTimer;
 $("q").addEventListener("input", () => {
   clearTimeout(searchTimer);
-  searchTimer = setTimeout(() => { state.q = $("q").value.trim(); resetFeed(); }, 450);
+  searchTimer = setTimeout(() => { state.typed = $("q").value.trim(); state.narrow = []; syncQ(); resetFeed(); }, 450);
 });
-$("search-form").addEventListener("submit", (e) => { e.preventDefault(); clearTimeout(searchTimer); state.q = $("q").value.trim(); $("q").blur(); resetFeed(); });
+// Enter makes a chip of what's typed, and the next words narrow it (HOP-92). With nothing typed, it closes the keyboard.
+$("search-form").addEventListener("submit", (e) => {
+  e.preventDefault(); clearTimeout(searchTimer);
+  state.typed = $("q").value.trim();
+  if (state.typed) addChip(null); else $("q").blur();
+});
+// Backspace in an empty field takes the last chip off, as in a list of recipients.
+$("q").addEventListener("keydown", (e) => {
+  if (e.key === "Backspace" && !$("q").value && state.chips.length) { e.preventDefault(); dropChip(state.chips.length - 1); }
+});
+
+// ---------- Narrowing a search step by step (HOP-92, 16 Dec 2026; Keith picked "Tap to narrow") ----------
+// A search is a row of chips plus what's being typed. Hopper reads each chip (a time, a kind of note, a colour, a
+// project, "-word" to leave out, or words searched by meaning) and offers the next steps from the results, each with
+// how many notes it keeps, after Pinterest's guided search. state.q stays the whole search in words, so everything
+// that asks "is a search on?" still does.
+function chipText(c) { return c.raw ?? (c.t === "not" ? `not ${c.label}` : c.label); }
+function chipWords() { return state.chips.map(chipText).join(" · "); }
+function syncQ() {
+  state.q = [...state.chips.map((c) => c.raw ?? (c.t === "not" ? `-${c.label}` : c.label)), state.typed].filter(Boolean).join(" ");
+  renderChips();
+}
+function clearSearch() { state.chips = []; state.typed = ""; state.narrow = []; $("q").value = ""; syncQ(); }
+function startSearch(v) { state.chips = []; state.typed = v; state.narrow = []; $("q").value = v; syncQ(); }
+// One more step: what's typed becomes a chip first, then the chip tapped (or none, for Enter).
+function addChip(c) {
+  clearTimeout(searchTimer);
+  const typed = $("q").value.trim() || state.typed;
+  if (typed) state.chips.push({ raw: typed });
+  if (c) state.chips.push(c);
+  state.typed = ""; $("q").value = ""; state.narrow = [];
+  syncQ(); resetFeed();
+}
+function dropChip(i) {
+  state.chips.splice(i, 1); state.narrow = [];
+  syncQ();
+  if (state.q) resetFeed(); else { renderBar(); resetFeed(); }
+}
+// A chip's mark: a colour's swatch, a project's ink, a clock for a time, a folder for a kind.
+function chipMark(c) {
+  if (c.t === "colour") return el("span", { class: "colour-dot", style: `background:${c.hex}`, "aria-hidden": "true" });
+  if (c.t === "project") { const p = projectById(c.v); return p ? projIcon(p) : icon("folder"); }
+  if (c.t === "time") return icon("clock");
+  if (c.t === "kind") return icon("folder");
+  return null;
+}
+function chipEl(c, i) {
+  return el("button", { type: "button", class: `qchip ${c.t ?? "word"}`, "aria-label": `Remove ${chipText(c)}`, onclick: () => dropChip(i) },
+    ...[chipMark(c), el("span", {}, chipText(c)), icon("close")].filter(Boolean));
+}
+function suggestEl(c) {
+  return el("button", { type: "button", class: `qchip sugg ${c.t}`, onclick: () => addChip(c) },
+    ...[chipMark(c), el("span", {}, chipText(c)), el("span", { class: "qc-n" }, String(c.count))].filter(Boolean));
+}
+function renderChips() {
+  $("q-chips").replaceChildren(...state.chips.map(chipEl));
+  $("search-form").classList.toggle("has-chips", state.chips.length > 0);
+  $("q").placeholder = state.chips.length ? "Narrow it…" : "Search by meaning…";
+  renderNarrow();
+}
+// The next steps: under the header on a computer; above the bar on a phone, after the chips so far (the bar's field
+// lives in the sheet, so the chips show here to be taken off).
+function renderNarrow() {
+  const sugg = state.q ? state.narrow.map(suggestEl) : [];
+  $("narrow").replaceChildren(...(sugg.length ? [el("span", { class: "qn-lab" }, "Narrow"), ...sugg] : []));
+  $("narrow").hidden = !sugg.length;
+  const row = $("lb-narrow");
+  row.replaceChildren(...state.chips.map(chipEl), ...(state.q ? state.narrow.map(suggestEl) : [])); // its own copies: a node lives in one place
+  row.hidden = !state.q || !(state.chips.length || sugg.length);
+  row.scrollLeft = 0;
+}
 
 // Header hides as you scroll down and comes back as you scroll up. On the flipped phone feed the past is upward, so
 // the bar hides as you scroll up into older notes and comes back as you head down towards the newest.
@@ -1503,7 +1582,7 @@ async function goTag(n, t) {
     if (t.kind === "topic" || t.kind === "section") { state.topic = t.name; pickTopic(); }
   } else {
     state.project = null; state.topic = null; renderPills(); $("subpills").hidden = true;
-    $("q").value = t.name; state.q = t.name; resetFeed();
+    startSearch(t.name); resetFeed();
   }
 }
 
@@ -3379,7 +3458,7 @@ function renderNav() {
   const row = (label, ic, on, onclick, count) => el("button", { type: "button", class: on ? "ns-row on" : "ns-row", onclick },
     typeof ic === "string" ? icon(ic) : ic, el("span", { class: "ns-name" }, label), count != null ? el("span", { class: "ns-cnt" }, count.toLocaleString("en-GB")) : null);
   const group = (label) => el("p", { class: "ns-grp" }, label);
-  const leaveSearch = () => { state.q = ""; $("q").value = ""; };
+  const leaveSearch = clearSearch;
   const kids = [];
   const views = [
     ["Sign out", "out", () => { closeNav(); signOut(); }, false],
@@ -3427,7 +3506,10 @@ function renderNav() {
       row(`Ink and icon for ${p.name}…`, projIcon(p), false, () => { closeNav(); openLook(); }));
   }
   if (!fl && state.q) kids.push(row(`Clear search “${state.q}”`, "close", false, () => { closeNav(); leaveSearch(); resetFeed(); }));
-  if (f) kids.push(el("button", { type: "submit", form: "ns-form", class: "ns-row go" }, icon("search"), el("span", { class: "ns-name" }, `Search notes for “${f}”`)));
+  // With a search on, the typed words narrow it (nearest the thumb, and what Enter does); a fresh search sits above.
+  if (f && state.q) kids.push(row(`Search all notes for “${f}”`, "search", false, () => { closeNav(); newSearch(f); }));
+  if (f) kids.push(el("button", { type: "submit", form: "ns-form", class: "ns-row go" }, icon("search"),
+    el("span", { class: "ns-name" }, state.q ? `Narrow “${state.q}” to “${f}”` : `Search notes for “${f}”`)));
   const list = $("ns-list");
   list.replaceChildren(...kids.filter(Boolean));
   list.scrollTop = list.scrollHeight;
@@ -3444,11 +3526,17 @@ $("ns-form").addEventListener("submit", (e) => {
   e.preventDefault();
   const v = $("ns-q").value.trim();
   if (!v) return;
-  // Search covers every note, so the project filter goes, and the bar says so.
-  closeNav(); setView(null);
-  state.project = null; state.topic = null; state.topics = []; renderPills(); $("subpills").hidden = true;
-  clearTimeout(searchTimer); $("q").value = v; state.q = v; resetFeed();
+  closeNav();
+  // A search is on: the words narrow it, one more chip (HOP-92). "Search all notes" in the sheet starts afresh.
+  if (state.q) { addChip({ raw: v }); return; }
+  newSearch(v);
 });
+// Search covers every note, so the project filter goes, and the bar says so.
+function newSearch(v) {
+  setView(null);
+  state.project = null; state.topic = null; state.topics = []; renderPills(); $("subpills").hidden = true;
+  clearTimeout(searchTimer); startSearch(v); resetFeed();
+}
 $("nav-sheet").addEventListener("click", (e) => { if (e.target.id === "nav-sheet") closeNav(); });
 // ---------- Look back (HOP-19, 10 Dec 2026) ----------
 // A daily round of ten old notes, one at a time, after Readwise's Daily Review: passages (quotes and book pages) take
