@@ -157,7 +157,7 @@ def main():
             pg.evaluate(f"(async () => {{ const dt = await ({MAKE})(300); const f = document.getElementById('feed'); f.dispatchEvent(new DragEvent('dragover', {{ dataTransfer: dt, bubbles: true, cancelable: true }})); f.dispatchEvent(new DragEvent('drop', {{ dataTransfer: dt, bubbles: true, cancelable: true }})); }})()")
             pg.wait_for_timeout(400)
             check(pg.is_visible("#capture") and pg.evaluate(thumbs) == 1, f"{w}: an image dropped on the project page opens the sheet with it")
-            check("Hord" in (pg.text_content("#c-preview") or ""), f"{w}: the sheet says it saves into Hord")
+            check("Hord" in (pg.text_content("#c-proj") or ""), f"{w}: the sheet says it saves into Hord (its Project chip, HOP-105)")
             if SHOTS: pg.screenshot(path=os.path.join(SHOTS, f"capture-drop-{w}.png"))
             pg.click("#capture-save"); pg.wait_for_timeout(800)
             last = pg.evaluate("CALLS.filter((c) => c.action === 'capture').pop()")

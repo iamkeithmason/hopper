@@ -3,9 +3,11 @@
 Checks that a note starts loading when the button goes down on its card and the open reuses that load; that a card's
 folder button (hover on a computer, hold on a phone) opens Save to project without opening the note; that the picker
 shows projects as picture tiles two side by side, with the note's projects first and ticked, then Hopper's suggestion;
-that a project without sections files at once (Undo takes it out), a project with sections then asks which section,
-an In tile takes the note out, and a new name makes the project with the note in it; that the note view's Project chip
-opens the same picker; and that clicking outside or Escape closes it. Real app, fake API, headless Chrome.
+that every project then asks which section (HOP-105, 16 Dec 2026: "Just the project" first, its sections, then New
+section, which makes one with the note in it), Undo takes it out, an In tile offers Take it out, and a new name makes the
+project with the note in it and asks too; that the note view's Project chip and its Hopper suggestion lead to the same
+step; that the capture sheet picks a project and section the same way and files the saved note there; and that
+clicking outside or Escape closes it. Real app, fake API, headless Chrome.
 Run:  python3 tests/filing_check.py      (FILE_SHOTS=dir to save screenshots)
 """
 import functools, http.server, os, re, shutil, sys, tempfile, threading
@@ -38,6 +40,8 @@ window.fetch = async (url, o) => {
   else if (b.action === "create_project") { const p = { id: "c", name: b.name, notes: 0, suggested: 0, topics: 0, sections: false, cover: [], last_activity: "2026-12-09", pinned: false, description: b.description };
     PROJECTS = [...PROJECTS, p]; r = { project: p, suggestions: [], suggested: 0 }; }
   else if (b.action === "tag" || b.action === "unsuggest") r = { ok: true };
+  else if (b.action === "create_section") r = { ok: true, section: { id: "s9", name: b.name, project_id: b.project_id } };
+  else if (b.action === "capture") r = { saved: { id: "new1", title: b.title }, filed: b.project_id ? [{ project: "Lurûn", band: "chosen" }] : [] };
   else if (b.action === "note") { await new Promise((res) => setTimeout(res, 400));
     r = { note: { id: b.id, title: "A note", body: "", format: "note", created_at: "2026-12-08T12:00:00Z",
       tags: [{ kind: "project", name: "Lurûn", confirmed: true }], sections: [], links: [], images: [],
@@ -110,26 +114,43 @@ def main():
         r = pg.eval_on_selector_all("#filer-list .fgrid:last-of-type .ftile", "(t) => t.slice(0, 2).map((x) => x.getBoundingClientRect().top)")
         check(len(r) == 2 and abs(r[0] - r[1]) < 1, "tiles sit two side by side")
         shot(pg, "desktop-picker")
-        # A project without sections files at once; Undo takes it out.
-        pg.click("#filer-list .ftile[data-project='p']"); pg.wait_for_timeout(400)
+        # A project without sections files the note, then still asks: Just the project first, New section last.
+        pg.click("#filer-list .ftile[data-project='p']"); pg.wait_for_timeout(500)
         t = last(pg, "tag")
-        check(t == {"action": "tag", "id": N1, "kind": "project", "name": "Portfolio and job search", "op": "add"} and pg.is_hidden("#filer"), f"a project without sections files at once ({t})")
-        check("Saved to Portfolio and job search" in pg.inner_text("#toast"), "a toast says where it went")
+        check(t == {"action": "tag", "id": N1, "kind": "project", "name": "Portfolio and job search", "op": "add"} and pg.is_visible("#filer"), f"a project without sections files the note and stays open ({t})")
+        tiles = pg.eval_on_selector_all("#filer-list .fgrid.secs > *", "(t) => t.map((x) => x.className + ':' + x.innerText.replace(/\\s+/g, ' '))")
+        check("Saved to Portfolio and job search." in pg.inner_text("#filer-step") and len(tiles) == 2 and "none" in tiles[0] and "Just the project" in tiles[0] and "New section" in tiles[1],
+              f"then asks for the section: Just the project, New section ({tiles})")
+        shot(pg, "desktop-no-sections")
+        pg.click("#filer-list .ftile.none"); pg.wait_for_timeout(400)
+        check(pg.is_hidden("#filer") and "Saved to Portfolio and job search" in pg.inner_text("#toast"), "Just the project closes and says where it went")
         pg.click("#toast .toast-act"); pg.wait_for_timeout(400)
         check(last(pg, "tag").get("op") == "remove", "Undo takes it out again")
-        # An In tile without sections takes the note out.
+        # An In tile shows its sections, with Take it out below.
         card.hover(); card.locator(".c-file").click(); pg.wait_for_timeout(300)
         pg.click("#filer-list .ftile.in[data-project='e']"); pg.wait_for_timeout(400)
+        check("In Essays." in pg.inner_text("#filer-step"), "tapping an In tile asks for the section")
+        pg.click("#filer-list .f-out"); pg.wait_for_timeout(400)
         t = last(pg, "tag")
-        check(t.get("op") == "remove" and t.get("name") == "Essays" and "Taken out of Essays" in pg.inner_text("#toast"), f"tapping an In tile takes the note out ({t})")
+        check(t.get("op") == "remove" and t.get("name") == "Essays" and "Taken out of Essays" in pg.inner_text("#toast"), f"Take it out takes the note out ({t})")
+        # New section: makes it in the project, with the note in it.
+        card.hover(); card.locator(".c-file").click(); pg.wait_for_timeout(300)
+        pg.click("#filer-list .ftile[data-project='g']"); pg.wait_for_timeout(500)
+        pg.click("#filer-list .ftile.new-sec"); pg.wait_for_timeout(200)
+        pg.keyboard.type("Maps"); shot(pg, "desktop-new-section"); pg.keyboard.press("Enter"); pg.wait_for_timeout(500)
+        cs = last(pg, "create_section"); t = last(pg, "tag")
+        check(cs == {"action": "create_section", "project_id": "g", "name": "Maps"} and t == {"action": "tag", "id": N1, "kind": "section", "section_id": "s9", "op": "add"},
+              f"New section makes the section with the note in it ({cs}, {t})")
+        check(pg.is_hidden("#filer") and "Saved to Pilgrimage · Maps" in pg.inner_text("#toast"), "and says so")
         # A project with sections asks which.
         card = pg.locator("#feed .card:has-text('Note 2')").first
         card.hover(); card.locator(".c-file").click(); pg.wait_for_timeout(300)
         pg.click("#filer-list .ftile[data-project='l']"); pg.wait_for_timeout(500)
         check(last(pg, "tag") == {"action": "tag", "id": "00000002-0000-0000-0000-000000000000", "kind": "project", "name": "Lurûn", "op": "add"}, "a sectioned project files the note first")
         secs = pg.eval_on_selector_all("#filer-list .ftile .b-name", "(t) => t.map((x) => x.textContent)")
-        check("Saved to Lurûn." in pg.inner_text("#filer-step") and secs == ["Tkarum", "Houses"] and pg.locator("#filer-list .ftile.none").count() == 1,
-              f"then asks which section, or none ({secs})")
+        first = pg.eval_on_selector("#filer-list .fgrid.secs > *", "(x) => x.className")
+        check("Saved to Lurûn." in pg.inner_text("#filer-step") and secs == ["Tkarum", "Houses", "New section"] and "none" in first,
+              f"then asks which section, Just the project first ({secs})")
         shot(pg, "desktop-sections")
         pg.click("#filer-list .ftile:has-text('Tkarum')"); pg.wait_for_timeout(400)
         t = last(pg, "tag")
@@ -149,7 +170,10 @@ def main():
         cp = last(pg, "create_project"); t = last(pg, "tag")
         check(cp and cp["name"] == "Cheesecake Factory" and cp["description"] == "Menus and interiors", f"the project is made ({cp})")
         check(t == {"action": "tag", "id": "00000003-0000-0000-0000-000000000000", "kind": "project", "name": "Cheesecake Factory", "op": "add"}, f"with the note in it ({t})")
-        check(pg.is_hidden("#filer") and "Made Cheesecake Factory" in pg.inner_text("#toast"), "the picker closes and says so")
+        check("Made Cheesecake Factory with this note in it." in pg.inner_text("#filer-step") and pg.locator("#filer-list .ftile.new-sec").count() == 1,
+              "a new project asks for the section too, so its first can be made")
+        pg.click("#filer-list .ftile.none"); pg.wait_for_timeout(300)
+        check(pg.is_hidden("#filer") and "Saved to Cheesecake Factory" in pg.inner_text("#toast"), "Just the project closes and says so")
         # Outside click and Escape close it.
         card.hover(); card.locator(".c-file").click(); pg.wait_for_timeout(300)
         check(pg.locator("#filer-list .ftile.in[data-project='c']").count() == 1, "the new project now shows the note as in it")
@@ -167,15 +191,49 @@ def main():
               "the note's Project chip opens the picker, with its projects and Hopper's suggestion")
         pg.click("#filer-list .ftile.sug"); pg.wait_for_timeout(400)
         check("Pilgrimage" in pg.inner_text("#d-chips") and pg.locator("#d-chips .chip.sug").count() == 0, "filing from the note updates its chips")
+        pg.click("#filer-list .ftile.none"); pg.wait_for_timeout(300)
         pg.click("#toast .toast-act"); pg.wait_for_timeout(400)
         u = last(pg, "unsuggest")
         check(u == {"action": "unsuggest", "id": N0, "project_id": "g", "added": True}, f"Undo on a suggestion makes it a suggestion again ({u})")
+        # The note's dashed suggestion chip: adding it asks for the section next.
+        pg.click("#d-chips .chip.sug .sug-add"); pg.wait_for_timeout(500)
+        check(pg.is_visible("#filer") and "Added to Pilgrimage." in pg.inner_text("#filer-step") and last(pg, "tag").get("op") == "confirm",
+              "adding Hopper's suggestion on a note asks for the section")
+        pg.click("#filer-list .ftile.none"); pg.wait_for_timeout(300)
+        check(pg.is_hidden("#filer") and "Saved to Pilgrimage" in pg.inner_text("#toast"), "Just the project closes it")
         # The topic sheet closes on an outside click too.
         pg.click("#d-chips .chip.edit"); pg.wait_for_timeout(200)
         pg.click("#d-chips .chip.add:not(.proj)"); pg.wait_for_timeout(400)
         check(pg.is_visible("#tag-sheet") and "Lurûn" not in pg.inner_text("#tag-list"), "+ Topic lists topics only")
         pg.mouse.click(20, 450); pg.wait_for_timeout(300)
         check(pg.is_hidden("#tag-sheet"), "clicking outside the topic sheet closes it")
+        # The capture sheet: Project opens the same picker over the sheet; nothing is filed until Save.
+        pg.click("#detail-close"); pg.wait_for_timeout(600)
+        pg.evaluate("() => document.getElementById('new-btn').click()"); pg.wait_for_timeout(200)
+        pg.evaluate("() => document.getElementById('nm-note').click()"); pg.wait_for_timeout(400)
+        check(pg.is_visible("#c-proj") and pg.inner_text("#c-proj").strip() == "Project", "the capture sheet offers Project")
+        tags0 = count(pg, "tag")
+        pg.click("#c-proj"); pg.wait_for_timeout(300)
+        bx = pg.locator("#filer .sheet").bounding_box()
+        top = pg.evaluate(f"() => !!document.elementFromPoint({bx['x'] + bx['width'] / 2}, {bx['y'] + 40}).closest('#filer')")
+        check(pg.is_visible("#filer") and top, "the picker opens over the capture sheet")
+        pg.click("#filer-list .ftile[data-project='l']"); pg.wait_for_timeout(500)
+        check("Lurûn." in pg.inner_text("#filer-step") and count(pg, "tag") == tags0, "picking a project asks for the section, and files nothing yet")
+        shot(pg, "desktop-capture-sections")
+        pg.click("#filer-list .ftile:has-text('Tkarum')"); pg.wait_for_timeout(300)
+        check(pg.is_hidden("#filer") and pg.is_visible("#capture") and pg.inner_text("#c-proj").strip() == "Lurûn · Tkarum", "the sheet shows the project and section chosen")
+        shot(pg, "desktop-capture-chosen")
+        pg.fill("#c-title", "Fresh idea"); pg.click("#capture-save"); pg.wait_for_timeout(600)
+        cap = last(pg, "capture"); t = last(pg, "tag")
+        check(cap.get("project_id") == "l" and t == {"action": "tag", "id": "new1", "kind": "section", "section_id": "s1", "op": "add"},
+              f"Save files the new note in the project and section ({cap.get('project_id')}, {t})")
+        check("filed in Lurûn · Tkarum" in pg.inner_text("#toast"), "the toast says where it went")
+        # Lock hides the choice (a locked note is never filed).
+        pg.evaluate("() => document.getElementById('new-btn').click()"); pg.wait_for_timeout(200)
+        pg.evaluate("() => document.getElementById('nm-note').click()"); pg.wait_for_timeout(400)
+        pg.click("label:has(#c-lock)"); pg.wait_for_timeout(100)
+        check(pg.is_hidden("#c-proj"), "Lock hides Project")
+        pg.click("#capture-cancel"); pg.wait_for_timeout(300)
         body = pg.inner_text("body")
         check("null" not in body and "undefined" not in body, "no null or undefined text")
         check(not errors, f"no script errors ({errors[:2]})")

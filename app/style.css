@@ -427,6 +427,8 @@ button.chip { font: inherit; color: inherit; }
 .p-thumb .p-drop { display: grid; place-items: center; position: absolute; top: -6px; right: -6px; width: 22px; height: 22px; border-radius: var(--radius-full); padding: 0; border: 0; background: var(--ink); color: var(--bg); font-size: var(--fs-caption); line-height: var(--lh-caption); cursor: pointer; }
 .capture.dragging { outline: 2px dashed var(--mid); outline-offset: -6px; }
 .capture-split:has(label:not([hidden])) { display: flex; flex-wrap: wrap; gap: var(--space-8); margin-bottom: var(--space-6); } .capture-split:not(:has(label:not([hidden]))) { display: none; }
+.capture-file { margin-bottom: var(--space-6); } /* the project and section a new note goes in (HOP-105) */
+.capture-file .chip.set { border-style: solid; color: var(--ink); }
 body.file-over main { outline: 2px dashed var(--mid); outline-offset: -6px; } /* images over a project page */
 
 /* Keep's palette: light, then dark */
