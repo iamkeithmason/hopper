@@ -53,7 +53,7 @@
 -- thumb_width, the hopper-thumb-sweep cron job (even minutes), and the notes_forget_signed_on_lock trigger.
 -- 20261216161546_hopper_reading_from_pages (HOP-86): works.status_by, hopper.reading_from_pages() and the
 -- note_works_reading_from_pages trigger (pages saved in the last 60 days mark their book Reading), backfill.
--- 20261216163000_hopper_artifacts (HOP-80): hopper.artifacts and hopper.artifact_notes (below), written by hopper-mcp's
+-- 20261216161538_hopper_artifacts (HOP-80): hopper.artifacts and hopper.artifact_notes (below), written by hopper-mcp's
 -- attach_artifact.
 --
 -- Extensions used (in schema extensions): vector, pg_net, pg_cron.
