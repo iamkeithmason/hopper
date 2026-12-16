@@ -51,6 +51,8 @@
 -- 20261211090000_hopper_thumbnails: hopper.signed_urls and hopper.thumb_failures (below), attachments.thumbnail_path
 -- filled by hopper-thumb, hopper.thumbs_waiting(), thumbs_orphaned(), thumb_sweep() with settings.auto_thumbs and
 -- thumb_width, the hopper-thumb-sweep cron job (even minutes), and the notes_forget_signed_on_lock trigger.
+-- 20261216161546_hopper_reading_from_pages (HOP-86): works.status_by, hopper.reading_from_pages() and the
+-- note_works_reading_from_pages trigger (pages saved in the last 60 days mark their book Reading), backfill.
 -- 20261216161538_hopper_artifacts (HOP-80): hopper.artifacts and hopper.artifact_notes (below), written by hopper-mcp's
 -- attach_artifact.
 --
@@ -270,6 +272,7 @@ create table hopper.works (
   isbn text,
   reading_status text check (reading_status in ('to', 'reading', 'read')), -- Keith's own, on the Books board
   status_at timestamptz,
+  status_by text check (status_by in ('keith', 'pages')), -- who set reading_status: Keith, or saving pages (HOP-86)
   not_book boolean not null default false, -- "Not a book": off the Books board for good
   blurb jsonb, -- { v, about, why, sure, doubt, notes, model, at }: hopper-book's two lines, from unlocked notes only
   constraint works_title_person_id_key unique (title, person_id)
@@ -647,3 +650,20 @@ create or replace view hopper.revisits_weekly as
   select ev.week, ev.actor, ev.event, ev.events, coalesce(ag.notes, 0) as notes, ag.median_age_days,
          coalesce(ag.notes_older_than_90_days, 0) as notes_older_than_90_days
   from ev left join ag using (week, actor, event);
+
+-- HOP-86: saving pages of a book marks it Reading (only pages saved in the last 60 days; To read or no status only).
+create or replace function hopper.reading_from_pages() returns trigger
+  language plpgsql security definer set search_path to '' as $$
+begin
+  if new.added_by not in ('reader', 'keith') then return new; end if;
+  update hopper.works w set reading_status = 'reading', status_at = now(), status_by = 'pages'
+  from hopper.notes n
+  where w.id = new.work_id and n.id = new.note_id
+    and w.kind = 'book' and not w.not_book
+    and (w.reading_status is null or w.reading_status = 'to')
+    and n.medium = 'book-page' and n.deleted_at is null
+    and n.created_at > now() - interval '60 days';
+  return new;
+end $$;
+create trigger note_works_reading_from_pages after insert or update of added_by on hopper.note_works
+  for each row execute function hopper.reading_from_pages();

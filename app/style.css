@@ -1177,6 +1177,10 @@ body.sorting-drag .toast { visibility: hidden; }
 .bk-tx { display: flex; flex-direction: column; min-width: 0; }
 .bk-row .bk-t { font-family: var(--font-display); font-weight: 600; font-size: var(--fs-body); line-height: var(--lh-body); overflow-wrap: anywhere; }
 .bk-st button { padding: var(--space-6) var(--space-10); }
+/* HOP-86: a book's reading status under it in the note view, and why it says Reading when Keith never set it. */
+.bk-st-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8) var(--space-12); margin-top: var(--space-12); }
+.bk-st-why { margin: var(--space-8) 0 0; font-size: var(--fs-label); line-height: var(--lh-label); }
+.bk-st-line .bk-st-why { margin: 0; }
 @media (max-width: 699px) {
   .books { padding-top: var(--clear-wordmark); padding-bottom: var(--clear-bar); }
   .bk-wall { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-16) var(--space-10); }

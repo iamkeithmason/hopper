@@ -1,7 +1,8 @@
 """Book pages (3 Dec 2026): an open note of book pages shows "From the book": the book Hopper is sure of (with Yes and
 Not this book), or a question when it isn't (Yes, Not this, or type the book), or "Which book is this?" when it can't
 tell, then each page's words with the page number, the reader's highlights and Copy, then other notes from the same
-book. While pages are being read it says so. The capture sheet's Book page switch appears only with an image and sends
+book. An identified or confirmed book shows its reading status (To read, Reading, Read; HOP-86), says when saving
+pages marked it Reading, and a tap sends book_status. While pages are being read it says so. The capture sheet's Book page switch appears only with an image and sends
 book_page. Nothing widens the page on a phone, and no "null" shows as text.
 
 Runs the real app against a fake API in headless Chrome, like video_summary_check.py.
@@ -37,12 +38,14 @@ def note(i, book, pages=True):
 
 NOTES = [
     note(1, {"status": "identified", "book": WALDEN, "candidates": [WALDEN], "page": "150–151",
-             "others": [{"id": "51111111-1111-4111-8111-111111111111", "title": "Walden, Economy", "page": "12"}]}),
+             "others": [{"id": "51111111-1111-4111-8111-111111111111", "title": "Walden, Economy", "page": "12"}],
+             "work": {"id": "w1", "title": "Walden", "status": "reading", "by": "pages"}}),
     note(2, {"status": "ask", "book": None, "page": "150–151", "others": [],
              "candidates": [{**WALDEN, "confidence": "medium", "basis": "The passage reads like Thoreau, but no page names the book."}]}),
     note(3, {"status": "unknown", "book": None, "candidates": [], "page": None, "others": []}),
     note(4, {"status": "reading", "book": None, "candidates": [], "page": None, "others": []}, pages=False),
-    note(5, {"status": "confirmed", "book": WALDEN, "candidates": [], "page": "12", "others": []}),
+    note(5, {"status": "confirmed", "book": WALDEN, "candidates": [], "page": "12", "others": [],
+             "work": {"id": "w1", "title": "Walden", "status": None, "by": None}}),
 ]
 BY_ID = {n["id"]: n for n in NOTES}
 
@@ -60,6 +63,7 @@ window.fetch = async (url, o) => {
   else if (b.action === "feed") r = { notes: [] };
   else if (b.action === "note") r = { note: NOTES[b.id], related: [] };
   else if (b.action === "book") r = { ok: true, book: NOTES[b.id].book };
+  else if (b.action === "book_status") r = { ok: true, status: b.status };
   else if (b.action === "capture") r = { saved: { id: "x", title: "" }, filed: [] };
   return new Response(JSON.stringify(r), { status: 200 });
 };
@@ -141,6 +145,14 @@ def main():
             pg.locator(f"{sec} .bk-head button").first.click(); pg.wait_for_timeout(200)
             check(pg.evaluate("() => navigator.clipboard.readText()") == P150, f"{name} identified: Copy copies the page's words")
             no_overflow("identified"); shot("identified")
+            # HOP-86: the reading status under the book, and why it says Reading.
+            check(pg.locator(f"{sec} .bk-st button[aria-pressed='true']").inner_text() == "Reading", f"{name} identified: shows Reading")
+            check("Marked Reading when you saved pages of it" in txt, f"{name} identified: says saving pages marked it")
+            pg.locator(f"{sec} .bk-st button:has-text('Read')").last.click(); pg.wait_for_timeout(200)
+            st = pg.evaluate("() => CALLS.filter((c) => c.action === 'book_status')")
+            check(st and st[-1] == {"action": "book_status", "id": "w1", "status": "read"}, f"{name} identified: Read sends book_status ({st[-1:]})")
+            check(pg.locator(f"{sec} .bk-st button[aria-pressed='true']").inner_text() == "Read"
+                  and "saved pages" not in pg.inner_text(sec), f"{name} identified: shows Read at once, as Keith's")
             pg.get_by_role("button", name="Not this book").click(); pg.wait_for_timeout(400)
             check(calls()[-1] == {"action": "book", "id": NOTES[0]["id"], "answer": "no"}, f"{name} identified: Not this book rejects it")
 
@@ -148,6 +160,7 @@ def main():
             open_note(NOTES[1])
             txt = pg.inner_text(sec)
             check("Is this" in txt and "Hopper isn't sure" in txt, f"{name} ask: asks rather than states")
+            check(pg.locator(f"{sec} .bk-st").count() == 0, f"{name} ask: no reading status for a book Hopper isn't sure of")
             no_overflow("ask"); shot("ask")
             pg.get_by_role("button", name="Yes", exact=True).click(); pg.wait_for_timeout(400)
             check(calls()[-1] == {"action": "book", "id": NOTES[1]["id"], "answer": "yes", "candidate": 0}, f"{name} ask: Yes confirms the candidate")
@@ -172,6 +185,8 @@ def main():
             # Confirmed: no question.
             open_note(NOTES[4])
             check("Walden" in pg.inner_text(sec) and pg.get_by_role("button", name="Yes, that's it").count() == 0, f"{name} confirmed: no question")
+            check(pg.locator(f"{sec} .bk-st button").count() == 3 and pg.locator(f"{sec} .bk-st button[aria-pressed='true']").count() == 0,
+                  f"{name} confirmed: status buttons, none set")
             pg.click("#d-back") if pg.is_visible("#d-back") else pg.keyboard.press("Escape")
             pg.wait_for_timeout(400)
 

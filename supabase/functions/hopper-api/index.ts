@@ -1445,6 +1445,8 @@ async function bookFor(n: any) {
                                   publisher: c.publisher || null, confidence: c.confidence || null, basis: c.basis || null,
                                   openlibrary_key: c.openlibrary_key || null };
   const workId = br?.book?.work_id ?? null;
+  // HOP-86: the book's reading status, so the note view can mark it Read without a trip to the Books board.
+  const [work] = workId ? await sql`select id, title, reading_status, status_by from hopper.works where id = ${workId} and kind = 'book' and not not_book` : [];
   const others = workId ? await sql`
       select o.id, o.title, o.summary, o.body, o.format, o.book_read->>'page' as page from hopper.note_works nw join hopper.notes o on o.id = nw.note_id
       where nw.work_id = ${workId} and nw.note_id <> ${n.id} and nw.added_by in ('reader', 'keith')
@@ -1454,6 +1456,7 @@ async function bookFor(n: any) {
     status: br?.status ?? (n.medium === "book-page" ? "reading" : null),
     book: pick(br?.book), candidates: (br?.candidates ?? []).map(pick), page: br?.page || null,
     others: others.map((o: any) => ({ id: o.id, title: displayTitle(o.title, o.body, o.summary, o.format) ?? o.title, page: o.page || null })),
+    work: work ? { id: work.id, title: work.title, status: work.reading_status ?? null, by: work.status_by ?? null } : null,
   };
 }
 
@@ -1475,7 +1478,7 @@ function bookListFor(n: any) {
 const OL_COVER = (id: any) => (id ? `https://covers.openlibrary.org/b/id/${Number(id)}-M.jpg` : null);
 async function booksBoard() {
   const rows = await sql`
-    select w.id, w.title, p.name as author, w.year, w.openlibrary_key, w.cover_id, w.isbn, w.reading_status, w.status_at, w.blurb,
+    select w.id, w.title, p.name as author, w.year, w.openlibrary_key, w.cover_id, w.isbn, w.reading_status, w.status_at, w.status_by, w.blurb,
            coalesce(json_agg(json_build_object('id', n.id, 'title', n.title, 'body', left(n.body, 400), 'summary', n.summary,
                     'format', n.format, 'locked', n.is_locked, 'pages', nw.added_by in ('reader', 'keith') and n.medium = 'book-page',
                     'at', n.created_at) order by n.created_at desc) filter (where n.id is not null), '[]') as notes
@@ -1487,7 +1490,7 @@ async function booksBoard() {
     having count(n.id) > 0 or w.reading_status is not null`;
   return rows.map((r: any) => ({
     id: r.id, title: r.title, author: r.author ?? null, year: r.year ?? null, openlibrary_key: r.openlibrary_key ?? null,
-    isbn: r.isbn ?? null, cover: OL_COVER(r.cover_id), status: r.reading_status ?? null, status_at: r.status_at ?? null,
+    isbn: r.isbn ?? null, cover: OL_COVER(r.cover_id), status: r.reading_status ?? null, status_at: r.status_at ?? null, status_by: r.status_by ?? null,
     pages: r.notes.some((n: any) => n.pages),
     // hopper-book's two lines (what the book is, why it is in the notes), written from unlocked notes only.
     blurb: r.blurb?.about || r.blurb?.why ? { about: r.blurb.about ?? null, why: r.blurb.why ?? null, sure: r.blurb.sure !== false,
@@ -2601,13 +2604,15 @@ Deno.serve(async (req: Request) => {
       case "books":
         return json({ books: await booksBoard() });
       case "book_status": {
-        // Keith marks a book To read, Reading or Read (null clears it).
+        // Keith marks a book To read, Reading or Read (null clears it). Saving pages marks it Reading by itself
+        // (status_by 'pages', the note_works_reading_from_pages trigger, HOP-86); this is always Keith's.
         const st = b.status == null ? null : String(b.status);
         if (st !== null && !["to", "reading", "read"].includes(st)) return json({ error: "bad status" }, 400);
-        const [w] = await sql`update hopper.works set reading_status = ${st}, status_at = ${st ? new Date() : null}
-                              where id = ${b.id} and kind = 'book' returning id, reading_status, status_at`;
+        const [w] = await sql`update hopper.works set reading_status = ${st}, status_at = ${st ? new Date() : null},
+                                status_by = ${st ? "keith" : null}
+                              where id = ${b.id} and kind = 'book' returning id, reading_status, status_at, status_by`;
         if (!w) return json({ error: "not found" }, 404);
-        return json({ ok: true, status: w.reading_status, status_at: w.status_at });
+        return json({ ok: true, status: w.reading_status, status_at: w.status_at, status_by: w.status_by });
       }
       case "not_book": {
         // "Not a book": off the board for good. Undo puts it back.
@@ -2620,7 +2625,7 @@ Deno.serve(async (req: Request) => {
         // "Not this book": the right title and author for a work. If Hopper already knows that book, the notes move to it.
         const title = String(b.title ?? "").trim().slice(0, 300), author = String(b.author ?? "").trim().slice(0, 200);
         if (!title) return json({ error: "Give the book's title" }, 400);
-        const [old] = await sql`select w.id, w.title, w.reading_status, w.status_at from hopper.works w where w.id = ${b.id}`;
+        const [old] = await sql`select w.id, w.title, w.reading_status, w.status_at, w.status_by from hopper.works w where w.id = ${b.id}`;
         if (!old) return json({ error: "not found" }, 404);
         const ol = await olLookup(title, author);
         const id = await sql.begin(async (tx: any) => {
@@ -2639,6 +2644,7 @@ Deno.serve(async (req: Request) => {
                      select note_id, ${same.id}, 'high', true, 'keith' from hopper.note_works where work_id = ${old.id}
                      on conflict (note_id, work_id) do update set confirmed = true`;
             await tx`update hopper.works set kind = 'book', not_book = false,
+                       status_by = case when reading_status is null then ${old.status_by} else status_by end,
                        reading_status = coalesce(reading_status, ${old.reading_status}), status_at = coalesce(status_at, ${old.status_at}),
                        blurb = null
                      where id = ${same.id}`;
