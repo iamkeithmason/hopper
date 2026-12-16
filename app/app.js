@@ -2087,10 +2087,27 @@ function statusSeg(b, onDone) {
       onclick: (e) => { e.stopPropagation(); setBookStatus(b, b.status === k ? null : k, onDone); } }, label)));
 }
 async function setBookStatus(b, status, onDone) {
-  const was = b.status;
-  b.status = status; renderBooks(); onDone?.();
+  const was = [b.status, b.status_by];
+  b.status = status; b.status_by = status ? "keith" : null;
+  // The same book on the Books board, when it is loaded (the note view holds its own copy).
+  const same = bk.list?.find((x) => x.id === b.id && x !== b);
+  if (same) [same.status, same.status_by] = [b.status, b.status_by];
+  renderBooks(); onDone?.();
   try { await api({ action: "book_status", id: b.id, status }); }
-  catch (e) { b.status = was; renderBooks(); onDone?.(); toast(e.message); }
+  catch (e) { [b.status, b.status_by] = was; if (same) [same.status, same.status_by] = was; renderBooks(); onDone?.(); toast(e.message); }
+}
+// HOP-86: a book marked Reading because Keith saved pages of it says so, so he knows he never set it.
+const statusNote = (b) => (b.status === "reading" && b.status_by === "pages"
+  ? el("p", { class: "bk-st-why muted" }, "Marked Reading when you saved pages of it") : null);
+// The reading status under a book in the note view, the same control as the Books board's.
+function noteBookStatus(n) {
+  const w = n.book?.work;
+  if (!w || n.deleted_at) return null;
+  const b = { id: w.id, title: w.title, status: w.status, status_by: w.by };
+  const box = el("div", { class: "bk-st-line" });
+  const draw = () => box.replaceChildren(...[statusSeg(b, draw), statusNote(b)].filter(Boolean));
+  draw();
+  return box;
 }
 function renderBooks() {
   if (!bk.list) return;
@@ -2165,7 +2182,7 @@ function renderBook(b, fixing = false) {
       el("button", { type: "button", class: "linkish", onclick: () => renderBook(b) }, "Cancel"))) : null;
   $("bs-body").replaceChildren(...[
     el("div", { class: "bs-top" }, el("span", { class: "bs-cover" }, bookCover(b)),
-      el("div", {}, el("p", { class: "bs-name" }, b.title), by ? el("p", { class: "bs-by muted" }, by) : null, statusSeg(b, () => renderBook(b)))),
+      el("div", {}, el("p", { class: "bs-name" }, b.title), by ? el("p", { class: "bs-by muted" }, by) : null, statusSeg(b, () => renderBook(b)), statusNote(b))),
     ...bookBlurb(b),
     el("h3", { class: "bs-h" }, b.notes.length === 1 ? "Mentioned in 1 note" : `Mentioned in ${b.notes.length} notes`),
     el("ul", { class: "bs-notes" }, ...b.notes.map((n) => el("li", {},
@@ -2233,6 +2250,7 @@ function bookLine(n, b, live) {
     return el("div", { class: "bk-line" },
       el("p", { class: "bk-title" }, ...bookTitle(b.book), page),
       b.status === "identified" && b.book.basis ? el("p", { class: "muted" }, b.book.basis) : null,
+      noteBookStatus(n),
       live && b.status === "identified" ? el("div", { class: "p-unread" },
         bookButton(n, "Not this book", { answer: "no" }, "Noted"), bookButton(n, "Yes, that's it", { answer: "yes" }, "Book confirmed")) : null);
   }
