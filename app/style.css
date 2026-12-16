@@ -594,11 +594,11 @@ body.file-over main { outline: 2px dashed var(--mid); outline-offset: -6px; } /*
   .menu-pop { top: auto; bottom: calc(env(safe-area-inset-bottom) + 62px); display: flex; flex-direction: column-reverse; }
   .menu-pop { transform-origin: bottom right; }
 
-  /* capture: Save first, under the thumb; Cancel at the far end */
+  /* capture: Done first, under the thumb (closing saves the note, HOP-103) */
   .capture .actions #capture-save, .capture .actions #np-go { order: -3; height: 48px; border-radius: var(--radius-full); padding: 0 var(--space-24); }
   .capture .actions label:has(#c-file) { order: -2; }
   .capture .actions label:has(#c-lock) { order: -1; }
-  .capture .actions #capture-cancel, .capture .actions #np-cancel { order: 2; }
+  .capture .actions #np-cancel { order: 2; }
   .capture .actions { flex-wrap: wrap; justify-content: flex-start; } /* Book page made the row wider than a phone, pushing Save off the left */
 
   /* tag picker: the filter sits at the bottom, above the keyboard */

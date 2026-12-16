@@ -155,6 +155,7 @@ async function boot() {
     track("open");
     route();
     if (state.share) { state.share.blobs = await sharedImages(state.share.images); saveShare(state.share); }
+    saveLeftDrafts(); // HOP-103: a note left mid-way when the app last closed
   } catch (e) { $("status").textContent = e.message; }
 }
 
@@ -3143,8 +3144,10 @@ const MAX_IMAGES = 12;
 // saved: the note a share has already been saved as. The sheet then edits that note (title, why-saved line, lock)
 // instead of making a new one, and adding images is left to the open note.
 // project: images dropped on a project page (9 Dec 2026) save straight into that project.
-function openCapture(s = null, saved = null, project = null, checklist = false) {
+function openCapture(s = null, saved = null, project = null, checklist = false, draft = null) {
   state.share = s;
+  // Each new note on the sheet has its own draft id; a note saved after a share edits that note, so needs none.
+  state.capDraft = saved ? null : draft || `d${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   state.saved = saved;
   state.capProject = project;
   state.capShared = !!(s && (s.url || s.text || s.blobs?.length));
@@ -3153,7 +3156,7 @@ function openCapture(s = null, saved = null, project = null, checklist = false) 
   $("c-note").value = "";
   $("c-note").placeholder = state.capShared || project ? "Add a note, or why you saved it" : "Note";
   $("c-file").closest("label").hidden = !!saved;
-  $("capture-save").textContent = saved ? "Save note" : "Save";
+  $("capture-save").textContent = "Done";
   $("c-lock").checked = false;
   $("c-book").checked = false;
   $("c-split").checked = false;
@@ -3163,6 +3166,7 @@ function openCapture(s = null, saved = null, project = null, checklist = false) 
   setCaptureList();
   renderCapturePreview();
   $("capture").hidden = false;
+  if (state.capImages.length) draftImages(); // shared or dropped pictures are kept with the draft from the start
   requestAnimationFrame(() => { autosize($("c-title")); autosize($("c-note"));
     ($("c-list").checked ? $("c-checklist").querySelector(".cl-text") : $("c-note")).focus(); });
 }
@@ -3174,7 +3178,7 @@ function setCaptureList() {
   // The note's words so far become the first items.
   const start = linesToItems($("c-note").value);
   state.capList = start;
-  slot.replaceChildren(checklistEditor(start, (items) => { state.capList = items; }));
+  slot.replaceChildren(checklistEditor(start, (items) => { state.capList = items; draftSoon(); }));
   slot.hidden = false;
 }
 $("c-list").addEventListener("change", () => {
@@ -3203,6 +3207,7 @@ function renderCapturePreview() {
   $("c-book").closest("label").hidden = !thumbs.length;
   // Several pictures: one note holding them all as a gallery, or one note each (Keith, 9 Dec 2026).
   $("c-split").closest("label").hidden = thumbs.length < 2 || !!state.saved || hasText;
+  draftImages();
 }
 function addCaptureImages(files) {
   const imgs = [...files].filter((f) => f && f.type.startsWith("image/"));
@@ -3216,7 +3221,7 @@ function addCaptureImages(files) {
 function closeCapture() {
   if (state.share?.blobs?.length) clearSharedImages();
   for (const u of state.capUrls || []) URL.revokeObjectURL(u);
-  $("capture").hidden = true; state.share = null; state.saved = null; state.capProject = null; state.capImages = []; state.capUrls = [];
+  $("capture").hidden = true; state.share = null; state.saved = null; state.capProject = null; state.capImages = []; state.capUrls = []; state.capDraft = null;
   $("c-list").checked = false; setCaptureList();
 }
 for (const id of ["c-title", "c-note"]) $(id).addEventListener("input", () => autosize($(id)));
@@ -3256,45 +3261,138 @@ $("nm-list").addEventListener("click", () => { newMenu(false); openCapture(null,
 $("nm-project").addEventListener("click", () => { newMenu(false); openNewProject(); });
 addEventListener("click", (e) => { if (!$("new-menu").hidden && !e.target.closest("#new-menu")) newMenu(false); });
 addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("new-menu").hidden) { newMenu(false); $("new-btn").focus(); } });
-$("capture-cancel").addEventListener("click", closeCapture);
-$("capture").addEventListener("click", (e) => { if (e.target.id === "capture") closeCapture(); });
-$("capture-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  if (state.saved) { addNoteToSaved(); return; }
+// HOP-103 (Keith, 16 Dec 2026): every new note saves itself, as in Google Keep. There is no Save and no Cancel:
+// Done, a tap outside the sheet or Escape closes it, and closing saves whatever is on it. An empty sheet makes no
+// note. The sheet closes at once and the note saves behind it; the toast offers Undo, which moves it to the Bin.
+// While Keith types, the sheet is kept on the phone as a draft (words in localStorage, pictures in the
+// "hopper-draft" cache), so a save that fails, or an app closed mid-note, loses nothing: a failed save reopens the
+// sheet, and a draft left behind is saved the next time Hopper opens.
+$("capture-form").addEventListener("submit", (e) => { e.preventDefault(); finishCapture(); });
+$("capture").addEventListener("click", (e) => { if (e.target.id === "capture") finishCapture(); });
+addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("capture").hidden && $("new-menu").hidden) { e.preventDefault(); finishCapture(); } });
+$("capture-form").addEventListener("input", () => draftSoon());
+$("capture-form").addEventListener("change", () => draftSoon());
+addEventListener("pagehide", () => writeDraft());
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") writeDraft(); });
+
+const DRAFTS = "hopper-drafts";
+const readDrafts = () => { try { return JSON.parse(localStorage.getItem(DRAFTS) || "{}") || {}; } catch { return {}; } };
+const keepDrafts = (all) => { try { localStorage.setItem(DRAFTS, JSON.stringify(all)); } catch { /* private mode: no safety copy */ } };
+// What the sheet holds now, as plain data: the same shape a draft is kept in and a save is made from.
+function sheetDraft() {
   const s = state.share;
-  const shared = state.capShared, pics = state.capImages || [];
-  const listing = $("c-list").checked && !shared;
-  const typed = listing ? "" : $("c-note").value;
-  const payload = { action: "capture", title: $("c-title").value, url: s?.url || "", lock: $("c-lock").checked,
-    text: shared ? (s.text || "") : typed, note: shared ? typed : "",
-    // HOP-43: how the note came in, and whether the screen takes touch (iPads report themselves as Macs).
-    route: s ? "share" : "new", touch: navigator.maxTouchPoints > 1, book_page: $("c-book").checked && pics.length > 0,
-    project_id: state.capProject || undefined, list_items: listing && state.capList?.length ? state.capList : undefined };
-  if (!payload.title.trim() && !payload.text.trim() && !payload.url && !payload.note.trim() && !payload.list_items && !pics.length) { toast("Nothing to save yet"); return; }
-  $("capture-save").disabled = true;
-  let shrunk = [];
-  if (pics.length) {
-    try { shrunk = await Promise.all(pics.map(shrink)); }
-    catch { toast("Couldn't read the image"); $("capture-save").disabled = false; return; }
-  }
-  const each = shrunk.length > 1 && !$("c-split").closest("label").hidden && $("c-split").checked;
+  return { id: state.capDraft, title: $("c-title").value, note: $("c-note").value, list: $("c-list").checked,
+    items: (state.capList || []).filter((i) => (i.text || "").trim()), lock: $("c-lock").checked, book: $("c-book").checked,
+    split: $("c-split").checked && !$("c-split").closest("label").hidden, project: state.capProject || null,
+    shared: !!state.capShared, share: s ? { url: s.url || "", text: s.text || "", title: s.title || "" } : null,
+    pics: state.capImages.length, at: Date.now() };
+}
+const draftEmpty = (d) => !(d.title.trim() || d.note.trim() || d.items.length || d.pics || d.share?.url || d.share?.text);
+function writeDraft() {
+  if ($("capture").hidden || state.saved || !state.capDraft) return;
+  clearTimeout(writeDraft.t);
+  const d = sheetDraft(), all = readDrafts();
+  if (draftEmpty(d)) delete all[d.id]; else all[d.id] = d;
+  keepDrafts(all);
+}
+function draftSoon() { clearTimeout(writeDraft.t); writeDraft.t = setTimeout(writeDraft, 400); }
+async function draftImages() {
+  if ($("capture").hidden || state.saved || !state.capDraft || !("caches" in window)) return;
+  const id = state.capDraft, pics = [...state.capImages];
   try {
-    let r;
+    const cache = await caches.open("hopper-draft");
+    for (const k of await cache.keys()) if (new URL(k.url).pathname.startsWith(`/draft/${id}/`)) await cache.delete(k);
+    for (let i = 0; i < pics.length; i++) await cache.put(`/draft/${id}/${i}`, new Response(pics[i]));
+  } catch { /* no cache: the words are still kept */ }
+  draftSoon();
+}
+async function draftPics(d) {
+  const out = [];
+  if (!d.pics || !("caches" in window)) return out;
+  try { const cache = await caches.open("hopper-draft"); for (let i = 0; i < d.pics; i++) { const r = await cache.match(`/draft/${d.id}/${i}`); if (r) out.push(await r.blob()); } } catch {}
+  return out;
+}
+async function dropDraft(id) {
+  const all = readDrafts(); delete all[id]; keepDrafts(all);
+  try { if ("caches" in window) { const cache = await caches.open("hopper-draft");
+    for (const k of await cache.keys()) if (new URL(k.url).pathname.startsWith(`/draft/${id}/`)) await cache.delete(k); } } catch {}
+}
+
+// Close the sheet, saving what's on it.
+function finishCapture() {
+  if ($("capture").hidden) return;
+  if (state.saved) { addNoteToSaved(); return; }
+  const d = sheetDraft(), pics = [...state.capImages];
+  if (draftEmpty(d)) { if (d.id) dropDraft(d.id); closeCapture(); return; }
+  writeDraft();
+  closeCapture();
+  saveDraft(d, pics);
+}
+
+// Make the note (or notes) a draft describes. On failure the sheet comes back with it, or, if another note is open
+// on the sheet by then, the draft waits on the phone and is saved the next time Hopper opens.
+async function saveDraft(d, pics, { quiet = false } = {}) {
+  const s = d.share, listing = d.list && !d.shared, typed = listing ? "" : d.note;
+  const payload = { action: "capture", title: d.title, url: s?.url || "", lock: d.lock,
+    text: d.shared ? (s?.text || "") : typed, note: d.shared ? typed : "",
+    // HOP-43: how the note came in, and whether the screen takes touch (iPads report themselves as Macs).
+    route: s ? "share" : "new", touch: navigator.maxTouchPoints > 1, book_page: d.book && pics.length > 0,
+    project_id: d.project || undefined, list_items: listing && d.items.length ? d.items : undefined };
+  const each = pics.length > 1 && d.split;
+  if (!quiet) toast("Saving…", null, 0);
+  try {
+    const shrunk = await Promise.all(pics.map(shrink)).catch(() => { throw new Error("Couldn't read the image"); });
+    let r, ids = [];
     if (each) {
-      // One at a time; a picture leaves the sheet once its note is saved, so a failure part-way never saves twice.
-      for (const im of shrunk) { r = await api({ ...payload, images: [im] }); state.capImages.shift(); }
+      // One at a time; a picture leaves the draft once its note is saved, so a failure part-way never saves twice.
+      while (shrunk.length) { r = await api({ ...payload, images: [shrunk[0]] }); ids.push(r?.saved?.id); shrunk.shift(); pics.shift(); }
     } else {
       if (shrunk.length) payload.images = shrunk;
-      r = await api(payload);
+      r = await api(payload); ids.push(r?.saved?.id);
     }
-    closeCapture();
+    if (d.id) dropDraft(d.id);
+    if (s && d.shared) clearSharedImages();
+    const n = ids.length;
     if (r?.already) toast(`Already in Hopper, saved ${fmtDate(r.saved.created_at)}`, { label: "Open", onclick: () => openNote(r.saved.id) });
-    else toast(each ? savedMessage(r).replace(/^Saved/, `Saved ${shrunk.length} notes`) : savedMessage(r));
+    else if (quiet) toast("Saved the note you were writing", r?.saved?.id ? { label: "Open", onclick: () => openNote(r.saved.id) } : null);
+    else toast(n > 1 ? savedMessage(r).replace(/^Saved/, `Saved ${n} notes`) : savedMessage(r), { label: "Undo", onclick: () => undoSave(ids.filter(Boolean)) });
     if (!state.q && !state.archived) resetFeed();
+  } catch (err) {
+    if ($("capture").hidden && !quiet) {
+      reopenCapture({ ...d, pics: pics.length }, pics);
+      toast(`Not saved yet: ${err.message}. Close the note to try again.`);
+    } else if (!quiet) toast(`Not saved yet: ${err.message}. Hopper will try again next time it opens.`);
   }
-  catch (err) { toast(err.message); if (each) renderCapturePreview(); }
-  $("capture-save").disabled = false;
-});
+}
+async function undoSave(ids) {
+  try {
+    for (const id of ids) await api({ action: "delete", id });
+    toast(ids.length > 1 ? `${ids.length} notes moved to the Bin` : "Moved to the Bin");
+    if (!state.q && !state.archived) resetFeed();
+  } catch (e) { toast(e.message); }
+}
+// Put a draft back on the sheet, words, list, switches and pictures.
+function reopenCapture(d, pics) {
+  const s = d.share ? { ...d.share, blobs: d.shared ? pics : [] } : null;
+  openCapture(s, null, d.project, false, d.id);
+  state.capImages = [...pics];
+  $("c-title").value = d.title; $("c-note").value = d.note;
+  $("c-lock").checked = d.lock; $("c-book").checked = d.book;
+  if (d.list && !$("c-list").closest("label").hidden) { $("c-list").checked = true; $("c-note").value = d.items.map((i) => i.text).join("\n"); setCaptureList(); }
+  renderCapturePreview();
+  $("c-split").checked = d.split && !$("c-split").closest("label").hidden;
+  requestAnimationFrame(() => { autosize($("c-title")); autosize($("c-note")); });
+}
+// A draft left on the phone (the app was closed mid-note, or a save failed) is saved when Hopper next opens.
+async function saveLeftDrafts() {
+  for (const d of Object.values(readDrafts())) {
+    if (!d?.id || d.id === state.capDraft) continue;
+    const pics = await draftPics(d);
+    const item = { title: "", note: "", items: [], share: null, ...d };
+    if (draftEmpty({ ...item, pics: pics.length })) { dropDraft(d.id); continue; }
+    await saveDraft(item, pics, { quiet: true }); // the draft stays on the phone until the save goes through
+  }
+}
 
 // The note added after a share: the why-saved line and any title change go on the saved note, then the lock.
 async function addNoteToSaved() {
@@ -3304,6 +3402,7 @@ async function addNoteToSaved() {
   const fields = {};
   if (why) fields.why_saved = why;
   if (title !== (saved.title || "").trim()) fields.title = title;
+  if ($("capture-save").disabled) return; // already saving: a second tap outside mustn't send it twice
   if (!Object.keys(fields).length && !lock && !book) { closeCapture(); return; }
   $("capture-save").disabled = true;
   try {
