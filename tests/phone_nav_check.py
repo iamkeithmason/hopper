@@ -33,6 +33,11 @@ window.fetch = async (url, o) => {
 """
 
 
+
+def to_boards(pg):
+    """Hopper opens on every note (15 Dec 2026); the project boards are a tap on the Projects | Notes switch."""
+    pg.locator("#notes-head .home-switch button:has-text('Projects')").click(); pg.wait_for_timeout(500)
+
 def chrome():
     for p in ("/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/opt/pw-browsers/chromium",
               "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"):
@@ -69,7 +74,7 @@ def main():
         W, H = 412, 892
         pg = b.new_page(viewport={"width": W, "height": H}, has_touch=True, is_mobile=True)
         errors = []; pg.on("pageerror", lambda e: errors.append(str(e)))
-        pg.goto(url); pg.wait_for_timeout(800)
+        pg.goto(url); pg.wait_for_timeout(800); to_boards(pg)
         check(pg.is_hidden("header#top") and pg.is_visible("#lbar"), "the bottom bar replaces the top header")
         nb, ob = box(pg, "#lb-new"), box(pg, "#lb-open")
         check(nb["x"] >= 16 and nb["x"] < ob["x"] and nb["y"] > H * 0.85, f"New sits bottom left, at least 16px from the edge ({nb})")
@@ -139,7 +144,7 @@ def main():
         check(not errors, f"no script errors ({errors[:2]})")
 
         d = b.new_page(viewport={"width": 1440, "height": 900})
-        d.goto(url); d.wait_for_timeout(800)
+        d.goto(url); d.wait_for_timeout(800); to_boards(d)
         check(d.is_visible("header#top") and d.is_hidden("#lbar") and d.is_hidden("#d-back"), "desktop keeps the top header")
         b.close()
     srv.shutdown()

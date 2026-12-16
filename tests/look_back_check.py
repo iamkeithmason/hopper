@@ -60,6 +60,11 @@ window.fetch = async (url, o) => {
 """
 
 
+
+def to_boards(pg):
+    """Hopper opens on every note (15 Dec 2026); the project boards are a tap on the Projects | Notes switch."""
+    pg.locator("#notes-head .home-switch button:has-text('Projects')").click(); pg.wait_for_timeout(500)
+
 def chrome():
     for p in ("/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/opt/pw-browsers/chromium",
               "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"):
@@ -106,7 +111,7 @@ def main():
         # ---- computer ----
         pg = b.new_page(viewport={"width": 1440, "height": 900})
         errors = []; pg.on("pageerror", lambda e: errors.append(str(e)))
-        pg.goto(url); pg.wait_for_timeout(900)
+        pg.goto(url); pg.wait_for_timeout(900); to_boards(pg)
         kinds = pg.eval_on_selector_all("#kinds-grid > .board", "(s) => s.map((x) => x.dataset.kind)")
         check(kinds[:2] == ["look-back", "books"], f"Look back leads Hopper's own boards, before Books ({kinds})")
         tile = pg.inner_text('.board[data-kind="look-back"]')
@@ -157,7 +162,7 @@ def main():
         # ---- phone ----
         ph = b.new_page(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True)
         perr = []; ph.on("pageerror", lambda e: perr.append(str(e)))
-        ph.goto(url); ph.wait_for_timeout(900)
+        ph.goto(url); ph.wait_for_timeout(900); to_boards(ph)
         ph.evaluate("window.LB.answers = {}")
         ph.reload(); ph.wait_for_timeout(900)
         ph.evaluate("window.LB.answers = {}")
@@ -168,7 +173,7 @@ def main():
         check("Look back" in ph.inner_text("#nav-sheet") if ph.locator("#nav-sheet").count() else "Look back" in ph.inner_text("body"),
               "phone: the navigation sheet lists Look back")
         ph.keyboard.press("Escape"); ph.wait_for_timeout(300)
-        ph.goto(url); ph.wait_for_timeout(900)
+        ph.goto(url); ph.wait_for_timeout(900); to_boards(ph)
         ph.click('.board[data-kind="look-back"]'); ph.wait_for_timeout(600)
         keep, forget = ph.locator("#rv-keep").bounding_box(), ph.locator("#rv-forget").bounding_box()
         check(keep["x"] < 60 and keep["y"] > 700 and forget["x"] > keep["x"] + keep["width"], f"phone: Keep is bottom left, Forget away to the right ({keep}, {forget})")

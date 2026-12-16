@@ -65,6 +65,11 @@ window.fetch = async (url, o) => {
 """ % (json.dumps(BOOKS), json.dumps(NOTE), json.dumps(COVER))
 
 
+
+def to_boards(pg):
+    """Hopper opens on every note (15 Dec 2026); the project boards are a tap on the Projects | Notes switch."""
+    pg.locator("#notes-head .home-switch button:has-text('Projects')").click(); pg.wait_for_timeout(500)
+
 def chrome():
     for p in ("/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/opt/pw-browsers/chromium",
               "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"):
@@ -99,7 +104,7 @@ def main():
             ctx = b.new_context(viewport=vp, device_scale_factor=2 if SHOTS else 1)
             pg = ctx.new_page()
             errors = []; pg.on("pageerror", lambda e: errors.append(str(e)))
-            pg.goto(url); pg.wait_for_timeout(700)
+            pg.goto(url); pg.wait_for_timeout(700); to_boards(pg)
             sent = lambda a: [x for x in pg.evaluate("() => window.__sent") if x["action"] == a]
             shot = lambda f: SHOTS and (os.makedirs(SHOTS, exist_ok=True) or pg.screenshot(path=os.path.join(SHOTS, f"books-{f}-{name}.png")))
 

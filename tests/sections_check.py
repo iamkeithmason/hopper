@@ -54,6 +54,11 @@ window.fetch = async (url, o) => {
 """
 
 
+
+def to_boards(pg):
+    """Hopper opens on every note (15 Dec 2026); the project boards are a tap on the Projects | Notes switch."""
+    pg.locator("#notes-head .home-switch button:has-text('Projects')").click(); pg.wait_for_timeout(500)
+
 def chrome():
     for p in ("/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/opt/pw-browsers/chromium",
               "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"):
@@ -95,7 +100,7 @@ def main():
         errors = []; pg.on("pageerror", lambda e: errors.append(str(e)))
         calls = lambda a: pg.evaluate(f"() => CALLS.filter((c) => c.action === '{a}')")
         cardnames = lambda: pg.eval_on_selector_all("#topic-cards .tcard .t-name", "(c) => c.map((x) => x.textContent)")
-        pg.goto(url); pg.wait_for_timeout(800)
+        pg.goto(url); pg.wait_for_timeout(800); to_boards(pg)
         check(pg.text_content('.board[data-project="l"] .b-meta') == "712 notes · 3 sections" and pg.text_content('.board[data-project="e"] .b-meta') == "272 notes · 2 topics",
               "a board counts sections when the project has them, topics otherwise")
         pg.click('.board[data-project="l"]'); pg.wait_for_timeout(600)
@@ -139,12 +144,12 @@ def main():
         check(calls("tag")[-1].get("op") == "remove" and calls("tag")[-1].get("section_id") == "s2", "✕ takes the note out of a section")
         body = pg.inner_text("body")
         check("null" not in body and "undefined" not in body, "no null or undefined text")
-        pg.goto(url); pg.wait_for_timeout(800)
+        pg.goto(url); pg.wait_for_timeout(800); to_boards(pg)
         pg.click('.board[data-project="e"]'); pg.wait_for_timeout(600)
         check(cardnames() == ["All topics", "Theology", "History", "Section"] and pg.inner_text("#topic-cards .tcard.add .t-meta") == "Make your own",
               f"a project without sections keeps the AI's topics and offers its own ({cardnames()})")
         check(pg.locator("#topic-cards .tcard:has-text('Theology') .tc.solo img").count() == 1, "a topic card with one picture shows it whole, no empty tiles")
-        pg.goto(url); pg.wait_for_timeout(800)
+        pg.goto(url); pg.wait_for_timeout(800); to_boards(pg)
         check(pg.text_content('.board[data-project="o"] .b-meta') == "1 note", "a one-note project's board doesn't count topics")
         pg.click('.board[data-project="o"]'); pg.wait_for_timeout(600)
         check(cardnames() == ["Section"], f"topics that hold every note in the project aren't shown, nor All topics ({cardnames()})")
@@ -154,7 +159,7 @@ def main():
         W, H = 412, 892
         ph = b.new_page(viewport={"width": W, "height": H}, has_touch=True, is_mobile=True)
         perr = []; ph.on("pageerror", lambda e: perr.append(str(e)))
-        ph.goto(url); ph.wait_for_timeout(800)
+        ph.goto(url); ph.wait_for_timeout(800); to_boards(ph)
         ph.tap('.board[data-project="l"]'); ph.wait_for_timeout(700)
         cards = ph.eval_on_selector_all("#lb-topics .tcard .t-name", "(c) => c.map((x) => x.textContent)")
         check(ph.is_visible("#lb-topics") and cards[0] == "All sections" and cards[-1] == "Section", f"phone: sections sit above the bar, ＋ Section last ({cards})")
@@ -162,7 +167,7 @@ def main():
         ph.tap("#lb-topics .tcard.add"); ph.wait_for_timeout(400)
         check(ph.is_visible("#new-section"), "phone: ＋ Section opens the sheet")
         shot(ph, "phone-new-section")
-        ph.goto(url); ph.wait_for_timeout(800)
+        ph.goto(url); ph.wait_for_timeout(800); to_boards(ph)
         ph.tap('.board[data-project="i"]'); ph.wait_for_timeout(700)
         cards = ph.eval_on_selector_all("#lb-topics .tcard .t-name", "(c) => c.map((x) => x.textContent)")
         check(ph.is_visible("#lb-topics") and cards == ["Section"], f"phone: a project with no topics still offers ＋ Section ({cards})")

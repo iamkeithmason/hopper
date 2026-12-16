@@ -1,7 +1,7 @@
 """Sorting notes into sections (7 Dec 2026, Keith chose "Build it as shown" from the mock-up).
 
-Inside a project with sections, with no section picked, the feed is an Unsorted inbox under the section cards. Checks
-that the inbox asks for unsorted notes and shows their count in an Unsorted | All switch, that a guess chip files a note
+Inside a project with sections, with no section picked, the feed shows all its notes (15 Dec 2026; the Unsorted inbox
+until then) under the section cards, with an All | Unsorted switch. Checks that the inbox asks for unsorted notes and shows their count in an Unsorted | All switch, that a guess chip files a note
 in one tap (the card leaves, the section counts it, Undo takes it out again), that dragging a note onto a section card
 files it there (and doesn't open the note), that All shows every note without chips, that an empty inbox says All
 sorted, that a project without sections and a picked section show no switch, and on a phone that holding a note opens
@@ -49,6 +49,11 @@ window.fetch = async (url, o) => {
 };
 """
 
+
+
+def to_boards(pg):
+    """Hopper opens on every note (15 Dec 2026); the project boards are a tap on the Projects | Notes switch."""
+    pg.locator("#notes-head .home-switch button:has-text('Projects')").click(); pg.wait_for_timeout(500)
 
 def chrome():
     for p in ("/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/opt/pw-browsers/chromium",
@@ -98,8 +103,13 @@ def main():
         # ---- computer ----
         pg = b.new_page(viewport={"width": 1440, "height": 900})
         errors = []; pg.on("pageerror", lambda e: errors.append(str(e)))
-        pg.goto(url); pg.wait_for_timeout(800)
+        pg.goto(url); pg.wait_for_timeout(800); to_boards(pg)
         pg.click('.board[data-project="l"]'); pg.wait_for_timeout(800)
+        # 15 Dec 2026 (Keith): a project opens on all its notes, sorted or not; the inbox is a tap on Unsorted.
+        segs = pg.eval_on_selector_all("#sort-head .seg button", "(b) => b.map((x) => [x.textContent, x.getAttribute('aria-pressed')])")
+        check(not pg.evaluate(feeds)[-1].get("unsorted") and pg.locator("#feed .c-guess").count() == 0 and segs[:2] == [["All · 20", "true"], ["Unsorted", "false"]],
+              f"a sectioned project opens on All, before Unsorted ({segs})")
+        pg.click("#sort-head .seg button:has-text('Unsorted')"); pg.wait_for_timeout(800)
         check(pg.evaluate(feeds)[-1].get("unsorted") is True and pg.evaluate(feeds)[-1].get("stacked") is False, "a sectioned project's feed asks for the unsorted inbox, never stacked")
         check(pg.is_visible("#sort-head") and "Unsorted · 4" in pg.inner_text("#sort-head"), f"the switch counts the inbox ({pg.inner_text('#sort-head')!r})")
         check(pg.locator("#feed .card").count() == 4, "the inbox holds the unsorted notes")
@@ -129,14 +139,14 @@ def main():
         pg.click("#sort-head .seg button:has-text('Unsorted')"); pg.wait_for_timeout(600)
         for _ in range(3):
             pg.locator("#feed .c-guess").first.click(); pg.wait_for_timeout(450)
-        check(pg.is_visible("#sort-empty") and "All sorted" in pg.inner_text("#sort-empty") and pg.inner_text("#sort-head").strip().startswith("Unsorted"),
+        check(pg.is_visible("#sort-empty") and "All sorted" in pg.inner_text("#sort-empty") and pg.get_attribute("#sort-head .seg button:has-text('Unsorted')", "aria-pressed") == "true",
               "an empty inbox says All sorted")
         shot(pg, "desktop-all-sorted")
         pg.click("#sort-all"); pg.wait_for_timeout(600)
         check(pg.is_hidden("#sort-empty") and pg.locator("#feed .card").count() == 10, "Show all notes switches to All")
         pg.click("#topic-cards .tcard:has-text('Houses')"); pg.wait_for_timeout(600)
         check(pg.is_hidden("#sort-head") and not pg.evaluate(feeds)[-1].get("unsorted"), "a picked section shows its notes, no switch")
-        pg.goto(url); pg.wait_for_timeout(800)
+        pg.goto(url); pg.wait_for_timeout(800); to_boards(pg)
         pg.click('.board[data-project="e"]'); pg.wait_for_timeout(600)
         check(pg.is_hidden("#sort-head") and not pg.evaluate(feeds)[-1].get("unsorted") and pg.locator("#feed .c-guess").count() == 0,
               "a project without sections has no inbox")
@@ -147,8 +157,9 @@ def main():
         # ---- phone ----
         ph = b.new_page(viewport={"width": 412, "height": 892}, has_touch=True, is_mobile=True)
         perr = []; ph.on("pageerror", lambda e: perr.append(str(e)))
-        ph.goto(url); ph.wait_for_timeout(800)
+        ph.goto(url); ph.wait_for_timeout(800); to_boards(ph)
         ph.tap('.board[data-project="l"]'); ph.wait_for_timeout(800)
+        ph.tap("#sort-head .seg button:has-text('Unsorted')"); ph.wait_for_timeout(800)
         check(ph.is_visible("#sort-head") and "Unsorted · 4" in ph.inner_text("#sort-head"), "phone: the switch shows")
         sh, lb = ph.locator("#sort-head").bounding_box(), ph.locator("#lb-topics").bounding_box()
         check(sh["y"] + sh["height"] <= lb["y"], "phone: the switch clears the section cards")

@@ -4,7 +4,7 @@ A project holds only what Keith filed. Hopper's own guess is a dashed chip on th
 Suggested list. Checks that boards count what's filed and say how many suggestions wait (an empty project says No notes
 yet and opens on its suggestions), that the project switch reads In project · N | Suggested · M and asks the feed for
 suggested notes, that Add confirms the project and ✕ refuses it (the card leaves, counts move, Undo restores through
-unsuggest), that a sectioned project offers Unsorted | All | Suggested, and that on a note the chip adds or refuses with
+unsuggest), that a sectioned project offers All | Unsorted | Suggested, and that on a note the chip adds or refuses with
 a why line. Runs the real app against a fake API in headless Chrome, on a computer and a phone.
 Run:  python3 tests/suggested_projects_check.py      (SUG_SHOTS=dir to save screenshots)
 """
@@ -48,6 +48,11 @@ window.fetch = async (url, o) => {
 """
 
 
+
+def to_boards(pg):
+    """Hopper opens on every note (15 Dec 2026); the project boards are a tap on the Projects | Notes switch."""
+    pg.locator("#notes-head .home-switch button:has-text('Projects')").click(); pg.wait_for_timeout(500)
+
 def chrome():
     for p in ("/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/opt/pw-browsers/chromium",
               "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"):
@@ -87,7 +92,7 @@ def main():
         # ---- computer ----
         pg = b.new_page(viewport={"width": 1440, "height": 900})
         errors = []; pg.on("pageerror", lambda e: errors.append(str(e)))
-        pg.goto(url); pg.wait_for_timeout(800)
+        pg.goto(url); pg.wait_for_timeout(800); to_boards(pg)
         check("4 notes" in meta(pg, "p") and "3 suggested" in meta(pg, "p"), f"a board counts what's filed and the suggestions ({meta(pg, 'p')!r})")
         check("no notes yet" in meta(pg, "d") and "2 suggested" in meta(pg, "d"), f"an empty project says so ({meta(pg, 'd')!r})")
         check("suggested" not in meta(pg, "e"), "a project with no suggestions doesn't mention them")
@@ -118,17 +123,17 @@ def main():
         t = last(pg, "tag")
         check(t.get("op") == "remove" and t.get("name") == "Portfolio and job search", f"✕ refuses the project ({t})")
         check("won't suggest" in pg.inner_text("#toast") and "In project · 4" in pg.inner_text("#sort-head"), "a refusal says so and files nothing")
-        pg.goto(url); pg.wait_for_timeout(800)
+        pg.goto(url); pg.wait_for_timeout(800); to_boards(pg)
         pg.click('.board[data-project="d"]'); pg.wait_for_timeout(800)
         check(pg.evaluate(feeds)[-1].get("suggested") is True, "an empty project opens on its suggestions")
-        pg.goto(url); pg.wait_for_timeout(800)
+        pg.goto(url); pg.wait_for_timeout(800); to_boards(pg)
         pg.click('.board[data-project="l"]'); pg.wait_for_timeout(800)
         segs = pg.eval_on_selector_all("#sort-head .seg button", "(b) => b.map((x) => x.textContent)")
-        check(len(segs) == 3 and segs[0].startswith("Unsorted") and segs[1] == "All" and segs[2].startswith("Suggested"), f"a sectioned project offers Unsorted | All | Suggested ({segs})")
+        check(len(segs) == 3 and segs[0].startswith("All") and segs[1].startswith("Unsorted") and segs[2].startswith("Suggested"), f"a sectioned project offers All | Unsorted | Suggested (15 Dec 2026) ({segs})")
         pg.click("#sort-head .seg button:has-text('Suggested')"); pg.wait_for_timeout(700)
         check(pg.evaluate(feeds)[-1].get("suggested") is True and pg.locator("#feed .c-guess.c-no").count() == 1 and not pg.evaluate(feeds)[-1].get("unsorted"),
               "its Suggested list shows suggestions, not the sorting inbox")
-        pg.goto(url); pg.wait_for_timeout(800)
+        pg.goto(url); pg.wait_for_timeout(800); to_boards(pg)
         pg.click('.board[data-project="e"]'); pg.wait_for_timeout(700)
         check(pg.is_hidden("#sort-head"), "a project with no suggestions and no sections shows no switch")
         # On a note
@@ -154,7 +159,7 @@ def main():
         # ---- phone ----
         ph = b.new_page(viewport={"width": 412, "height": 892}, has_touch=True, is_mobile=True)
         perr = []; ph.on("pageerror", lambda e: perr.append(str(e)))
-        ph.goto(url); ph.wait_for_timeout(800)
+        ph.goto(url); ph.wait_for_timeout(800); to_boards(ph)
         ph.tap('.board[data-project="p"]'); ph.wait_for_timeout(800)
         ph.tap("#sort-head .seg button:has-text('Suggested')"); ph.wait_for_timeout(800)
         check(ph.locator("#feed .c-sug").count() == 3 and "Tap Add" in ph.inner_text("#sort-head"), "phone: the Suggested list shows, with a tap hint")

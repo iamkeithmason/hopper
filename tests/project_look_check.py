@@ -32,6 +32,11 @@ STUB = BASE.replace(
 assert "realFetch" in STUB and "style_project" in STUB and 'ink: { l: "purple"' in STUB, "the base stub changed; update this check"
 
 
+
+def to_boards(pg):
+    """Hopper opens on every note (15 Dec 2026); the project boards are a tap on the Projects | Notes switch."""
+    pg.locator("#notes-head .home-switch button:has-text('Projects')").click(); pg.wait_for_timeout(500)
+
 def main():
     tmp = tempfile.mkdtemp()
     shutil.copytree(os.path.join(ROOT, "app"), tmp, dirs_exist_ok=True)
@@ -67,7 +72,7 @@ def main():
             pg = b.new_page(viewport={"width": 1440, "height": 900}, color_scheme=scheme)
             errors = []; pg.on("pageerror", lambda e: errors.append(str(e)))
             calls = lambda a: pg.evaluate(f"() => CALLS.filter((c) => c.action === '{a}')")
-            pg.goto(url); pg.wait_for_timeout(1200)
+            pg.goto(url); pg.wait_for_timeout(1200); to_boards(pg)
             lur = pg.evaluate(look, '.board[data-project="l"] .b-name .pi')
             check(bool(lur) and lur["href"] == "/icons/ph/castle-turret.svg#f" and lur["ink"] == riso(pg, "purple") and lur["drawn"],
                   f"{scheme}: Lurûn's board prints a castle turret in purple, both plates drawn ({lur})")
@@ -116,7 +121,7 @@ def main():
         # ---- phone ----
         ph = b.new_page(viewport={"width": 412, "height": 892}, has_touch=True, is_mobile=True)
         perr = []; ph.on("pageerror", lambda e: perr.append(str(e)))
-        ph.goto(url); ph.wait_for_timeout(1000)
+        ph.goto(url); ph.wait_for_timeout(1000); to_boards(ph)
         ph.tap('.board[data-project="e"]'); ph.wait_for_timeout(700)
         bar = ph.evaluate(look, '#lb-where .pi')
         check(bool(bar) and "pen-nib" in bar["href"], f"phone: the bar names the project with its icon ({bar})")
@@ -135,7 +140,7 @@ def main():
 
         # A note's chips (computer): the project chip carries the project's icon.
         pg = b.new_page(viewport={"width": 1440, "height": 900})
-        pg.goto(url); pg.wait_for_timeout(900)
+        pg.goto(url); pg.wait_for_timeout(900); to_boards(pg)
         pg.click('.board[data-project="l"]'); pg.wait_for_timeout(700)
         pg.click(".feed .card"); pg.wait_for_timeout(900)
         chip = pg.evaluate(look, "#d-chips .chip .pi")
