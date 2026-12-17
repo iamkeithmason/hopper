@@ -121,14 +121,14 @@ def main():
         pg.click('.board[data-project="l"]'); pg.wait_for_timeout(500)
         check(pg.evaluate(feeds)[-1].get("kind") is None, "opening a project after a smart board drops the kind")
 
-        pg.fill("#q", "app screenshots"); pg.press("#q", "Enter"); pg.wait_for_timeout(700)
+        pg.fill("#q", "app screenshots"); pg.wait_for_timeout(1100)  # typing searches as you go; Enter would make a chip (HOP-92)
         st = pg.inner_text("#status")
         check("All 59 notes in App screens first" in st and pg.locator("#status button:has-text('Open App screens')").count() == 1,
               f"a search naming a board says it brings the whole board and offers to open it ({st})")
         shot(pg, "desktop-search")
         pg.click("#status button"); pg.wait_for_timeout(500)
         check(pg.evaluate(feeds)[-1].get("kind") == "app" and pg.input_value("#q") == "", "Open App screens opens the board and clears the search")
-        pg.fill("#q", "rainy cottages"); pg.press("#q", "Enter"); pg.wait_for_timeout(600)
+        pg.fill("#q", "rainy cottages"); pg.wait_for_timeout(1100)  # typing searches as you go; Enter would make a chip (HOP-92)
         check(pg.inner_text("#status").startswith("Closest matches"), "an ordinary search reads as before")
         check(not errors, f"no script errors on a computer ({errors[:2]})")
 

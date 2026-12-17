@@ -121,7 +121,29 @@ header#top { position: sticky; top: 0; z-index: 10; background: var(--bg); paddi
 header#top.hide { transform: translateY(-100%); }
 @media (prefers-reduced-motion: no-preference) { header#top { transition: transform var(--dur-state) var(--ease-out); } }
 .bar { display: flex; gap: var(--space-6); align-items: center; }
-#search-form { flex: 1; }
+#search-form { flex: 1; display: flex; align-items: center; gap: var(--space-4); min-width: 0; }
+/* Narrowing a search step by step (HOP-92, 16 Dec 2026): with chips, the field's pill holds them and the words typed. */
+#search-form.has-chips { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-full); padding: var(--space-4) var(--space-4) var(--space-4) var(--space-6); }
+#search-form.has-chips #q { border: 0; background: none; padding: var(--space-6) var(--space-8); min-width: 0; flex: 1; }
+#search-form.has-chips #q:focus { outline: none; }
+#search-form.has-chips:focus-within { outline: 2px solid var(--brand-blue); outline-offset: -1px; }
+.q-chips { display: flex; gap: var(--space-4); flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.q-chips:empty { display: none; }
+/* A step: words in Hopper's blue, a time in its orange, a colour with its swatch, a project with its ink, a word left
+   out in the danger colour. Each takes itself off when tapped. Offered steps (.sugg) are outlined and carry a count. */
+.qchip { flex: none; display: inline-flex; align-items: center; gap: var(--space-4); border-radius: var(--radius-full); padding: var(--space-4) var(--space-10); background: var(--chip); color: var(--brand-ink); font-size: var(--fs-label); line-height: var(--lh-label); font-weight: 600; white-space: nowrap; }
+.qchip svg { width: 1em; height: 1em; fill: currentColor; flex: none; }
+.qchip > svg:last-child { opacity: .6; }
+.qchip.time { color: var(--ink-orange); }
+.qchip.kind, .qchip.colour, .qchip.project { color: var(--ink); }
+.qchip.not { color: var(--danger); }
+.qchip .colour-dot { display: inline-block; width: 12px; height: 12px; border-radius: var(--radius-full); box-shadow: var(--ring); }
+.qchip .pi { width: 1em; height: 1em; margin: 0; }
+.qchip.sugg { background: var(--card); box-shadow: var(--ring); font-weight: 400; color: var(--ink); }
+.qchip.sugg.time { color: var(--ink-orange); }
+.qchip .qc-n { font-family: var(--font-slug); font-size: var(--fs-caption); line-height: var(--lh-caption); color: var(--soft); }
+.narrow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-6); padding: var(--space-4) var(--space-16) var(--space-8); }
+.qn-lab { font-family: var(--font-slug); font-size: var(--fs-caption); line-height: var(--lh-caption); color: var(--soft); text-transform: uppercase; letter-spacing: var(--caps); margin-right: var(--space-4); }
 /* Wide screens: search sits at a comfortable width and widens while you use it. */
 #q { border-radius: var(--radius-full); padding: var(--space-10) var(--space-16); background: var(--card); }
 .icon-btn { width: 40px; height: 40px; border-radius: var(--radius-full); font-size: var(--fs-title); line-height: var(--lh-title); color: var(--mid); flex: none; }
@@ -554,6 +576,10 @@ body.file-over main { outline: 2px dashed var(--mid); outline-offset: -6px; } /*
   .lb-topics::-webkit-scrollbar { display: none; }
   .lb-topics button { flex: none; background: var(--card); border-radius: var(--radius-full); padding: var(--space-8) var(--space-14); font-size: var(--fs-label); line-height: var(--lh-label); box-shadow: var(--ring), var(--shadow-low); }
   .lb-topics button.on { background: var(--brand-ink); color: var(--card); box-shadow: none; }
+  /* Phone: the search's chips, then the offered steps, in one row above the bar; the computer's row under the header goes. */
+  .narrow { display: none; }
+  .lb-topics .qchip { padding: var(--space-8) var(--space-12); background: var(--chip); box-shadow: var(--shadow-low); }
+  .lb-topics .qchip.sugg { box-shadow: var(--ring), var(--shadow-low); }
   #home:has(.lb-topics:not([hidden])) main { padding-bottom: calc(env(safe-area-inset-bottom) + var(--clear-bar-topics)); }
   body:has(.lb-topics:not([hidden])) .toast { bottom: calc(env(safe-area-inset-bottom) + 124px); }
   .lb-new { width: var(--size-bar); height: var(--size-bar); border-radius: var(--radius-full); background: var(--brand-orange); color: var(--on-brand-orange); display: grid; place-items: center; flex: none; box-shadow: var(--shadow-float); }
@@ -596,11 +622,11 @@ body.file-over main { outline: 2px dashed var(--mid); outline-offset: -6px; } /*
   .menu-pop { top: auto; bottom: calc(env(safe-area-inset-bottom) + 62px); display: flex; flex-direction: column-reverse; }
   .menu-pop { transform-origin: bottom right; }
 
-  /* capture: Save first, under the thumb; Cancel at the far end */
+  /* capture: Done first, under the thumb (closing saves the note, HOP-103) */
   .capture .actions #capture-save, .capture .actions #np-go { order: -3; height: 48px; border-radius: var(--radius-full); padding: 0 var(--space-24); }
   .capture .actions label:has(#c-file) { order: -2; }
   .capture .actions label:has(#c-lock) { order: -1; }
-  .capture .actions #capture-cancel, .capture .actions #np-cancel { order: 2; }
+  .capture .actions #np-cancel { order: 2; }
   .capture .actions { flex-wrap: wrap; justify-content: flex-start; } /* Book page made the row wider than a phone, pushing Save off the left */
 
   /* tag picker: the filter sits at the bottom, above the keyboard */
@@ -1179,6 +1205,10 @@ body.sorting-drag .toast { visibility: hidden; }
 .bk-tx { display: flex; flex-direction: column; min-width: 0; }
 .bk-row .bk-t { font-family: var(--font-display); font-weight: 600; font-size: var(--fs-body); line-height: var(--lh-body); overflow-wrap: anywhere; }
 .bk-st button { padding: var(--space-6) var(--space-10); }
+/* HOP-86: a book's reading status under it in the note view, and why it says Reading when Keith never set it. */
+.bk-st-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8) var(--space-12); margin-top: var(--space-12); }
+.bk-st-why { margin: var(--space-8) 0 0; font-size: var(--fs-label); line-height: var(--lh-label); }
+.bk-st-line .bk-st-why { margin: 0; }
 @media (max-width: 699px) {
   .books { padding-top: var(--clear-wordmark); padding-bottom: var(--clear-bar); }
   .bk-wall { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-16) var(--space-10); }

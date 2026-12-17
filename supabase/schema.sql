@@ -51,6 +51,10 @@
 -- 20261211090000_hopper_thumbnails: hopper.signed_urls and hopper.thumb_failures (below), attachments.thumbnail_path
 -- filled by hopper-thumb, hopper.thumbs_waiting(), thumbs_orphaned(), thumb_sweep() with settings.auto_thumbs and
 -- thumb_width, the hopper-thumb-sweep cron job (even minutes), and the notes_forget_signed_on_lock trigger.
+-- 20261216161546_hopper_reading_from_pages (HOP-86): works.status_by, hopper.reading_from_pages() and the
+-- note_works_reading_from_pages trigger (pages saved in the last 60 days mark their book Reading), backfill.
+-- 20261216161538_hopper_artifacts (HOP-80): hopper.artifacts and hopper.artifact_notes (below), written by hopper-mcp's
+-- attach_artifact.
 --
 -- Extensions used (in schema extensions): vector, pg_net, pg_cron.
 -- Grants: every table and view here has access revoked from public, anon and authenticated.
@@ -268,6 +272,7 @@ create table hopper.works (
   isbn text,
   reading_status text check (reading_status in ('to', 'reading', 'read')), -- Keith's own, on the Books board
   status_at timestamptz,
+  status_by text check (status_by in ('keith', 'pages')), -- who set reading_status: Keith, or saving pages (HOP-86)
   not_book boolean not null default false, -- "Not a book": off the Books board for good
   blurb jsonb, -- { v, about, why, sure, doubt, notes, model, at }: hopper-book's two lines, from unlocked notes only
   constraint works_title_person_id_key unique (title, person_id)
@@ -447,6 +452,27 @@ create table hopper.review_rounds (
 -- function hopper.passage_source(p_note uuid) returns text (the work a passage is from, else the note itself)
 -- function hopper.review_pick(p_n integer default 10, p_min_age interval default '30 days') returns setof uuid
 
+-- Work Claude made from Hopper (HOP-80, 16 Dec 2026): a link back to the notes and project it came from.
+create table hopper.artifacts (
+  id uuid not null default gen_random_uuid() primary key,
+  url text not null unique,                  -- http or https
+  kind text not null,                        -- wireframe, mockup, prototype, brief, design-md, doc, deck, other
+  title text not null,                       -- up to 120 characters
+  about text,                                -- one line, up to 400 characters
+  project_id uuid references hopper.projects(id) on delete set null,
+  made_by text not null default 'claude',
+  embedding extensions.vector(384),          -- gte-small of title and about
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table hopper.artifact_notes (
+  artifact_id uuid not null references hopper.artifacts(id) on delete cascade,
+  note_id uuid not null references hopper.notes(id) on delete cascade,
+  added_at timestamptz not null default now(),
+  primary key (artifact_id, note_id)
+);
+
 -- Functions
 
 -- The reference model: medium inferred from what arrived, for every capture route, marked inferred
@@ -624,3 +650,20 @@ create or replace view hopper.revisits_weekly as
   select ev.week, ev.actor, ev.event, ev.events, coalesce(ag.notes, 0) as notes, ag.median_age_days,
          coalesce(ag.notes_older_than_90_days, 0) as notes_older_than_90_days
   from ev left join ag using (week, actor, event);
+
+-- HOP-86: saving pages of a book marks it Reading (only pages saved in the last 60 days; To read or no status only).
+create or replace function hopper.reading_from_pages() returns trigger
+  language plpgsql security definer set search_path to '' as $$
+begin
+  if new.added_by not in ('reader', 'keith') then return new; end if;
+  update hopper.works w set reading_status = 'reading', status_at = now(), status_by = 'pages'
+  from hopper.notes n
+  where w.id = new.work_id and n.id = new.note_id
+    and w.kind = 'book' and not w.not_book
+    and (w.reading_status is null or w.reading_status = 'to')
+    and n.medium = 'book-page' and n.deleted_at is null
+    and n.created_at > now() - interval '60 days';
+  return new;
+end $$;
+create trigger note_works_reading_from_pages after insert or update of added_by on hopper.note_works
+  for each row execute function hopper.reading_from_pages();

@@ -71,6 +71,7 @@
     <div class="bar">
       <a href="/" class="wm-home" aria-label="Hopper, home"><svg class="wordmark" aria-hidden="true"><use href="#i-wordmark"/></svg></a>
       <form id="search-form" role="search">
+        <span id="q-chips" class="q-chips"></span>
         <input id="q" type="search" placeholder="Search by meaning…" autocomplete="off" enterkeyhint="search">
       </form>
       <button id="new-btn" class="icon-btn" aria-label="New" aria-haspopup="menu" aria-expanded="false" aria-controls="new-menu"><svg><use href="#i-plus"/></svg></button>
@@ -109,6 +110,8 @@
     <!-- Sorting into sections (7 Dec 2026): inside a project with sections, Unsorted | All, then the inbox or All sorted. -->
     <div id="sort-head" class="sort-head" hidden></div>
     <div id="sort-empty" class="empty-state" hidden><span class="riso-tick" aria-hidden="true"><svg viewBox="0 0 256 256" aria-hidden="true"><use href="/icons/ph/check-fat.svg#f"/></svg></span><h3>All sorted</h3><p class="muted">Every note in this project is in a section.</p><button type="button" id="sort-all" class="chip-btn">Show all notes</button></div>
+    <!-- Narrowing a search (HOP-92): the next steps, each with how many notes it keeps. On a phone they sit above the bar. -->
+    <nav id="narrow" class="narrow" aria-label="Narrow the search" hidden></nav>
     <p id="status" class="muted center"></p>
     <div id="empty" hidden></div>
     <div id="pinned-wrap" hidden><h4 class="section-label">Pinned</h4><div id="pinned" class="feed"></div><h4 class="section-label">Others</h4></div>
@@ -122,6 +125,7 @@
        opens the navigation sheet. Inside a project, its topics float just above the bar. The top header is hidden below 700px. -->
   <div id="lbar" class="lbar">
     <nav id="lb-topics" class="lb-topics" aria-label="Topics" hidden></nav>
+    <nav id="lb-narrow" class="lb-topics lb-narrow" aria-label="Search steps" hidden></nav>
     <div class="lb-row">
     <button id="lb-new" class="lb-new" aria-label="New note"><svg><use href="#i-plus"/></svg></button>
     <button id="lb-open" class="lb-pill" aria-label="Search, projects and views"><svg><use href="#i-search"/></svg><span id="lb-where">All notes</span><span id="lb-hint">· Search, projects…</span></button>
@@ -343,8 +347,7 @@
       <label class="lock-toggle" title="Pages of a book: Hopper reads the words and works out the book" hidden><input id="c-book" type="checkbox"><svg><use href="#i-book"/></svg><span>Book page</span></label>
       <label class="lock-toggle" title="Add an image (or paste one)"><input id="c-file" type="file" accept="image/*" multiple><svg><use href="#i-image"/></svg><span>Image</span></label>
       <span class="spacer"></span>
-      <button type="button" id="capture-cancel">Cancel</button>
-      <button type="submit" class="primary" id="capture-save">Save</button>
+      <button type="submit" class="primary" id="capture-save">Done</button>
     </div>
   </form>
 </section>

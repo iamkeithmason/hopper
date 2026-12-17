@@ -239,7 +239,7 @@ def render(app_dir, extra_css=""):
                 if phone: pg.click("#lb-new"); pg.wait_for_timeout(400); read("new sheet"); pg.click("#nw-note")
                 else: pg.click("#new-btn"); pg.mouse.move(0, 0); pg.wait_for_timeout(300); read("new menu"); pg.click("#nm-note")  # pointer off +, whose hover grows it
                 pg.wait_for_timeout(400); read("capture sheet")
-                pg.click("#capture-cancel"); pg.wait_for_timeout(300)
+                pg.click("#capture-save"); pg.wait_for_timeout(300)  # empty sheet: Done closes it without a note (HOP-103)
                 if phone: pg.tap("#lb-open"); pg.wait_for_timeout(300); pg.tap("#ns-list .ns-row:has-text('New project')")
                 else: pg.click("#pills button:has-text('New project')")
                 pg.wait_for_timeout(300); read("new project sheet")

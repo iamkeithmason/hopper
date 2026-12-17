@@ -29,7 +29,7 @@ BOOKS = [
      "status": None, "pages": False, "last": "2025-01-01T00:00:00Z",
      "notes": [{"id": N1, "title": "Reading list", "locked": False, "pages": False}] * 3},
     {"id": "b3", "title": "Twilight of the Godlings: The Shadowy Beginnings", "author": "Francis Young", "year": 2023, "openlibrary_key": None,
-     "isbn": None, "cover": "https://127.0.0.1:1/missing.jpg", "status": "reading", "pages": True, "last": "2026-12-01T00:00:00Z",
+     "isbn": None, "cover": "https://127.0.0.1:1/missing.jpg", "status": "reading", "status_by": "pages", "pages": True, "last": "2026-12-01T00:00:00Z",
      "blurb": {"about": None, "why": "You saved two pages from it in December 2026.", "sure": False, "doubt": "There may be two books by this title."},
      "notes": [{"id": N1, "title": "Pages", "locked": False, "pages": True}]},
 ]
@@ -163,6 +163,7 @@ def main():
             shot("sheet")
             pg.locator('#bs-body .bk-st button:has-text("To read")').click(); pg.wait_for_timeout(200)
             check(sent("book_status")[-1]["status"] is None, f"{name}: tapping the same status clears it")
+            check("saved pages" not in pg.inner_text("#bs-body"), f"{name}: a status Keith set says nothing about pages")
             check(pg.locator('#bs-body .bk-st button[aria-pressed="true"]').count() == 0, f"{name}: the sheet shows it cleared")
             pg.locator('#bs-body button:has-text("Not this book")').click(); pg.wait_for_timeout(100)
             pg.fill('#bs-body input[name="title"]', "Beauty: The Value of Values"); pg.fill('#bs-body input[name="author"]', "Frederick Turner")
@@ -181,6 +182,7 @@ def main():
             check("isn't sure this is the right book: There may be two books" in b3 and pg.locator("#bs-body .bs-doubt button").count() == 1,
                   f"{name}: an unsure blurb says so and offers Not this book")
             check("About" not in b3 and "two pages from it" in b3, f"{name}: a missing line is left out")
+            check("Marked Reading when you saved pages of it" in b3, f"{name}: a book marked Reading by its pages says so (HOP-86)")
             pg.locator('#bs-body button:has-text("Not a book")').click(); pg.wait_for_timeout(300)
             check(pg.locator("#bk-grid .bk-tile").count() == n0 - 1 and pg.is_hidden("#book-sheet"), f"{name}: Not a book takes it off the board")
             pg.locator("#toast .toast-act").click(); pg.wait_for_timeout(300)

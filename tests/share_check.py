@@ -93,7 +93,7 @@ def main():
 
             pg.click("#toast .toast-act"); pg.wait_for_timeout(250)
             check(pg.is_visible("#capture"), f"{w}: Add note opens the sheet")
-            check(pg.text_content("#capture-save") == "Save note", f"{w}: the sheet's button says Save note")
+            check(pg.text_content("#capture-save") == "Done", f"{w}: the sheet's button says Done (HOP-103)")
             check(pg.is_hidden("label:has(#c-file)"), f"{w}: the Image button is hidden on a saved share")
             check(pg.input_value("#c-title") == "Brand system", f"{w}: the title is the saved note's")
             if SHOTS: pg.screenshot(path=os.path.join(SHOTS, f"share-note-{w}.png"))
@@ -111,8 +111,9 @@ def main():
             pg.click("#new-btn:visible, #lb-new:visible"); pg.wait_for_timeout(200)
             if pg.is_visible("#nw-note"): pg.click("#nw-note"); pg.wait_for_timeout(200)  # phone: + asks note or project
             if pg.is_visible("#nm-note"): pg.click("#nm-note"); pg.wait_for_timeout(200)  # computer: so does its +
-            check(pg.text_content("#capture-save") == "Save" and pg.is_visible("label:has(#c-file)"), f"{w}: the + sheet is back to normal afterwards")
-            pg.click("#capture-cancel")
+            check(pg.text_content("#capture-save") == "Done" and pg.is_visible("label:has(#c-file)"), f"{w}: the + sheet is back to normal afterwards")
+            pg.click("#capture-save"); pg.wait_for_timeout(600)
+            check(len(calls(pg, "capture")) == 1 and pg.is_hidden("#capture"), f"{w}: closing an empty sheet makes no note ({len(calls(pg, 'capture'))}, {pg.is_hidden('#capture')})")
             check(not errors, f"{w}: no page errors {errors[:1]}")
             pg.close()
 
@@ -138,7 +139,7 @@ def main():
             check(pg.is_visible("#capture") and LINK.replace("https://", "") in (pg.text_content("#c-preview") or ""),
                   f"{w}: a failed save opens the sheet with the share")
             check("Not saved yet" in (pg.text_content("#toast") or ""), f"{w}: Keith is told it isn't saved yet")
-            check(pg.text_content("#capture-save") == "Save", f"{w}: Save on that sheet makes the note")
+            check(pg.text_content("#capture-save") == "Done", f"{w}: Done on that sheet makes the note")
             check(not errors, f"{w}: no page errors on a failed save {errors[:1]}")
             pg.close()
         b.close()

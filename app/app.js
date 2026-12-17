@@ -12,7 +12,7 @@ const sb = createClient(SUPABASE_URL, PUBLISHABLE_KEY, {
 });
 
 const $ = (id) => document.getElementById(id);
-const state = { projects: [], project: null, topic: null, topics: [], q: "", archived: false, bin: false, binOffset: 0, oldest: null, loading: false, done: false, share: null, note: null, tagOptions: null,
+const state = { projects: [], project: null, topic: null, topics: [], q: "", chips: [], typed: "", narrow: [], archived: false, bin: false, binOffset: 0, oldest: null, loading: false, done: false, share: null, note: null, tagOptions: null,
   stacked: (() => { try { return localStorage.getItem("hopper-stacked") === "1"; } catch { return false; } })(), stack: null, boards: false, all: null, kind: null, kinds: [] };
 
 // ---------- helpers ----------
@@ -155,6 +155,7 @@ async function boot() {
     track("open");
     route();
     if (state.share) { state.share.blobs = await sharedImages(state.share.images); saveShare(state.share); }
+    saveLeftDrafts(); // HOP-103: a note left mid-way when the app last closed
   } catch (e) { $("status").textContent = e.message; }
 }
 
@@ -314,7 +315,7 @@ function leaveHome(into = true) {
 }
 async function pickProject(id) {
   leaveHome(!!id);
-  state.project = id; state.kind = null; state.topic = null; state.q = ""; $("q").value = ""; state.sortView = startView(id); state.unsorted = null;
+  state.project = id; state.kind = null; state.topic = null; clearSearch(); state.sortView = startView(id); state.unsorted = null;
   renderPills();
   const sub = $("subpills");
   state.topics = []; state.sectioned = false;
@@ -447,7 +448,7 @@ function booksBoard(t) {
 }
 function pickKind(key) {
   leaveHome();
-  state.kind = key; state.project = null; state.topic = null; state.topics = []; state.q = ""; $("q").value = "";
+  state.kind = key; state.project = null; state.topic = null; state.topics = []; clearSearch();
   renderPills(); $("subpills").hidden = true;
   renderKindHead();
   resetFeed();
@@ -487,7 +488,7 @@ function goBoards(push = true) {
   if (!state.boards && push && history.state?.from === "boards") { history.back(); return; } // the way in was a board: go back to it
   // Notes is the root now, so the boards are a step back undoes.
   if (push && !state.boards && !history.state?.boards) history.pushState({ boards: true }, "", "/");
-  state.boards = true; state.project = null; state.kind = null; state.topic = null; state.topics = []; state.q = ""; $("q").value = "";
+  state.boards = true; state.project = null; state.kind = null; state.topic = null; state.topics = []; clearSearch();
   setView(null); renderPills(); resetFeed();
 }
 $("boards-new").addEventListener("click", openNewProject);
@@ -929,7 +930,7 @@ function setView(view) {
   showBoards(!!state.boards && !view);
 }
 function setArchived(on) { setView(on ? "archived" : null); }
-function openView(view) { $("menu").hidden = true; state.project = null; state.kind = null; state.topic = null; state.q = ""; $("q").value = ""; setView(view); resetFeed(); }
+function openView(view) { $("menu").hidden = true; state.project = null; state.kind = null; state.topic = null; clearSearch(); setView(view); resetFeed(); }
 $("books-btn").addEventListener("click", () => openView("books"));
 $("archived-btn").addEventListener("click", () => openView("archived"));
 $("bin-btn").addEventListener("click", () => openView("bin"));
@@ -961,7 +962,7 @@ function stackCard(s) {
     coverFor(s), el("p", { class: "stack-meta" }, stackMeta(s)));
 }
 function openStack(s) {
-  state.stack = s; state.q = ""; $("q").value = "";
+  state.stack = s; clearSearch();
   setView("stack"); resetFeed();
 }
 function setStacked(on) {
@@ -1239,15 +1240,24 @@ async function loadMore() {
       const { notes } = await api({ action: "stack", key: state.stack.key });
       if (await placeSized($("feed"), notes.map(card), gen)) state.done = true;
     } else if (state.q) {
-      const { notes, board = null, colour = null } = await api({ action: "search", q: state.q, device: device() });
+      // Step-by-step search (HOP-92): the chips so far, and what's still being typed.
+      const { notes, board = null, colour = null, chips = null, narrow = [], total = notes?.length ?? 0 } = await api({ action: "search", q: state.typed, chips: state.chips, device: device() });
+      if ($("feed").gen === gen && chips) { state.chips = chips; state.narrow = narrow; syncQ(); }
       if (await placeSized($("feed"), notes.map(card), gen)) {
         // A search that names a smart board ("app screenshots") brings the whole board first, and says so.
         const open = board && state.kinds.some((k) => k.key === board.key)
           ? el("button", { type: "button", class: "linkish", onclick: () => pickKind(board.key) }, `Open ${board.name}`) : null;
         // A search that names a colour ("navy", "teal and orange posters") brings the pictures in it first (10 Dec 2026).
         const dots = colour ? colour.swatches.map((hex) => el("span", { class: "colour-dot", style: `background:${hex}`, "aria-hidden": "true" })) : [];
-        if (!notes.length) showEmpty(emptyState({ icon: "magnifying-glass", small: true, title: `Nothing close to “${state.q}”`, text: "Search goes by meaning: try fewer or plainer words." }));
-        $("status").replaceChildren(...[...(notes.length ? dots : []), !notes.length ? null
+        // One kind or colour chip reads as the board or the colour; more steps read as the steps.
+        const one = state.chips.length === 1 && (state.chips[0].t === "kind" || state.chips[0].t === "colour") ? state.chips[0].t : null;
+        const stepped = state.chips.length > 0 && !one;
+        if (!notes.length) showEmpty(emptyState({ icon: "magnifying-glass", small: true, title: `Nothing close to “${state.q}”`,
+          text: stepped ? "Take a step away: tap × on a chip to widen the search." : "Search goes by meaning: try fewer or plainer words." }));
+        $("status").replaceChildren(...[...(notes.length && !stepped ? dots : []), !notes.length ? null
+          : stepped ? `${plural(total, "note")} for ${chipWords()}`
+          : one === "kind" && board ? `${plural(total, "note")} in ${board.name}. `
+          : one === "colour" && colour ? `${plural(colour.notes, "note")} with ${colour.name} in their pictures, most ${colour.name} first.`
           : colour ? colourStatus(colour)
           : board && !board.narrowed ? `All ${plural(board.notes, "note")} in ${board.name} first, then other close matches. `
           : board ? `Closest matches for “${state.q}”, ${board.name} first among equals. ` : `Closest matches for “${state.q}”`,
@@ -1288,7 +1298,7 @@ async function searchColour(hex) {
   if (state.note) { if (history.state?.note) history.back(); else { await closeDetail(); history.replaceState({}, "", "/"); } }
   setView(null);
   state.project = null; state.topic = null; state.topics = []; renderPills(); $("subpills").hidden = true;
-  clearTimeout(searchTimer); $("q").value = hex; state.q = hex; resetFeed();
+  clearTimeout(searchTimer); startSearch(hex); resetFeed();
 }
 
 const moreObserver = new IntersectionObserver((es) => { if (es[0].isIntersecting) loadMore(); }, { rootMargin: "800px" });
@@ -1297,9 +1307,79 @@ moreObserver.observe($("more"));
 let searchTimer;
 $("q").addEventListener("input", () => {
   clearTimeout(searchTimer);
-  searchTimer = setTimeout(() => { state.q = $("q").value.trim(); resetFeed(); }, 450);
+  searchTimer = setTimeout(() => { state.typed = $("q").value.trim(); state.narrow = []; syncQ(); resetFeed(); }, 450);
 });
-$("search-form").addEventListener("submit", (e) => { e.preventDefault(); clearTimeout(searchTimer); state.q = $("q").value.trim(); $("q").blur(); resetFeed(); });
+// Enter makes a chip of what's typed, and the next words narrow it (HOP-92). With nothing typed, it closes the keyboard.
+$("search-form").addEventListener("submit", (e) => {
+  e.preventDefault(); clearTimeout(searchTimer);
+  state.typed = $("q").value.trim();
+  if (state.typed) addChip(null); else $("q").blur();
+});
+// Backspace in an empty field takes the last chip off, as in a list of recipients.
+$("q").addEventListener("keydown", (e) => {
+  if (e.key === "Backspace" && !$("q").value && state.chips.length) { e.preventDefault(); dropChip(state.chips.length - 1); }
+});
+
+// ---------- Narrowing a search step by step (HOP-92, 16 Dec 2026; Keith picked "Tap to narrow") ----------
+// A search is a row of chips plus what's being typed. Hopper reads each chip (a time, a kind of note, a colour, a
+// project, "-word" to leave out, or words searched by meaning) and offers the next steps from the results, each with
+// how many notes it keeps, after Pinterest's guided search. state.q stays the whole search in words, so everything
+// that asks "is a search on?" still does.
+function chipText(c) { return c.raw ?? (c.t === "not" ? `not ${c.label}` : c.label); }
+function chipWords() { return state.chips.map(chipText).join(" · "); }
+function syncQ() {
+  state.q = [...state.chips.map((c) => c.raw ?? (c.t === "not" ? `-${c.label}` : c.label)), state.typed].filter(Boolean).join(" ");
+  renderChips();
+}
+function clearSearch() { state.chips = []; state.typed = ""; state.narrow = []; $("q").value = ""; syncQ(); }
+function startSearch(v) { state.chips = []; state.typed = v; state.narrow = []; $("q").value = v; syncQ(); }
+// One more step: what's typed becomes a chip first, then the chip tapped (or none, for Enter).
+function addChip(c) {
+  clearTimeout(searchTimer);
+  const typed = $("q").value.trim() || state.typed;
+  if (typed) state.chips.push({ raw: typed });
+  if (c) state.chips.push(c);
+  state.typed = ""; $("q").value = ""; state.narrow = [];
+  syncQ(); resetFeed();
+}
+function dropChip(i) {
+  state.chips.splice(i, 1); state.narrow = [];
+  syncQ();
+  if (state.q) resetFeed(); else { renderBar(); resetFeed(); }
+}
+// A chip's mark: a colour's swatch, a project's ink, a clock for a time, a folder for a kind.
+function chipMark(c) {
+  if (c.t === "colour") return el("span", { class: "colour-dot", style: `background:${c.hex}`, "aria-hidden": "true" });
+  if (c.t === "project") { const p = projectById(c.v); return p ? projIcon(p) : icon("folder"); }
+  if (c.t === "time") return icon("clock");
+  if (c.t === "kind") return icon("folder");
+  return null;
+}
+function chipEl(c, i) {
+  return el("button", { type: "button", class: `qchip ${c.t ?? "word"}`, "aria-label": `Remove ${chipText(c)}`, onclick: () => dropChip(i) },
+    ...[chipMark(c), el("span", {}, chipText(c)), icon("close")].filter(Boolean));
+}
+function suggestEl(c) {
+  return el("button", { type: "button", class: `qchip sugg ${c.t}`, onclick: () => addChip(c) },
+    ...[chipMark(c), el("span", {}, chipText(c)), el("span", { class: "qc-n" }, String(c.count))].filter(Boolean));
+}
+function renderChips() {
+  $("q-chips").replaceChildren(...state.chips.map(chipEl));
+  $("search-form").classList.toggle("has-chips", state.chips.length > 0);
+  $("q").placeholder = state.chips.length ? "Narrow it…" : "Search by meaning…";
+  renderNarrow();
+}
+// The next steps: under the header on a computer; above the bar on a phone, after the chips so far (the bar's field
+// lives in the sheet, so the chips show here to be taken off).
+function renderNarrow() {
+  const sugg = state.q ? state.narrow.map(suggestEl) : [];
+  $("narrow").replaceChildren(...(sugg.length ? [el("span", { class: "qn-lab" }, "Narrow"), ...sugg] : []));
+  $("narrow").hidden = !sugg.length;
+  const row = $("lb-narrow");
+  row.replaceChildren(...state.chips.map(chipEl), ...(state.q ? state.narrow.map(suggestEl) : [])); // its own copies: a node lives in one place
+  row.hidden = !state.q || !(state.chips.length || sugg.length);
+  row.scrollLeft = 0;
+}
 
 // Header hides as you scroll down and comes back as you scroll up. On the flipped phone feed the past is upward, so
 // the bar hides as you scroll up into older notes and comes back as you head down towards the newest.
@@ -1506,7 +1586,7 @@ async function goTag(n, t) {
     if (t.kind === "topic" || t.kind === "section") { state.topic = t.name; pickTopic(); }
   } else {
     state.project = null; state.topic = null; renderPills(); $("subpills").hidden = true;
-    $("q").value = t.name; state.q = t.name; resetFeed();
+    startSearch(t.name); resetFeed();
   }
 }
 
@@ -2122,10 +2202,27 @@ function statusSeg(b, onDone) {
       onclick: (e) => { e.stopPropagation(); setBookStatus(b, b.status === k ? null : k, onDone); } }, label)));
 }
 async function setBookStatus(b, status, onDone) {
-  const was = b.status;
-  b.status = status; renderBooks(); onDone?.();
+  const was = [b.status, b.status_by];
+  b.status = status; b.status_by = status ? "keith" : null;
+  // The same book on the Books board, when it is loaded (the note view holds its own copy).
+  const same = bk.list?.find((x) => x.id === b.id && x !== b);
+  if (same) [same.status, same.status_by] = [b.status, b.status_by];
+  renderBooks(); onDone?.();
   try { await api({ action: "book_status", id: b.id, status }); }
-  catch (e) { b.status = was; renderBooks(); onDone?.(); toast(e.message); }
+  catch (e) { [b.status, b.status_by] = was; if (same) [same.status, same.status_by] = was; renderBooks(); onDone?.(); toast(e.message); }
+}
+// HOP-86: a book marked Reading because Keith saved pages of it says so, so he knows he never set it.
+const statusNote = (b) => (b.status === "reading" && b.status_by === "pages"
+  ? el("p", { class: "bk-st-why muted" }, "Marked Reading when you saved pages of it") : null);
+// The reading status under a book in the note view, the same control as the Books board's.
+function noteBookStatus(n) {
+  const w = n.book?.work;
+  if (!w || n.deleted_at) return null;
+  const b = { id: w.id, title: w.title, status: w.status, status_by: w.by };
+  const box = el("div", { class: "bk-st-line" });
+  const draw = () => box.replaceChildren(...[statusSeg(b, draw), statusNote(b)].filter(Boolean));
+  draw();
+  return box;
 }
 function renderBooks() {
   if (!bk.list) return;
@@ -2200,7 +2297,7 @@ function renderBook(b, fixing = false) {
       el("button", { type: "button", class: "linkish", onclick: () => renderBook(b) }, "Cancel"))) : null;
   $("bs-body").replaceChildren(...[
     el("div", { class: "bs-top" }, el("span", { class: "bs-cover" }, bookCover(b)),
-      el("div", {}, el("p", { class: "bs-name" }, b.title), by ? el("p", { class: "bs-by muted" }, by) : null, statusSeg(b, () => renderBook(b)))),
+      el("div", {}, el("p", { class: "bs-name" }, b.title), by ? el("p", { class: "bs-by muted" }, by) : null, statusSeg(b, () => renderBook(b)), statusNote(b))),
     ...bookBlurb(b),
     el("h3", { class: "bs-h" }, b.notes.length === 1 ? "Mentioned in 1 note" : `Mentioned in ${b.notes.length} notes`),
     el("ul", { class: "bs-notes" }, ...b.notes.map((n) => el("li", {},
@@ -2268,6 +2365,7 @@ function bookLine(n, b, live) {
     return el("div", { class: "bk-line" },
       el("p", { class: "bk-title" }, ...bookTitle(b.book), page),
       b.status === "identified" && b.book.basis ? el("p", { class: "muted" }, b.book.basis) : null,
+      noteBookStatus(n),
       live && b.status === "identified" ? el("div", { class: "p-unread" },
         bookButton(n, "Not this book", { answer: "no" }, "Noted"), bookButton(n, "Yes, that's it", { answer: "yes" }, "Book confirmed")) : null);
   }
@@ -3178,8 +3276,10 @@ const MAX_IMAGES = 12;
 // saved: the note a share has already been saved as. The sheet then edits that note (title, why-saved line, lock)
 // instead of making a new one, and adding images is left to the open note.
 // project: images dropped on a project page (9 Dec 2026) save straight into that project.
-function openCapture(s = null, saved = null, project = null, checklist = false) {
+function openCapture(s = null, saved = null, project = null, checklist = false, draft = null) {
   state.share = s;
+  // Each new note on the sheet has its own draft id; a note saved after a share edits that note, so needs none.
+  state.capDraft = saved ? null : draft || `d${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   state.saved = saved;
   state.capProject = project;
   state.capSection = null;
@@ -3189,7 +3289,7 @@ function openCapture(s = null, saved = null, project = null, checklist = false) 
   $("c-note").value = "";
   $("c-note").placeholder = state.capShared || project ? "Add a note, or why you saved it" : "Note";
   $("c-file").closest("label").hidden = !!saved;
-  $("capture-save").textContent = saved ? "Save note" : "Save";
+  $("capture-save").textContent = "Done";
   $("c-lock").checked = false;
   $("c-book").checked = false;
   $("c-split").checked = false;
@@ -3200,6 +3300,7 @@ function openCapture(s = null, saved = null, project = null, checklist = false) 
   renderCapturePreview();
   renderCapProject();
   $("capture").hidden = false;
+  if (state.capImages.length) draftImages(); // shared or dropped pictures are kept with the draft from the start
   requestAnimationFrame(() => { autosize($("c-title")); autosize($("c-note"));
     ($("c-list").checked ? $("c-checklist").querySelector(".cl-text") : $("c-note")).focus(); });
 }
@@ -3211,7 +3312,7 @@ function setCaptureList() {
   // The note's words so far become the first items.
   const start = linesToItems($("c-note").value);
   state.capList = start;
-  slot.replaceChildren(checklistEditor(start, (items) => { state.capList = items; }));
+  slot.replaceChildren(checklistEditor(start, (items) => { state.capList = items; draftSoon(); }));
   slot.hidden = false;
 }
 $("c-list").addEventListener("change", () => {
@@ -3239,6 +3340,7 @@ function renderCapturePreview() {
   $("c-book").closest("label").hidden = !thumbs.length;
   // Several pictures: one note holding them all as a gallery, or one note each (Keith, 9 Dec 2026).
   $("c-split").closest("label").hidden = thumbs.length < 2 || !!state.saved || hasText;
+  draftImages();
 }
 // The project and section the note goes in, chosen on the sheet with the same picker as everywhere else (HOP-105):
 // the project, then always the section, "Just the project" first. Nothing is filed until Save. A locked note is never
@@ -3255,13 +3357,12 @@ $("c-proj").addEventListener("click", () => {
   const p = projectById(state.capProject);
   const n = { title: $("c-title").value.trim() || (state.saved ? "This note" : "New note"), image: state.capUrls?.[0] || null, projects: p ? [p.name] : [] };
   openFiler(n, { at: p || null, chose: state.capSection, pick: (proj, sec) => {
-    state.capProject = proj?.id ?? null; state.capSection = proj ? sec : null; renderCapProject();
+    state.capProject = proj?.id ?? null; state.capSection = proj ? sec : null; renderCapProject(); draftSoon();
   } });
 });
-// After a save: the section chosen on the sheet takes the saved note.
-async function fileCapSection(ids) {
-  const s = state.capSection;
-  if (!s || $("c-lock").checked) return "";
+// After a save: the section chosen on the sheet takes the saved notes.
+async function fileCapSection(ids, s = state.capSection, lock = $("c-lock").checked) {
+  if (!s || lock) return "";
   for (const id of ids) await api({ action: "tag", id, kind: "section", section_id: s.section_id, op: "add" });
   return ` · ${s.name}`;
 }
@@ -3277,7 +3378,7 @@ function addCaptureImages(files) {
 function closeCapture() {
   if (state.share?.blobs?.length) clearSharedImages();
   for (const u of state.capUrls || []) URL.revokeObjectURL(u);
-  $("capture").hidden = true; state.share = null; state.saved = null; state.capProject = null; state.capSection = null; state.capImages = []; state.capUrls = [];
+  $("capture").hidden = true; state.share = null; state.saved = null; state.capProject = null; state.capSection = null; state.capImages = []; state.capUrls = []; state.capDraft = null;
   $("c-list").checked = false; setCaptureList();
 }
 for (const id of ["c-title", "c-note"]) $(id).addEventListener("input", () => autosize($(id)));
@@ -3317,48 +3418,142 @@ $("nm-list").addEventListener("click", () => { newMenu(false); openCapture(null,
 $("nm-project").addEventListener("click", () => { newMenu(false); openNewProject(); });
 addEventListener("click", (e) => { if (!$("new-menu").hidden && !e.target.closest("#new-menu")) newMenu(false); });
 addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("new-menu").hidden) { newMenu(false); $("new-btn").focus(); } });
-$("capture-cancel").addEventListener("click", closeCapture);
-$("capture").addEventListener("click", (e) => { if (e.target.id === "capture") closeCapture(); });
-$("capture-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  if (state.saved) { addNoteToSaved(); return; }
+// HOP-103 (Keith, 16 Dec 2026): every new note saves itself, as in Google Keep. There is no Save and no Cancel:
+// Done, a tap outside the sheet or Escape closes it, and closing saves whatever is on it. An empty sheet makes no
+// note. The sheet closes at once and the note saves behind it; the toast offers Undo, which moves it to the Bin.
+// While Keith types, the sheet is kept on the phone as a draft (words in localStorage, pictures in the
+// "hopper-draft" cache), so a save that fails, or an app closed mid-note, loses nothing: a failed save reopens the
+// sheet, and a draft left behind is saved the next time Hopper opens.
+$("capture-form").addEventListener("submit", (e) => { e.preventDefault(); finishCapture(); });
+$("capture").addEventListener("click", (e) => { if (e.target.id === "capture") finishCapture(); });
+addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.defaultPrevented && !$("capture").hidden && $("new-menu").hidden) { e.preventDefault(); finishCapture(); } });
+$("capture-form").addEventListener("input", () => draftSoon());
+$("capture-form").addEventListener("change", () => draftSoon());
+addEventListener("pagehide", () => writeDraft());
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") writeDraft(); });
+
+const DRAFTS = "hopper-drafts";
+const readDrafts = () => { try { return JSON.parse(localStorage.getItem(DRAFTS) || "{}") || {}; } catch { return {}; } };
+const keepDrafts = (all) => { try { localStorage.setItem(DRAFTS, JSON.stringify(all)); } catch { /* private mode: no safety copy */ } };
+// What the sheet holds now, as plain data: the same shape a draft is kept in and a save is made from.
+function sheetDraft() {
   const s = state.share;
-  const shared = state.capShared, pics = state.capImages || [];
-  const listing = $("c-list").checked && !shared;
-  const typed = listing ? "" : $("c-note").value;
-  const payload = { action: "capture", title: $("c-title").value, url: s?.url || "", lock: $("c-lock").checked,
-    text: shared ? (s.text || "") : typed, note: shared ? typed : "",
-    // HOP-43: how the note came in, and whether the screen takes touch (iPads report themselves as Macs).
-    route: s ? "share" : "new", touch: navigator.maxTouchPoints > 1, book_page: $("c-book").checked && pics.length > 0,
-    project_id: state.capProject || undefined, list_items: listing && state.capList?.length ? state.capList : undefined };
-  if (!payload.title.trim() && !payload.text.trim() && !payload.url && !payload.note.trim() && !payload.list_items && !pics.length) { toast("Nothing to save yet"); return; }
-  $("capture-save").disabled = true;
-  let shrunk = [];
-  if (pics.length) {
-    try { shrunk = await Promise.all(pics.map(shrink)); }
-    catch { toast("Couldn't read the image"); $("capture-save").disabled = false; return; }
-  }
-  const each = shrunk.length > 1 && !$("c-split").closest("label").hidden && $("c-split").checked;
+  return { id: state.capDraft, title: $("c-title").value, note: $("c-note").value, list: $("c-list").checked,
+    items: (state.capList || []).filter((i) => (i.text || "").trim()), lock: $("c-lock").checked, book: $("c-book").checked,
+    split: $("c-split").checked && !$("c-split").closest("label").hidden, project: state.capProject || null,
+    section: state.capProject && state.capSection ? { section_id: state.capSection.section_id, name: state.capSection.name } : null,
+    shared: !!state.capShared, share: s ? { url: s.url || "", text: s.text || "", title: s.title || "" } : null,
+    pics: state.capImages.length, at: Date.now() };
+}
+const draftEmpty = (d) => !(d.title.trim() || d.note.trim() || d.items.length || d.pics || d.share?.url || d.share?.text);
+function writeDraft() {
+  if ($("capture").hidden || state.saved || !state.capDraft) return;
+  clearTimeout(writeDraft.t);
+  const d = sheetDraft(), all = readDrafts();
+  if (draftEmpty(d)) delete all[d.id]; else all[d.id] = d;
+  keepDrafts(all);
+}
+function draftSoon() { clearTimeout(writeDraft.t); writeDraft.t = setTimeout(writeDraft, 400); }
+async function draftImages() {
+  if ($("capture").hidden || state.saved || !state.capDraft || !("caches" in window)) return;
+  const id = state.capDraft, pics = [...state.capImages];
   try {
-    let r; const ids = [];
+    const cache = await caches.open("hopper-draft");
+    for (const k of await cache.keys()) if (new URL(k.url).pathname.startsWith(`/draft/${id}/`)) await cache.delete(k);
+    for (let i = 0; i < pics.length; i++) await cache.put(`/draft/${id}/${i}`, new Response(pics[i]));
+  } catch { /* no cache: the words are still kept */ }
+  draftSoon();
+}
+async function draftPics(d) {
+  const out = [];
+  if (!d.pics || !("caches" in window)) return out;
+  try { const cache = await caches.open("hopper-draft"); for (let i = 0; i < d.pics; i++) { const r = await cache.match(`/draft/${d.id}/${i}`); if (r) out.push(await r.blob()); } } catch {}
+  return out;
+}
+async function dropDraft(id) {
+  const all = readDrafts(); delete all[id]; keepDrafts(all);
+  try { if ("caches" in window) { const cache = await caches.open("hopper-draft");
+    for (const k of await cache.keys()) if (new URL(k.url).pathname.startsWith(`/draft/${id}/`)) await cache.delete(k); } } catch {}
+}
+
+// Close the sheet, saving what's on it.
+function finishCapture() {
+  if ($("capture").hidden) return;
+  if (state.saved) { addNoteToSaved(); return; }
+  const d = sheetDraft(), pics = [...state.capImages];
+  if (draftEmpty(d)) { if (d.id) dropDraft(d.id); closeCapture(); return; }
+  writeDraft();
+  closeCapture();
+  saveDraft(d, pics);
+}
+
+// Make the note (or notes) a draft describes. On failure the sheet comes back with it, or, if another note is open
+// on the sheet by then, the draft waits on the phone and is saved the next time Hopper opens.
+async function saveDraft(d, pics, { quiet = false } = {}) {
+  const s = d.share, listing = d.list && !d.shared, typed = listing ? "" : d.note;
+  const payload = { action: "capture", title: d.title, url: s?.url || "", lock: d.lock,
+    text: d.shared ? (s?.text || "") : typed, note: d.shared ? typed : "",
+    // HOP-43: how the note came in, and whether the screen takes touch (iPads report themselves as Macs).
+    route: s ? "share" : "new", touch: navigator.maxTouchPoints > 1, book_page: d.book && pics.length > 0,
+    project_id: d.project || undefined, list_items: listing && d.items.length ? d.items : undefined };
+  const each = pics.length > 1 && d.split;
+  if (!quiet) toast("Saving…", null, 0);
+  try {
+    const shrunk = await Promise.all(pics.map(shrink)).catch(() => { throw new Error("Couldn't read the image"); });
+    let r, ids = [];
     if (each) {
-      // One at a time; a picture leaves the sheet once its note is saved, so a failure part-way never saves twice.
-      for (const im of shrunk) { r = await api({ ...payload, images: [im] }); state.capImages.shift(); if (r?.saved?.id) ids.push(r.saved.id); }
+      // One at a time; a picture leaves the draft once its note is saved, so a failure part-way never saves twice.
+      while (shrunk.length) { r = await api({ ...payload, images: [shrunk[0]] }); ids.push(r?.saved?.id); shrunk.shift(); pics.shift(); }
     } else {
       if (shrunk.length) payload.images = shrunk;
-      r = await api(payload);
-      if (r?.saved?.id && !r.already) ids.push(r.saved.id);
+      r = await api(payload); ids.push(r?.saved?.id);
     }
     let sec = "";
-    try { sec = await fileCapSection(ids); } catch (err) { toast(`Saved, but not into the section: ${err.message}`); }
-    closeCapture();
+    if (!r?.already) try { sec = await fileCapSection(ids.filter(Boolean), d.section, d.lock); } catch (err) { toast(`Saved, but not into the section: ${err.message}`); }
+    if (d.id) dropDraft(d.id);
+    if (s && d.shared) clearSharedImages();
+    const n = ids.length;
     if (r?.already) toast(`Already in Hopper, saved ${fmtDate(r.saved.created_at)}`, { label: "Open", onclick: () => openNote(r.saved.id) });
-    else toast((each ? savedMessage(r).replace(/^Saved/, `Saved ${shrunk.length} notes`) : savedMessage(r)) + sec);
+    else if (quiet) toast("Saved the note you were writing", r?.saved?.id ? { label: "Open", onclick: () => openNote(r.saved.id) } : null);
+    else toast((n > 1 ? savedMessage(r).replace(/^Saved/, `Saved ${n} notes`) : savedMessage(r)) + sec, { label: "Undo", onclick: () => undoSave(ids.filter(Boolean)) });
     if (!state.q && !state.archived) resetFeed();
+  } catch (err) {
+    if ($("capture").hidden && !quiet) {
+      reopenCapture({ ...d, pics: pics.length }, pics);
+      toast(`Not saved yet: ${err.message}. Close the note to try again.`);
+    } else if (!quiet) toast(`Not saved yet: ${err.message}. Hopper will try again next time it opens.`);
   }
-  catch (err) { toast(err.message); if (each) renderCapturePreview(); }
-  $("capture-save").disabled = false;
-});
+}
+async function undoSave(ids) {
+  try {
+    for (const id of ids) await api({ action: "delete", id });
+    toast(ids.length > 1 ? `${ids.length} notes moved to the Bin` : "Moved to the Bin");
+    if (!state.q && !state.archived) resetFeed();
+  } catch (e) { toast(e.message); }
+}
+// Put a draft back on the sheet, words, list, switches and pictures.
+function reopenCapture(d, pics) {
+  const s = d.share ? { ...d.share, blobs: d.shared ? pics : [] } : null;
+  openCapture(s, null, d.project, false, d.id);
+  state.capImages = [...pics];
+  $("c-title").value = d.title; $("c-note").value = d.note;
+  $("c-lock").checked = d.lock; $("c-book").checked = d.book;
+  state.capSection = d.project ? d.section || null : null; renderCapProject();
+  if (d.list && !$("c-list").closest("label").hidden) { $("c-list").checked = true; $("c-note").value = d.items.map((i) => i.text).join("\n"); setCaptureList(); }
+  renderCapturePreview();
+  $("c-split").checked = d.split && !$("c-split").closest("label").hidden;
+  requestAnimationFrame(() => { autosize($("c-title")); autosize($("c-note")); });
+}
+// A draft left on the phone (the app was closed mid-note, or a save failed) is saved when Hopper next opens.
+async function saveLeftDrafts() {
+  for (const d of Object.values(readDrafts())) {
+    if (!d?.id || d.id === state.capDraft) continue;
+    const pics = await draftPics(d);
+    const item = { title: "", note: "", items: [], share: null, ...d };
+    if (draftEmpty({ ...item, pics: pics.length })) { dropDraft(d.id); continue; }
+    await saveDraft(item, pics, { quiet: true }); // the draft stays on the phone until the save goes through
+  }
+}
 
 // The note added after a share: the why-saved line and any title change go on the saved note, then the lock.
 async function addNoteToSaved() {
@@ -3369,6 +3564,7 @@ async function addNoteToSaved() {
   if (why) fields.why_saved = why;
   if (title !== (saved.title || "").trim()) fields.title = title;
   const proj = lock ? null : projectById(state.capProject);
+  if ($("capture-save").disabled) return; // already saving: a second tap outside mustn't send it twice
   if (!Object.keys(fields).length && !lock && !book && !proj) { closeCapture(); return; }
   $("capture-save").disabled = true;
   try {
@@ -3429,7 +3625,7 @@ function renderNav() {
   const row = (label, ic, on, onclick, count) => el("button", { type: "button", class: on ? "ns-row on" : "ns-row", onclick },
     typeof ic === "string" ? icon(ic) : ic, el("span", { class: "ns-name" }, label), count != null ? el("span", { class: "ns-cnt" }, count.toLocaleString("en-GB")) : null);
   const group = (label) => el("p", { class: "ns-grp" }, label);
-  const leaveSearch = () => { state.q = ""; $("q").value = ""; };
+  const leaveSearch = clearSearch;
   const kids = [];
   const views = [
     ["Sign out", "out", () => { closeNav(); signOut(); }, false],
@@ -3477,7 +3673,10 @@ function renderNav() {
       row(`Ink and icon for ${p.name}…`, projIcon(p), false, () => { closeNav(); openLook(); }));
   }
   if (!fl && state.q) kids.push(row(`Clear search “${state.q}”`, "close", false, () => { closeNav(); leaveSearch(); resetFeed(); }));
-  if (f) kids.push(el("button", { type: "submit", form: "ns-form", class: "ns-row go" }, icon("search"), el("span", { class: "ns-name" }, `Search notes for “${f}”`)));
+  // With a search on, the typed words narrow it (nearest the thumb, and what Enter does); a fresh search sits above.
+  if (f && state.q) kids.push(row(`Search all notes for “${f}”`, "search", false, () => { closeNav(); newSearch(f); }));
+  if (f) kids.push(el("button", { type: "submit", form: "ns-form", class: "ns-row go" }, icon("search"),
+    el("span", { class: "ns-name" }, state.q ? `Narrow “${state.q}” to “${f}”` : `Search notes for “${f}”`)));
   const list = $("ns-list");
   list.replaceChildren(...kids.filter(Boolean));
   list.scrollTop = list.scrollHeight;
@@ -3494,11 +3693,17 @@ $("ns-form").addEventListener("submit", (e) => {
   e.preventDefault();
   const v = $("ns-q").value.trim();
   if (!v) return;
-  // Search covers every note, so the project filter goes, and the bar says so.
-  closeNav(); setView(null);
-  state.project = null; state.topic = null; state.topics = []; renderPills(); $("subpills").hidden = true;
-  clearTimeout(searchTimer); $("q").value = v; state.q = v; resetFeed();
+  closeNav();
+  // A search is on: the words narrow it, one more chip (HOP-92). "Search all notes" in the sheet starts afresh.
+  if (state.q) { addChip({ raw: v }); return; }
+  newSearch(v);
 });
+// Search covers every note, so the project filter goes, and the bar says so.
+function newSearch(v) {
+  setView(null);
+  state.project = null; state.topic = null; state.topics = []; renderPills(); $("subpills").hidden = true;
+  clearTimeout(searchTimer); startSearch(v); resetFeed();
+}
 $("nav-sheet").addEventListener("click", (e) => { if (e.target.id === "nav-sheet") closeNav(); });
 // ---------- Look back (HOP-19, 10 Dec 2026) ----------
 // A daily round of ten old notes, one at a time, after Readwise's Daily Review: passages (quotes and book pages) take

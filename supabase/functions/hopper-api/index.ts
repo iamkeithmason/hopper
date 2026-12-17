@@ -555,6 +555,281 @@ async function boardNotes(key: string | null = null) {
     order by n.created_at desc`;
 }
 
+// A plain search by meaning, words and looks (HOP-34), with smart boards and colours read from the query. Lifted out
+// of "search" on 16 Dec 2026 so step-by-step chips (HOP-92) can narrow what it finds.
+async function plainSearch(q: string) {
+  const [vec, lv] = await Promise.all([embed(q), lookVec(q)]);
+  // HOP-34, as in hopper-mcp's search_notes: whole-word keyword hits weighted by field and added to the semantic
+  // score; semantic-only hits under SEM_FLOOR left out.
+  const word = wordPattern(q);
+  // Smart boards: a search that names a board ("app screenshots", "typefaces") brings the whole board.
+  const named = boardInQuery(q);
+  const onBoard = named ? await boardNotes(named.board.key) : [];
+  const boardIds = onBoard.map((r: any) => r.note_id);
+  // A list question wants more than the closest few: up to 100 hits (40 before 7 Dec 2026).
+  const rows = await sql`
+    with sem as (
+      select e.note_id from hopper.note_embeddings e order by e.embedding <=> ${vec}::extensions.vector limit 100),
+    kw as (
+      select n.id as note_id,
+        case when n.title ~* ${word} then ${KW.title}::float8
+             when exists (select 1 from hopper.note_works nw join hopper.works w on w.id = nw.work_id where nw.note_id = n.id and w.title ~* ${word})
+               or exists (select 1 from hopper.note_people np join hopper.people p on p.id = np.person_id where np.note_id = n.id and p.name ~* ${word})
+               then ${KW.tag}::float8
+             when n.summary ~* ${word} then ${KW.summary}::float8
+             else ${KW.body}::float8 end as bonus
+      from hopper.notes n
+      where not n.is_locked and n.deleted_at is null
+        and (n.title ~* ${word} or n.summary ~* ${word} or n.body ~* ${word}
+             or exists (select 1 from hopper.attachments a where a.note_id = n.id and a.text_in_image ~* ${word})
+             -- A saved link's own words (an X post's text, an article's description) count as the note's body.
+             or exists (select 1 from hopper.note_links l where l.note_id = n.id and l.page_text ~* ${word})
+             or exists (select 1 from hopper.note_works nw join hopper.works w on w.id = nw.work_id where nw.note_id = n.id and w.title ~* ${word})
+             or exists (select 1 from hopper.note_people np join hopper.people p on p.id = np.person_id where np.note_id = n.id and p.name ~* ${word}))
+      order by bonus desc limit 100),
+    look as (${lv
+      ? sql`select v.note_id, max(-(v.embedding <#> ${lv}::extensions.vector)) as look
+            from (select note_id, embedding from hopper.look_vectors order by embedding <#> ${lv}::extensions.vector limit 300) v
+            group by v.note_id`
+      : sql`select null::uuid as note_id, null::float8 as look where false`}),
+    cand as (select note_id from sem union select note_id from kw union select note_id from look where look >= ${LOOK_FLOOR}
+             union select unnest(${sql.array(boardIds)}::uuid[])),
+    hits as (
+      select c.note_id,
+             greatest(coalesce(1 - (e.embedding <=> ${vec}::extensions.vector), 0) + coalesce(k.bonus, 0),
+                      case when l.look >= ${LOOK_FLOOR} then ${SEM_FLOOR} + (l.look - ${LOOK_FLOOR}) * ${LOOK_SCALE} else 0 end) as score,
+             coalesce(1 - (e.embedding <=> ${vec}::extensions.vector), 0) as sem, k.bonus, l.look
+      from cand c left join hopper.note_embeddings e on e.note_id = c.note_id left join kw k on k.note_id = c.note_id
+                  left join look l on l.note_id = c.note_id)
+    select n.*, h.score, h.sem, h.bonus, h.look from hits h join hopper.note_cards n on n.id = h.note_id
+    where not n.is_locked and n.deleted_at is null
+      and (h.bonus is not null or h.sem >= ${SEM_FLOOR} or h.look >= ${LOOK_FLOOR} or h.note_id = any(${sql.array(boardIds)}::uuid[]))
+    order by h.score desc limit ${200 + boardIds.length}`;
+  let found = rows;
+  if (named) {
+    const on = new Set(boardIds);
+    const plain = (r: any) => r.bonus !== null || r.sem >= SEM_FLOOR || r.look >= LOOK_FLOOR;
+    if (!named.rest) {
+      // Only the board's name: the whole board, newest first as on the board itself, then other close matches.
+      const mine = rows.filter((r: any) => on.has(r.id)).sort((a: any, z: any) => +new Date(z.created_at) - +new Date(a.created_at));
+      found = [...mine, ...rows.filter((r: any) => !on.has(r.id) && plain(r)).slice(0, 100)];
+    } else {
+      // More words ("app screenshots for onboarding", "type scale"): the board's notes get a small lift and a
+      // slightly lower bar, and everything is ranked together, so a close note off the board still leads.
+      found = rows.filter((r: any) => plain(r) || (on.has(r.id) && r.sem >= SEM_FLOOR - BOARD_LIFT))
+        .sort((a: any, z: any) => (z.score + (on.has(z.id) ? BOARD_LIFT : 0)) - (a.score + (on.has(a.id) ? BOARD_LIFT : 0)))
+        .slice(0, 100);
+    }
+  }
+  // Search by colour (10 Dec 2026): a search naming colours ("blue", "teal and orange posters", "#3a5f8a") brings
+  // the notes whose pictures carry them first: most covered first, or, with other words, closest to those words
+  // first. A board named too ("blue posters") keeps them to that board. The plain hits for the whole query follow,
+  // so a note called "Blue Note" is still found.
+  const col = colourInQuery(q);
+  let colour = null;
+  if (col) {
+    let hits = await colourNotes(col.colours);
+    if (named) { const on = new Set(boardIds); hits = hits.filter((h) => on.has(h.id)); }
+    const words = (named ? colourInQuery(named.rest)?.rest ?? named.rest : col.rest).trim();
+    const cover = new Map(hits.map((h) => [h.id, h.cover]));
+    const wv = words ? await embed(words) : null;
+    let mine = await sql`
+      select n.*, case when ${wv}::text is null then null else 1 - (e.embedding <=> ${wv}::extensions.vector) end as near
+      from hopper.note_cards n left join hopper.note_embeddings e on e.note_id = n.id
+      where n.id = any(${sql.array(hits.map((h) => h.id))}::uuid[]) and not n.is_locked and n.deleted_at is null`;
+    mine = mine.sort((a: any, z: any) => wv ? (z.near ?? 0) - (a.near ?? 0) : cover.get(z.id)! - cover.get(a.id)!).slice(0, 150);
+    const ids = new Set(mine.map((r: any) => r.id));
+    found = [...mine, ...found.filter((r: any) => !ids.has(r.id))];
+    colour = { name: col.colours.map((c) => c.label).join(" and "), swatches: col.colours.map((c) => c.hex), notes: hits.length,
+               order: words ? "closest" : "share", board: named ? named.board.name : null };
+  }
+  return { found, colour, named, boardIds };
+}
+
+// ---------- Narrowing a search step by step (HOP-92, 16 Dec 2026) ----------
+// A chip is one step: { t: "word", v } searched by meaning; { t: "time", from, to } when it was saved (from inclusive,
+// to exclusive); { t: "kind", v: board key }; { t: "colour", v: colour words, hex }; { t: "project", v: id };
+// { t: "not", v } leaves out notes with that word. The app sends what Keith typed as { raw } and gets back what Hopper
+// read it as, so "last month", "app screens", "navy", "-chairs" or a project's name each become their own kind of chip.
+type Chip = { t: string; v?: string; label: string; from?: string; to?: string; hex?: string };
+const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+const day = (y: number, m: number, d: number) => new Date(Date.UTC(y, m, d));
+const iso = (d: Date) => d.toISOString().slice(0, 10);
+const span = (label: string, from: Date, to: Date): Chip => ({ t: "time", label, from: iso(from), to: iso(to) });
+// Monday-start weeks, as in the UK.
+const weekStart = (d: Date) => day(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+// When a time phrase means, from now; null when it isn't one. "a year ago today" is that one day.
+function timeChip(raw: string, now = new Date()): Chip | null {
+  const s = raw.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
+  const Y = now.getUTCFullYear(), M = now.getUTCMonth(), D = now.getUTCDate();
+  const today = day(Y, M, D);
+  if (s === "today") return span("Today", today, day(Y, M, D + 1));
+  if (s === "yesterday") return span("Yesterday", day(Y, M, D - 1), today);
+  if (s === "this week") return span("This week", weekStart(now), day(Y, M, D + 1));
+  if (s === "last week") { const w = weekStart(now); return span("Last week", day(w.getUTCFullYear(), w.getUTCMonth(), w.getUTCDate() - 7), w); }
+  if (s === "this month") return span("This month", day(Y, M, 1), day(Y, M + 1, 1));
+  if (s === "last month") return span("Last month", day(Y, M - 1, 1), day(Y, M, 1));
+  if (s === "this year") return span("This year", day(Y, 0, 1), day(Y + 1, 0, 1));
+  if (s === "last year") return span(`Last year (${Y - 1})`, day(Y - 1, 0, 1), day(Y, 0, 1));
+  let m = s.match(/^(a|an|one|\d+) (day|week|month|year)s? ago( today)?$/);
+  if (m) {
+    const n = /^\d+$/.test(m[1]) ? +m[1] : 1, unit = m[2];
+    const label = `${n === 1 ? "A" : n} ${unit}${n === 1 ? "" : "s"} ago${m[3] ? " today" : ""}`;
+    if (unit === "day") return span(label, day(Y, M, D - n), day(Y, M, D - n + 1));
+    if (unit === "week") { const w = weekStart(day(Y, M, D - 7 * n)); return span(label, w, day(w.getUTCFullYear(), w.getUTCMonth(), w.getUTCDate() + 7)); }
+    if (unit === "month") return m[3] ? span(label, day(Y, M - n, D), day(Y, M - n, D + 1)) : span(label, day(Y, M - n, 1), day(Y, M - n + 1, 1));
+    return m[3] ? span(label, day(Y - n, M, D), day(Y - n, M, D + 1)) : span(label, day(Y - n, 0, 1), day(Y - n + 1, 0, 1));
+  }
+  m = s.match(/^(?:in )?(\d{4})$/);
+  if (m && +m[1] >= 2000 && +m[1] <= Y) return span(m[1], day(+m[1], 0, 1), day(+m[1] + 1, 0, 1));
+  // A month, with or without its year ("november", "nov 2025", "in march"): without one, the last such month so far.
+  m = s.match(/^(?:in )?([a-z]+)(?: (\d{4}))?$/);
+  if (m) {
+    const w = m[1];
+    const i = w.length >= 3 ? MONTHS.findIndex((x) => x.startsWith(w)) : -1;
+    if (i >= 0) {
+      const y = m[2] ? +m[2] : (i <= M ? Y : Y - 1);
+      const name = MONTHS[i][0].toUpperCase() + MONTHS[i].slice(1);
+      return span(`${name} ${y}`, day(y, i, 1), day(y, i + 1, 1));
+    }
+  }
+  return null;
+}
+// What one typed step means. A word that is a smart board's name, a colour or a project's name becomes that kind of
+// chip; "-word" leaves the word out; anything else is searched by meaning.
+async function readChip(raw: string): Promise<Chip | null> {
+  const r = raw.trim().replace(/\s+/g, " ").slice(0, 80);
+  if (!r) return null;
+  if (/^-\S/.test(r)) return { t: "not", v: r.slice(1).trim(), label: r.slice(1).trim() };
+  const time = timeChip(r);
+  if (time) return time;
+  const low = r.toLowerCase();
+  const board = BOARDS.find((b) => b.name.toLowerCase() === low || b.words.includes(low));
+  if (board) return { t: "kind", v: board.key, label: board.name };
+  const col = colourInQuery(r);
+  if (col && !col.rest && col.colours.length === 1) return { t: "colour", v: col.colours[0].label, label: col.colours[0].label, hex: col.colours[0].hex };
+  const [p] = await sql`select id, name from hopper.projects where lower(name) = ${low} limit 1`;
+  if (p) return { t: "project", v: p.id, label: p.name };
+  return { t: "word", v: r, label: r };
+}
+// The chips a search came with: ones Hopper has read already pass through (checked), typed ones ({ raw }) are read.
+const CHIP_KINDS = new Set(["word", "time", "kind", "colour", "project", "not"]);
+async function parseChipsAsync(list: any): Promise<Chip[]> {
+  const out: Chip[] = [];
+  for (const c of Array.isArray(list) ? list.slice(0, 12) : []) {
+    if (c && typeof c.raw === "string") { const r = await readChip(c.raw); if (r) out.push(r); continue; }
+    if (!c || !CHIP_KINDS.has(c.t) || typeof c.label !== "string") continue;
+    if (c.t === "time" && !(/^\d{4}-\d\d-\d\d$/.test(c.from) && /^\d{4}-\d\d-\d\d$/.test(c.to))) continue;
+    if (c.t === "kind" && !BOARDS.some((b) => b.key === c.v)) continue;
+    if (c.t !== "time" && typeof c.v !== "string") continue;
+    out.push({ t: c.t, v: c.v, label: c.label.slice(0, 80), from: c.from, to: c.to, hex: c.hex });
+  }
+  return out;
+}
+// With no words to search by, a chip search starts from what its first kind or colour chip holds (the whole board, or
+// every picture in the colour, most of it first), else from every note, newest first, in the time and projects asked for.
+async function chipBase(chips: Chip[]): Promise<{ rows: any[]; colour?: any; board?: any }> {
+  const live = (ids: string[]) => sql`select n.* from hopper.note_cards n
+    where n.id = any(${sql.array(ids)}::uuid[]) and not n.is_locked and n.deleted_at is null`;
+  const kind = chips.find((c) => c.t === "kind"), col = chips.find((c) => c.t === "colour");
+  if (kind) {
+    const on = await boardNotes(kind.v!); // newest first
+    const ids = on.map((r: any) => r.note_id), at = new Map(ids.map((id: string, i: number) => [id, i]));
+    const rows = (await live(ids)).sort((a: any, z: any) => at.get(a.id)! - at.get(z.id)!);
+    const b = BOARDS.find((x) => x.key === kind.v)!;
+    return { rows, board: { key: b.key, name: b.name, notes: ids.length, narrowed: false } };
+  }
+  if (col) {
+    const want = colourInQuery(col.v ?? col.hex ?? "")?.colours ?? [];
+    const hits = await colourNotes(want), at = new Map(hits.map((h, i) => [h.id, i]));
+    const rows = (await live(hits.map((h) => h.id))).sort((a: any, z: any) => at.get(a.id)! - at.get(z.id)!);
+    return { rows, colour: { name: col.label, swatches: want.map((w) => w.hex), notes: hits.length, order: "share", board: null } };
+  }
+  const times = chips.filter((c) => c.t === "time"), projects = chips.filter((c) => c.t === "project").map((c) => c.v!);
+  const from = times.length ? times.map((c) => c.from!).sort().at(-1)! : null;
+  const to = times.length ? times.map((c) => c.to!).sort()[0] : null;
+  const rows = await sql`select n.* from hopper.note_cards n where not n.is_locked and n.deleted_at is null
+    ${from ? sql`and n.created_at >= ${from}::date and n.created_at < ${to}::date` : sql``}
+    ${projects.length ? sql`and n.id in (select note_id from hopper.note_projects where confirmed group by note_id
+        having count(distinct project_id) filter (where project_id = any(${sql.array(projects)}::uuid[])) = ${projects.length})` : sql``}
+    order by n.created_at desc limit 400`;
+  return { rows };
+}
+// Keeps the notes that pass every chip other than words (which the search itself used).
+async function narrowBy(found: any[], chips: Chip[]) {
+  let out = found;
+  const ids = () => out.map((r: any) => r.id);
+  for (const c of chips) {
+    if (!out.length) break;
+    if (c.t === "time") out = out.filter((r: any) => { const d = iso(new Date(r.created_at)); return d >= c.from! && d < c.to!; });
+    else if (c.t === "kind") { const on = new Set((await boardNotes(c.v!)).map((r: any) => r.note_id)); out = out.filter((r: any) => on.has(r.id)); }
+    else if (c.t === "colour") {
+      const want = colourInQuery(c.v ?? c.hex ?? "")?.colours ?? [];
+      const on = new Set((await colourNotes(want)).map((h) => h.id)); out = out.filter((r: any) => on.has(r.id));
+    } else if (c.t === "project") {
+      const rows = await sql`select note_id from hopper.note_projects where confirmed and project_id = ${c.v!} and note_id = any(${sql.array(ids())}::uuid[])`;
+      const on = new Set(rows.map((r: any) => r.note_id)); out = out.filter((r: any) => on.has(r.id));
+    } else if (c.t === "not") {
+      const word = wordPattern(c.v!);
+      const rows = await sql`select n.id from hopper.notes n where n.id = any(${sql.array(ids())}::uuid[])
+        and (n.title ~* ${word} or n.summary ~* ${word} or n.body ~* ${word}
+             or exists (select 1 from hopper.note_links l where l.note_id = n.id and l.page_text ~* ${word}))`;
+      const off = new Set(rows.map((r: any) => r.id)); out = out.filter((r: any) => !off.has(r.id));
+    }
+  }
+  return out;
+}
+// The chips offered next (Pinterest's guided search): kinds, colours, times and projects found among the results,
+// each with how many results it keeps. Only ones that narrow (fewer than all, at least one) are offered, at most
+// NARROW_EACH of each sort, most common first. Counted from the results alone: no model call.
+const NARROW_EACH = 3;
+const NARROW_FAMILIES = ["black", "white", "grey", "beige", "brown", "red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"];
+async function narrowSuggestions(found: any[], chips: Chip[]) {
+  const total = found.length;
+  if (total < 2) return [];
+  const ids = found.map((r: any) => r.id), idSet = new Set(ids);
+  const has = (t: string, v: string) => chips.some((c) => c.t === t && (c.v === v || c.label === v));
+  const top = (counts: Map<string, number>) => [...counts].filter(([, n]) => n > 0 && n < total).sort((a, b) => b[1] - a[1]).slice(0, NARROW_EACH);
+  const out: any[] = [];
+  // Kinds: the smart boards among the results.
+  const kinds = new Map<string, number>();
+  for (const r of await boardNotes()) if (idSet.has(r.note_id)) kinds.set(r.board, (kinds.get(r.board) ?? 0) + 1);
+  for (const [k, n] of top(new Map([...kinds].filter(([k]) => !has("kind", k)))))
+    out.push({ t: "kind", v: k, label: BOARDS.find((b) => b.key === k)!.name, count: n });
+  // Colours: a note shows a family when COLOUR_MIN of one picture is in it.
+  const pal = await sql`select a.note_id, a.design_read->'measured'->'palette' as palette from hopper.attachments a
+    where a.note_id = any(${sql.array(ids)}::uuid[]) and a.design_read->'measured'->'palette' is not null
+      and coalesce(a.image_role, '') <> 'first-screen-390'`;
+  const fams = new Map<string, Set<string>>();
+  for (const f of NARROW_FAMILIES) {
+    if (has("colour", f)) continue;
+    const want = colourInQuery(f)!.colours;
+    for (const r of pal) if (colourCover(r.palette, want) >= COLOUR_MIN) (fams.get(f) ?? fams.set(f, new Set()).get(f)!).add(r.note_id);
+  }
+  for (const [f, n] of top(new Map([...fams].map(([f, s]) => [f, s.size]))))
+    out.push({ t: "colour", v: f, label: f, hex: COLOUR_FAMILIES[f], count: n });
+  // Times: calendar spans that split the results.
+  const now = new Date();
+  const spans = ["this week", "this month", "last month", "this year", "last year"].map((s) => timeChip(s, now)!);
+  const Y = now.getUTCFullYear();
+  spans.push(span(`Before ${Y - 1}`, day(2000, 0, 1), day(Y - 1, 0, 1)));
+  const tcount = new Map<string, number>();
+  for (const s of spans) {
+    if (chips.some((c) => c.t === "time" && c.from === s.from && c.to === s.to)) continue;
+    tcount.set(s.label, found.filter((r: any) => { const d = iso(new Date(r.created_at)); return d >= s.from! && d < s.to!; }).length);
+  }
+  for (const [l, n] of top(tcount)) out.push({ ...spans.find((s) => s.label === l)!, count: n });
+  // Projects Keith filed the results in.
+  const pr = await sql`select p.id, p.name, count(*)::int as n from hopper.note_projects np join hopper.projects p on p.id = np.project_id
+    where np.confirmed and np.note_id = any(${sql.array(ids)}::uuid[]) group by p.id, p.name`;
+  for (const [id, n] of top(new Map(pr.filter((r: any) => !has("project", r.id)).map((r: any) => [r.id, r.n]))))
+    out.push({ t: "project", v: id, label: pr.find((r: any) => r.id === id)!.name, count: n });
+  // Kinds, colours, times, projects, each sort's first before any sort's second, so the row's start shows every sort.
+  const order = ["kind", "colour", "time", "project"];
+  return out.map((c, i) => ({ c, rank: out.filter((x, j) => j < i && x.t === c.t).length * 10 + order.indexOf(c.t) }))
+    .sort((a, b) => a.rank - b.rank).map((x) => x.c);
+}
+
 // A case-insensitive whole-word pattern for the query (Postgres \m and \M mark word starts and ends).
 function wordPattern(q: string) {
   const body = q.replace(/[\\^$.|?*+()[\]{}]/g, "\\$&").replace(/\s+/g, "\\s+");
@@ -1445,6 +1720,8 @@ async function bookFor(n: any) {
                                   publisher: c.publisher || null, confidence: c.confidence || null, basis: c.basis || null,
                                   openlibrary_key: c.openlibrary_key || null };
   const workId = br?.book?.work_id ?? null;
+  // HOP-86: the book's reading status, so the note view can mark it Read without a trip to the Books board.
+  const [work] = workId ? await sql`select id, title, reading_status, status_by from hopper.works where id = ${workId} and kind = 'book' and not not_book` : [];
   const others = workId ? await sql`
       select o.id, o.title, o.summary, o.body, o.format, o.book_read->>'page' as page from hopper.note_works nw join hopper.notes o on o.id = nw.note_id
       where nw.work_id = ${workId} and nw.note_id <> ${n.id} and nw.added_by in ('reader', 'keith')
@@ -1454,6 +1731,7 @@ async function bookFor(n: any) {
     status: br?.status ?? (n.medium === "book-page" ? "reading" : null),
     book: pick(br?.book), candidates: (br?.candidates ?? []).map(pick), page: br?.page || null,
     others: others.map((o: any) => ({ id: o.id, title: displayTitle(o.title, o.body, o.summary, o.format) ?? o.title, page: o.page || null })),
+    work: work ? { id: work.id, title: work.title, status: work.reading_status ?? null, by: work.status_by ?? null } : null,
   };
 }
 
@@ -1475,7 +1753,7 @@ function bookListFor(n: any) {
 const OL_COVER = (id: any) => (id ? `https://covers.openlibrary.org/b/id/${Number(id)}-M.jpg` : null);
 async function booksBoard() {
   const rows = await sql`
-    select w.id, w.title, p.name as author, w.year, w.openlibrary_key, w.cover_id, w.isbn, w.reading_status, w.status_at, w.blurb,
+    select w.id, w.title, p.name as author, w.year, w.openlibrary_key, w.cover_id, w.isbn, w.reading_status, w.status_at, w.status_by, w.blurb,
            coalesce(json_agg(json_build_object('id', n.id, 'title', n.title, 'body', left(n.body, 400), 'summary', n.summary,
                     'format', n.format, 'locked', n.is_locked, 'pages', nw.added_by in ('reader', 'keith') and n.medium = 'book-page',
                     'at', n.created_at) order by n.created_at desc) filter (where n.id is not null), '[]') as notes
@@ -1487,7 +1765,7 @@ async function booksBoard() {
     having count(n.id) > 0 or w.reading_status is not null`;
   return rows.map((r: any) => ({
     id: r.id, title: r.title, author: r.author ?? null, year: r.year ?? null, openlibrary_key: r.openlibrary_key ?? null,
-    isbn: r.isbn ?? null, cover: OL_COVER(r.cover_id), status: r.reading_status ?? null, status_at: r.status_at ?? null,
+    isbn: r.isbn ?? null, cover: OL_COVER(r.cover_id), status: r.reading_status ?? null, status_at: r.status_at ?? null, status_by: r.status_by ?? null,
     pages: r.notes.some((n: any) => n.pages),
     // hopper-book's two lines (what the book is, why it is in the notes), written from unlocked notes only.
     blurb: r.blurb?.about || r.blurb?.why ? { about: r.blurb.about ?? null, why: r.blurb.why ?? null, sure: r.blurb.sure !== false,
@@ -2020,99 +2298,23 @@ Deno.serve(async (req: Request) => {
         return json({ notes: await cards(rows), bin_days: BIN_DAYS, total });
       }
       case "search": {
+        // Narrowing a search step by step (HOP-92, 16 Dec 2026, Keith picked "Tap to narrow"): chips hold the steps
+        // (words, times, kinds, colours, projects, words to leave out) and q is what's still being typed.
         const q = String(b.q ?? "").trim();
-        if (!q) return json({ notes: [] });
-        const [vec, lv] = await Promise.all([embed(q), lookVec(q)]);
-        // HOP-34, as in hopper-mcp's search_notes: whole-word keyword hits weighted by field and added to the semantic
-        // score; semantic-only hits under SEM_FLOOR left out.
-        const word = wordPattern(q);
-        // Smart boards: a search that names a board ("app screenshots", "typefaces") brings the whole board.
-        const named = boardInQuery(q);
-        const onBoard = named ? await boardNotes(named.board.key) : [];
-        const boardIds = onBoard.map((r: any) => r.note_id);
-        // A list question wants more than the closest few: up to 100 hits (40 before 7 Dec 2026).
-        const rows = await sql`
-          with sem as (
-            select e.note_id from hopper.note_embeddings e order by e.embedding <=> ${vec}::extensions.vector limit 100),
-          kw as (
-            select n.id as note_id,
-              case when n.title ~* ${word} then ${KW.title}::float8
-                   when exists (select 1 from hopper.note_works nw join hopper.works w on w.id = nw.work_id where nw.note_id = n.id and w.title ~* ${word})
-                     or exists (select 1 from hopper.note_people np join hopper.people p on p.id = np.person_id where np.note_id = n.id and p.name ~* ${word})
-                     then ${KW.tag}::float8
-                   when n.summary ~* ${word} then ${KW.summary}::float8
-                   else ${KW.body}::float8 end as bonus
-            from hopper.notes n
-            where not n.is_locked and n.deleted_at is null
-              and (n.title ~* ${word} or n.summary ~* ${word} or n.body ~* ${word}
-                   or exists (select 1 from hopper.attachments a where a.note_id = n.id and a.text_in_image ~* ${word})
-                   -- A saved link's own words (an X post's text, an article's description) count as the note's body.
-                   or exists (select 1 from hopper.note_links l where l.note_id = n.id and l.page_text ~* ${word})
-                   or exists (select 1 from hopper.note_works nw join hopper.works w on w.id = nw.work_id where nw.note_id = n.id and w.title ~* ${word})
-                   or exists (select 1 from hopper.note_people np join hopper.people p on p.id = np.person_id where np.note_id = n.id and p.name ~* ${word}))
-            order by bonus desc limit 100),
-          look as (${lv
-            ? sql`select v.note_id, max(-(v.embedding <#> ${lv}::extensions.vector)) as look
-                  from (select note_id, embedding from hopper.look_vectors order by embedding <#> ${lv}::extensions.vector limit 300) v
-                  group by v.note_id`
-            : sql`select null::uuid as note_id, null::float8 as look where false`}),
-          cand as (select note_id from sem union select note_id from kw union select note_id from look where look >= ${LOOK_FLOOR}
-                   union select unnest(${sql.array(boardIds)}::uuid[])),
-          hits as (
-            select c.note_id,
-                   greatest(coalesce(1 - (e.embedding <=> ${vec}::extensions.vector), 0) + coalesce(k.bonus, 0),
-                            case when l.look >= ${LOOK_FLOOR} then ${SEM_FLOOR} + (l.look - ${LOOK_FLOOR}) * ${LOOK_SCALE} else 0 end) as score,
-                   coalesce(1 - (e.embedding <=> ${vec}::extensions.vector), 0) as sem, k.bonus, l.look
-            from cand c left join hopper.note_embeddings e on e.note_id = c.note_id left join kw k on k.note_id = c.note_id
-                        left join look l on l.note_id = c.note_id)
-          select n.*, h.score, h.sem, h.bonus, h.look from hits h join hopper.note_cards n on n.id = h.note_id
-          where not n.is_locked and n.deleted_at is null
-            and (h.bonus is not null or h.sem >= ${SEM_FLOOR} or h.look >= ${LOOK_FLOOR} or h.note_id = any(${sql.array(boardIds)}::uuid[]))
-          order by h.score desc limit ${200 + boardIds.length}`;
-        let found = rows;
-        if (named) {
-          const on = new Set(boardIds);
-          const plain = (r: any) => r.bonus !== null || r.sem >= SEM_FLOOR || r.look >= LOOK_FLOOR;
-          if (!named.rest) {
-            // Only the board's name: the whole board, newest first as on the board itself, then other close matches.
-            const mine = rows.filter((r: any) => on.has(r.id)).sort((a: any, z: any) => +new Date(z.created_at) - +new Date(a.created_at));
-            found = [...mine, ...rows.filter((r: any) => !on.has(r.id) && plain(r)).slice(0, 100)];
-          } else {
-            // More words ("app screenshots for onboarding", "type scale"): the board's notes get a small lift and a
-            // slightly lower bar, and everything is ranked together, so a close note off the board still leads.
-            found = rows.filter((r: any) => plain(r) || (on.has(r.id) && r.sem >= SEM_FLOOR - BOARD_LIFT))
-              .sort((a: any, z: any) => (z.score + (on.has(z.id) ? BOARD_LIFT : 0)) - (a.score + (on.has(a.id) ? BOARD_LIFT : 0)))
-              .slice(0, 100);
-          }
-        }
-        // Search by colour (10 Dec 2026): a search naming colours ("blue", "teal and orange posters", "#3a5f8a") brings
-        // the notes whose pictures carry them first: most covered first, or, with other words, closest to those words
-        // first. A board named too ("blue posters") keeps them to that board. The plain hits for the whole query follow,
-        // so a note called "Blue Note" is still found.
-        const col = colourInQuery(q);
-        let colour = null;
-        if (col) {
-          let hits = await colourNotes(col.colours);
-          if (named) { const on = new Set(boardIds); hits = hits.filter((h) => on.has(h.id)); }
-          const words = (named ? colourInQuery(named.rest)?.rest ?? named.rest : col.rest).trim();
-          const cover = new Map(hits.map((h) => [h.id, h.cover]));
-          const wv = words ? await embed(words) : null;
-          let mine = await sql`
-            select n.*, case when ${wv}::text is null then null else 1 - (e.embedding <=> ${wv}::extensions.vector) end as near
-            from hopper.note_cards n left join hopper.note_embeddings e on e.note_id = n.id
-            where n.id = any(${sql.array(hits.map((h) => h.id))}::uuid[]) and not n.is_locked and n.deleted_at is null`;
-          mine = mine.sort((a: any, z: any) => wv ? (z.near ?? 0) - (a.near ?? 0) : cover.get(z.id)! - cover.get(a.id)!).slice(0, 150);
-          const ids = new Set(mine.map((r: any) => r.id));
-          found = [...mine, ...found.filter((r: any) => !ids.has(r.id))];
-          colour = { name: col.colours.map((c) => c.label).join(" and "), swatches: col.colours.map((c) => c.hex), notes: hits.length,
-                     order: words ? "closest" : "share", board: named ? named.board.name : null };
-        }
+        const chips = await parseChipsAsync(b.chips);
+        if (!q && !chips.length) return json({ notes: [], chips: [], narrow: [] });
+        const words = [...chips.filter((c) => c.t === "word").map((c) => c.v), q].filter(Boolean).join(" ");
+        let found: any[], colour: any = null, named: any = null, boardIds: string[] = [], board: any = null;
+        if (words) ({ found, colour, named, boardIds } = await plainSearch(words));
+        else { const base = await chipBase(chips); found = base.rows; colour = base.colour ?? null; if (base.board) { board = base.board; boardIds = []; } }
+        found = await narrowBy(found, chips);
+        const narrow = await narrowSuggestions(found, chips);
         // HOP-63: Keith searched in the app. Only the query's length is kept, never its words.
         const device = b.device === "phone" || b.device === "desktop" ? b.device : null;
         await sql`insert into hopper.ui_events (event, actor, device, query_len, result_ids)
-                  values ('search', 'keith', ${device}, ${q.length}, ${sql.array(found.map((r: any) => r.id))}::uuid[])`.catch(() => {});
-        return json({ notes: await cards(found), colour,
-          board: named ? { key: named.board.key, name: named.board.name, notes: boardIds.length, narrowed: Boolean(named.rest) } : null });
+                  values ('search', 'keith', ${device}, ${words.length}, ${sql.array(found.map((r: any) => r.id))}::uuid[])`.catch(() => {});
+        return json({ notes: await cards(found), colour, chips, narrow, total: found.length,
+          board: named ? { key: named.board.key, name: named.board.name, notes: boardIds.length, narrowed: Boolean(named.rest) } : board });
       }
       case "note": {
         const [n] = await sql`select * from hopper.notes where id = ${b.id}`;
@@ -2601,13 +2803,15 @@ Deno.serve(async (req: Request) => {
       case "books":
         return json({ books: await booksBoard() });
       case "book_status": {
-        // Keith marks a book To read, Reading or Read (null clears it).
+        // Keith marks a book To read, Reading or Read (null clears it). Saving pages marks it Reading by itself
+        // (status_by 'pages', the note_works_reading_from_pages trigger, HOP-86); this is always Keith's.
         const st = b.status == null ? null : String(b.status);
         if (st !== null && !["to", "reading", "read"].includes(st)) return json({ error: "bad status" }, 400);
-        const [w] = await sql`update hopper.works set reading_status = ${st}, status_at = ${st ? new Date() : null}
-                              where id = ${b.id} and kind = 'book' returning id, reading_status, status_at`;
+        const [w] = await sql`update hopper.works set reading_status = ${st}, status_at = ${st ? new Date() : null},
+                                status_by = ${st ? "keith" : null}
+                              where id = ${b.id} and kind = 'book' returning id, reading_status, status_at, status_by`;
         if (!w) return json({ error: "not found" }, 404);
-        return json({ ok: true, status: w.reading_status, status_at: w.status_at });
+        return json({ ok: true, status: w.reading_status, status_at: w.status_at, status_by: w.status_by });
       }
       case "not_book": {
         // "Not a book": off the board for good. Undo puts it back.
@@ -2620,7 +2824,7 @@ Deno.serve(async (req: Request) => {
         // "Not this book": the right title and author for a work. If Hopper already knows that book, the notes move to it.
         const title = String(b.title ?? "").trim().slice(0, 300), author = String(b.author ?? "").trim().slice(0, 200);
         if (!title) return json({ error: "Give the book's title" }, 400);
-        const [old] = await sql`select w.id, w.title, w.reading_status, w.status_at from hopper.works w where w.id = ${b.id}`;
+        const [old] = await sql`select w.id, w.title, w.reading_status, w.status_at, w.status_by from hopper.works w where w.id = ${b.id}`;
         if (!old) return json({ error: "not found" }, 404);
         const ol = await olLookup(title, author);
         const id = await sql.begin(async (tx: any) => {
@@ -2639,6 +2843,7 @@ Deno.serve(async (req: Request) => {
                      select note_id, ${same.id}, 'high', true, 'keith' from hopper.note_works where work_id = ${old.id}
                      on conflict (note_id, work_id) do update set confirmed = true`;
             await tx`update hopper.works set kind = 'book', not_book = false,
+                       status_by = case when reading_status is null then ${old.status_by} else status_by end,
                        reading_status = coalesce(reading_status, ${old.reading_status}), status_at = coalesce(status_at, ${old.status_at}),
                        blurb = null
                      where id = ${same.id}`;
