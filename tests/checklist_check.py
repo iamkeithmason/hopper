@@ -102,7 +102,7 @@ def main():
         pg.keyboard.type("One"); pg.keyboard.press("Enter"); pg.keyboard.type("Two")
         pg.click("label:has(#c-list)"); pg.wait_for_timeout(200)
         check(pg.is_visible("#c-note") and pg.input_value("#c-note") == "One\nTwo", "turning Checklist off makes the items lines")
-        pg.click("#capture-cancel"); pg.wait_for_timeout(200)
+        pg.click("#capture-save"); pg.wait_for_timeout(300)  # closing saves it (HOP-103)
 
         # The card shows the first items still to do, then how many more and how many ticked.
         if pg.is_visible("#boards .home-switch button:has-text('Notes')"):
@@ -173,7 +173,7 @@ def main():
         ph.tap("#nw-list"); ph.wait_for_timeout(500)
         check(ph.is_visible("#c-checklist .cl-text"), "and opens the capture sheet as a checklist")
         if shots: ph.screenshot(path=os.path.join(shots, "capture-phone.png"))
-        ph.click("#capture-cancel"); ph.wait_for_timeout(300)
+        ph.click("#capture-save"); ph.wait_for_timeout(300)  # an empty checklist closes without a note
         open_note(ph, SHOP)
         box = ph.locator("#d-body .cl-item[data-i='0'] .cl-tick").bounding_box()
         row = ph.locator("#d-body .cl-item[data-i='0']").bounding_box()
