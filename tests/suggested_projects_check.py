@@ -146,6 +146,9 @@ def main():
         t = last(pg, "tag")
         check(t.get("op") == "confirm" and t.get("id") == "00000000-0000-0000-0000-000000000000", f"the chip's add confirms it ({t})")
         check(pg.locator("#d-chips .chip.sug").count() == 0 and "Portfolio and job search" in pg.inner_text("#d-chips"), "the note now shows the project as filed")
+        # HOP-105: the section step comes next; Just the project leaves it at the project, with Undo on the toast.
+        check(pg.is_visible("#filer") and "Added to Portfolio and job search." in pg.inner_text("#filer-step"), "then it asks for the section")
+        pg.click("#filer-list .ftile.none"); pg.wait_for_timeout(300)
         pg.click("#toast .toast-act"); pg.wait_for_timeout(600)
         check(pg.locator("#d-chips .chip.sug").count() == 1, "Undo brings the suggestion back")
         pg.click("#d-chips .chip.sug .sug-no"); pg.wait_for_timeout(500)

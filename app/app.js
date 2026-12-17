@@ -761,13 +761,16 @@ function suggestChip(n) {
     n.suggest_project = null;
     if (added) n.tags = [...(n.tags || []), { kind: "project", name: s.name, confidence: "high", confirmed: true }];
     redrawChips(); refreshCard(n.id, cardFromNote(n));
-    toast(added ? `Added to ${s.name}` : `Hopper won't suggest ${s.name} for this note again`, { label: "Undo", onclick: async () => {
+    const undo = { label: "Undo", onclick: async () => {
       try { await undoSuggestion(n, s, added); } catch (err) { toast(err.message); return; }
       if (added) n.tags = (n.tags || []).filter((t) => !(t.kind === "project" && t.name === s.name));
       n.suggest_project = s;
       if (state.note?.id === n.id) redrawChips();
       refreshCard(n.id, cardFromNote(n));
-    } });
+    } };
+    // Added: the section comes next, as everywhere a note is filed (HOP-105).
+    if (added && p) openFiler(filerNote(n), { at: p, undo, said: `Added to ${s.name}` });
+    else toast(added ? `Added to ${s.name}` : `Hopper won't suggest ${s.name} for this note again`, undo);
   };
   return [
     el("span", { class: "chip sug" },
@@ -1627,7 +1630,7 @@ $("tag-filter").addEventListener("input", () => renderTagList($("tag-filter").va
 // phone after holding the card. Projects come first as picture tiles (their board covers), two side by side. Projects
 // the note is already in lead, ticked in their ink; Hopper's suggestion, dashed, follows. A project with sections then
 // asks which section, or none. Typing a name no project has offers to make it here, with the note in it.
-const filer = { n: null, q: "", create: null, project: null };
+const filer = { n: null, q: "", create: null, project: null, pick: null, chose: null, undo: null };
 function fileButton(n) {
   if (n.locked) return null;
   return el("button", { type: "button", class: "c-file", title: "Save to a project", "aria-label": "Save to a project",
@@ -1662,15 +1665,18 @@ addEventListener("pointerdown", (e) => {
 function filerNote(n) {
   return { ...cardFromNote(n), suggest_project: n.suggest_project ?? null };
 }
-function openFiler(n) {
-  Object.assign(filer, { n, q: "", create: null, project: null });
+// opts.at: open on this project's section step (the note is already in it). opts.undo: the Undo the last toast offers.
+// opts.pick: choosing, not filing (a new note on the capture sheet, not saved yet); it is called with the project and
+// section chosen (null for none), and opts.chose is the section already chosen.
+function openFiler(n, opts = {}) {
+  Object.assign(filer, { n, q: "", create: null, project: null, pick: opts.pick || null, chose: opts.chose || null, undo: opts.undo || null });
   for (const o of document.querySelectorAll(".card.filing")) o.classList.remove("filing");
   $("filer-q").value = "";
   $("filer-thumb").replaceChildren(...[n.image ? el("img", { src: n.image, alt: "" }) : icon("folder")]);
   $("filer-title").textContent = n.display_title || n.title || (n.excerpt || "").split("\n")[0] || "This note";
-  showProjects();
+  if (opts.at) showSections(opts.at, true, filer.undo, opts.said); else showProjects();
   $("filer").hidden = false;
-  if (matchMedia("(pointer: fine)").matches) setTimeout(() => $("filer-q").focus(), 50);
+  if (!opts.at && matchMedia("(pointer: fine)").matches) setTimeout(() => $("filer-q").focus(), 50);
 }
 const foldName = (x) => x.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 function fileTile(p, how = "") {
@@ -1718,11 +1724,12 @@ async function makeProject(name, description, go) {
   go.disabled = true; go.textContent = "Creating…";
   try {
     const { project } = await api({ action: "create_project", name, description });
-    await api({ action: "tag", id: filer.n.id, kind: "project", name: project.name, op: "add" });
+    if (!filer.pick) await api({ action: "tag", id: filer.n.id, kind: "project", name: project.name, op: "add" });
     await loadProjects(); state.tagOptions = null;
-    filed(filer.n, project.name, true);
-    closeOverlay("filer");
-    toast(`Made ${project.name} and saved this note in it`);
+    const p = projectNamed(project.name) || project;
+    if (!filer.pick) filed(filer.n, project.name, true);
+    // A new project has no sections yet, but the step still comes, so its first one can be made here (HOP-105).
+    showSections(p, false, null, filer.pick ? `Made ${project.name}` : `Made ${project.name} with this note in it`);
   } catch (e) { toast(e.message); go.disabled = false; go.textContent = "Create and save"; }
 }
 // Keep the card, the open note and the boards' counts in step with a filing.
@@ -1742,17 +1749,13 @@ function filed(n, name, on) {
 }
 async function pickTile(p, how) {
   const n = filer.n;
-  if (how === "in") {
-    if (p.sections) return showSections(p, true);
-    return takeOut(n, p);
-  }
+  if (filer.pick || how === "in") return showSections(p, how === "in");
   try {
     await api({ action: "tag", id: n.id, kind: "project", name: p.name, op: "add" });
     filed(n, p.name, true);
   } catch (e) { toast(e.message); return; }
-  const undo = { label: "Undo", onclick: () => undoFile(n, p, how === "sug") };
-  if (!p.sections) { closeOverlay("filer"); toast(`Saved to ${p.name}`, undo); return; }
-  showSections(p, false, undo);
+  // Every project asks for the section next, like Pinterest's board then section (HOP-105, 16 Dec 2026, Keith).
+  showSections(p, false, { label: "Undo", onclick: () => undoFile(n, p, how === "sug") });
 }
 async function takeOut(n, p) {
   try {
@@ -1774,38 +1777,70 @@ async function undoFile(n, p, wasSuggested) {
     toast(`Not in ${p.name}`);
   } catch (e) { toast(e.message); }
 }
-// Saved to the project already; the section is a second, optional tap.
-async function showSections(p, already, undo = null) {
-  const n = filer.n;
+// The section step, after every project (HOP-105, 16 Dec 2026, Keith: like Pinterest's board then section). The note
+// is in the project already; "Just the project" leads, then its sections, then New section, so a project without any
+// can get its first here. The new section takes the note.
+async function showSections(p, already, undo = null, said = null) {
+  const n = filer.n, pick = filer.pick;
   filer.project = p;
   $("filer-q").hidden = true; $("filer-step").hidden = false;
   $("filer-step").replaceChildren(
     el("button", { type: "button", class: "icon-btn", "aria-label": "Back to projects", onclick: showProjects }, icon("back")),
-    el("span", {}, el("b", {}, already ? `In ${p.name}.` : `Saved to ${p.name}.`), " Which section?"));
+    el("span", {}, el("b", {}, said ? `${said}.` : pick ? `${p.name}.` : already ? `In ${p.name}.` : `Saved to ${p.name}.`), " Which section?"));
   $("filer-list").replaceChildren(el("p", { class: "muted" }, "Loading sections…"));
-  let secs = [];
-  try { secs = ((await api({ action: "topics", project_id: p.id })).topics || []).filter((t) => t.section_id); } catch (e) { toast(e.message); }
+  let secs = [], own = false;
+  try {
+    const r = await api({ action: "topics", project_id: p.id });
+    own = !!r.sections; secs = (r.topics || []).filter((t) => t.section_id);
+  } catch (e) { toast(e.message); }
   if (filer.project !== p) return;
   const done = (msg) => { closeOverlay("filer"); toast(msg, undo); };
-  // From the open note Hopper knows which sections it is already in.
-  const inSec = new Set(state.note?.id === n.id ? (state.note.sections || []).filter((x) => x.filed).map((x) => x.id) : []);
-  $("filer-list").replaceChildren(...[el("div", { class: "fgrid secs" },
-    el("button", { type: "button", class: "ftile none", onclick: () => done(`Saved to ${p.name}`) },
-      el("div", { class: "f-plus" }, "No section"), el("span", { class: "b-meta" }, "Sort it later")),
-    ...secs.map((s) => el("button", { type: "button", class: `ftile${inSec.has(s.section_id) ? " in" : ""}`, style: `--pc: var(--riso-${inkOf(p)})`, onclick: async () => {
-      try { await api({ action: "tag", id: n.id, kind: "section", section_id: s.section_id, op: "add" }); } catch (e) { toast(e.message); return; }
-      if (state.note?.id === n.id) {
-        const mine = (state.note.sections || []).find((x) => x.id === s.section_id);
-        if (mine) Object.assign(mine, { filed: true, confirmed: true, confidence: "high" });
-        else state.note.sections = [...(state.note.sections || []), { id: s.section_id, name: s.name, project_id: p.id, project: p.name, filed: true, confirmed: true, confidence: "high" }];
-        redrawChips();
-      }
-      done(`Saved to ${p.name} · ${s.name}`);
-    } },
-      boardCover((s.cover || []).map((x) => (typeof x === "string" ? { image: x } : x)), `${p.name}|${s.name}`, "tc"),
-      inSec.has(s.section_id) ? el("span", { class: "f-in" }, icon("check"), "In") : null,
-      el("span", { class: "b-name" }, s.name), el("span", { class: "b-meta" }, plural(s.notes || 0, "note"))))),
-    already ? el("button", { type: "button", class: "chip-btn f-out", onclick: () => takeOut(n, p) }, `Take it out of ${p.name}`) : null].filter(Boolean));
+  // From the open note Hopper knows which sections it is already in; while choosing, the one chosen.
+  const inSec = new Set(pick ? [filer.chose?.section_id].filter(Boolean)
+    : state.note?.id === n.id ? (state.note.sections || []).filter((x) => x.filed).map((x) => x.id) : []);
+  const choose = async (s) => {
+    if (pick) { closeOverlay("filer"); pick(p, s); return; }
+    try { await api({ action: "tag", id: n.id, kind: "section", section_id: s.section_id, op: "add" }); } catch (e) { toast(e.message); return false; }
+    if (state.note?.id === n.id) {
+      const mine = (state.note.sections || []).find((x) => x.id === s.section_id);
+      if (mine) Object.assign(mine, { filed: true, confirmed: true, confidence: "high" });
+      else state.note.sections = [...(state.note.sections || []), { id: s.section_id, name: s.name, project_id: p.id, project: p.name, filed: true, confirmed: true, confidence: "high" }];
+      redrawChips();
+    }
+    done(`Saved to ${p.name} · ${s.name}`);
+  };
+  const just = el("button", { type: "button", class: `ftile none${pick && filer.chose === null && already ? " in" : ""}`,
+    onclick: () => { if (pick) { closeOverlay("filer"); pick(p, null); } else done(already && !undo ? `In ${p.name}` : `Saved to ${p.name}`); } },
+    el("div", { class: "f-plus" }, "Just the project"), el("span", { class: "b-meta" }, inSec.size && !pick ? "Sections stay as they are" : "No section"));
+  const tiles = secs.map((s) => el("button", { type: "button", class: `ftile${inSec.has(s.section_id) ? " in" : ""}`, style: `--pc: var(--riso-${inkOf(p)})`, onclick: () => choose(s) },
+    boardCover((s.cover || []).map((x) => (typeof x === "string" ? { image: x } : x)), `${p.name}|${s.name}`, "tc"),
+    inSec.has(s.section_id) ? el("span", { class: "f-in" }, icon("check"), "In") : null,
+    el("span", { class: "b-name" }, s.name), el("span", { class: "b-meta" }, plural(s.notes || 0, "note"))));
+  // New section: the tile opens into a name field, like Create on the projects step.
+  const add = el("button", { type: "button", class: "ftile make new-sec", onclick: () => {
+    const name = el("input", { class: "quiet-input", type: "text", maxlength: 40, placeholder: "Section name", "aria-label": "New section name", autocomplete: "off" });
+    const go = el("button", { type: "button", class: "primary", onclick: async () => {
+      const v = name.value.replace(/\s+/g, " ").trim();
+      if (!v) { toast("Give it a name"); return; }
+      go.disabled = true; go.textContent = "Adding…";
+      try {
+        const { section } = await api({ action: "create_section", project_id: p.id, name: v });
+        const s = { section_id: section.id, name: section.name, notes: 0, cover: [] };
+        const r = await choose(s);
+        if (r === false) { go.disabled = false; go.textContent = "Add and save"; return; }
+        loadProjects().then(() => { if (state.project === p.id) loadTopics(p.id); });
+      } catch (e) { toast(e.message); go.disabled = false; go.textContent = pick ? "Add" : "Add and save"; }
+    } }, pick ? "Add" : "Add and save");
+    go.textContent = pick ? "Add" : "Add and save";
+    name.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go.click(); } });
+    add.replaceWith(el("div", { class: "ftile make open" }, el("div", { class: "f-new" },
+      el("b", {}, `New section in ${p.name}`), name, go,
+      !own && p.topics ? el("span", { class: "b-meta" }, "Your own sections take the place of Hopper's topics here") : null)));
+    setTimeout(() => name.focus(), 30);
+  } }, el("div", { class: "f-plus" }, icon("plus")), el("span", { class: "b-name" }, "New section"), el("span", { class: "b-meta" }, pick ? "For this note" : "With this note in it"));
+  $("filer-list").replaceChildren(...[el("div", { class: "fgrid secs" }, just, ...tiles, add),
+    already && !pick ? el("button", { type: "button", class: "chip-btn f-out", onclick: () => takeOut(n, p) }, `Take it out of ${p.name}`) : null,
+    already && pick ? el("button", { type: "button", class: "chip-btn f-out", onclick: () => { closeOverlay("filer"); pick(null, null); } }, "No project") : null].filter(Boolean));
 }
 $("filer-q").addEventListener("input", () => { filer.q = $("filer-q").value; filer.create = null; showProjects(); });
 $("filer").addEventListener("click", (e) => { if (e.target === e.currentTarget) closeOverlay("filer"); });
@@ -3247,6 +3282,7 @@ function openCapture(s = null, saved = null, project = null, checklist = false, 
   state.capDraft = saved ? null : draft || `d${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   state.saved = saved;
   state.capProject = project;
+  state.capSection = null;
   state.capShared = !!(s && (s.url || s.text || s.blobs?.length));
   state.capImages = [...(s?.blobs || [])];
   $("c-title").value = saved?.title || s?.title || "";
@@ -3262,6 +3298,7 @@ function openCapture(s = null, saved = null, project = null, checklist = false, 
   $("c-list").checked = checklist && !$("c-list").closest("label").hidden;
   setCaptureList();
   renderCapturePreview();
+  renderCapProject();
   $("capture").hidden = false;
   if (state.capImages.length) draftImages(); // shared or dropped pictures are kept with the draft from the start
   requestAnimationFrame(() => { autosize($("c-title")); autosize($("c-note"));
@@ -3286,7 +3323,7 @@ $("c-list").addEventListener("change", () => {
   else { autosize($("c-note")); $("c-note").focus(); }
 });
 function renderCapturePreview() {
-  const s = state.share, pv = $("c-preview"), capProject = projectById(state.capProject);
+  const s = state.share, pv = $("c-preview");
   for (const u of state.capUrls || []) URL.revokeObjectURL(u);
   state.capUrls = state.capImages.map((b) => URL.createObjectURL(b));
   const thumbs = state.capImages.map((b, i) => el("span", { class: "p-thumb" },
@@ -3297,14 +3334,37 @@ function renderCapturePreview() {
   pv.replaceChildren(...[
     thumbs.length ? el("div", { class: "p-imgs" }, ...thumbs) : null,
     hasText ? el("div", { class: "p-text" }, el("div", { class: "p-title" }, s.title || host || (thumbs.length ? "Shared image" : "Shared text")), el("div", { class: "p-sub", title: s.url || "" }, s.url ? shortUrl(s.url, 80) : s.text)) : null,
-    !hasText && capProject ? el("div", { class: "p-text" }, el("div", { class: "p-title" }, capProject.name), el("div", { class: "p-sub" }, "Saves into this project")) : null,
   ].filter(Boolean));
-  pv.hidden = !thumbs.length && !hasText && !capProject;
+  pv.hidden = !thumbs.length && !hasText;
   // Book page switch: only for pictures (the tagger spots most book pages; this is for the ones it misses).
   $("c-book").closest("label").hidden = !thumbs.length;
   // Several pictures: one note holding them all as a gallery, or one note each (Keith, 9 Dec 2026).
   $("c-split").closest("label").hidden = thumbs.length < 2 || !!state.saved || hasText;
   draftImages();
+}
+// The project and section the note goes in, chosen on the sheet with the same picker as everywhere else (HOP-105):
+// the project, then always the section, "Just the project" first. Nothing is filed until Save. A locked note is never
+// filed, so the choice hides while Lock is on.
+function renderCapProject() {
+  const p = projectById(state.capProject), s = state.capSection, b = $("c-proj");
+  b.replaceChildren(icon("folder"), p ? `${p.name} · ${s ? s.name : "No section"}` : "Project");
+  b.classList.toggle("set", !!p);
+  b.title = p ? "Change the project or section" : "Save it in a project";
+  b.parentElement.hidden = $("c-lock").checked;
+}
+$("c-lock").addEventListener("change", renderCapProject);
+$("c-proj").addEventListener("click", () => {
+  const p = projectById(state.capProject);
+  const n = { title: $("c-title").value.trim() || (state.saved ? "This note" : "New note"), image: state.capUrls?.[0] || null, projects: p ? [p.name] : [] };
+  openFiler(n, { at: p || null, chose: state.capSection, pick: (proj, sec) => {
+    state.capProject = proj?.id ?? null; state.capSection = proj ? sec : null; renderCapProject(); draftSoon();
+  } });
+});
+// After a save: the section chosen on the sheet takes the saved notes.
+async function fileCapSection(ids, s = state.capSection, lock = $("c-lock").checked) {
+  if (!s || lock) return "";
+  for (const id of ids) await api({ action: "tag", id, kind: "section", section_id: s.section_id, op: "add" });
+  return ` · ${s.name}`;
 }
 function addCaptureImages(files) {
   const imgs = [...files].filter((f) => f && f.type.startsWith("image/"));
@@ -3318,7 +3378,7 @@ function addCaptureImages(files) {
 function closeCapture() {
   if (state.share?.blobs?.length) clearSharedImages();
   for (const u of state.capUrls || []) URL.revokeObjectURL(u);
-  $("capture").hidden = true; state.share = null; state.saved = null; state.capProject = null; state.capImages = []; state.capUrls = []; state.capDraft = null;
+  $("capture").hidden = true; state.share = null; state.saved = null; state.capProject = null; state.capSection = null; state.capImages = []; state.capUrls = []; state.capDraft = null;
   $("c-list").checked = false; setCaptureList();
 }
 for (const id of ["c-title", "c-note"]) $(id).addEventListener("input", () => autosize($(id)));
@@ -3366,7 +3426,7 @@ addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("new-menu").hi
 // sheet, and a draft left behind is saved the next time Hopper opens.
 $("capture-form").addEventListener("submit", (e) => { e.preventDefault(); finishCapture(); });
 $("capture").addEventListener("click", (e) => { if (e.target.id === "capture") finishCapture(); });
-addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("capture").hidden && $("new-menu").hidden) { e.preventDefault(); finishCapture(); } });
+addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.defaultPrevented && !$("capture").hidden && $("new-menu").hidden) { e.preventDefault(); finishCapture(); } });
 $("capture-form").addEventListener("input", () => draftSoon());
 $("capture-form").addEventListener("change", () => draftSoon());
 addEventListener("pagehide", () => writeDraft());
@@ -3381,6 +3441,7 @@ function sheetDraft() {
   return { id: state.capDraft, title: $("c-title").value, note: $("c-note").value, list: $("c-list").checked,
     items: (state.capList || []).filter((i) => (i.text || "").trim()), lock: $("c-lock").checked, book: $("c-book").checked,
     split: $("c-split").checked && !$("c-split").closest("label").hidden, project: state.capProject || null,
+    section: state.capProject && state.capSection ? { section_id: state.capSection.section_id, name: state.capSection.name } : null,
     shared: !!state.capShared, share: s ? { url: s.url || "", text: s.text || "", title: s.title || "" } : null,
     pics: state.capImages.length, at: Date.now() };
 }
@@ -3447,12 +3508,14 @@ async function saveDraft(d, pics, { quiet = false } = {}) {
       if (shrunk.length) payload.images = shrunk;
       r = await api(payload); ids.push(r?.saved?.id);
     }
+    let sec = "";
+    if (!r?.already) try { sec = await fileCapSection(ids.filter(Boolean), d.section, d.lock); } catch (err) { toast(`Saved, but not into the section: ${err.message}`); }
     if (d.id) dropDraft(d.id);
     if (s && d.shared) clearSharedImages();
     const n = ids.length;
     if (r?.already) toast(`Already in Hopper, saved ${fmtDate(r.saved.created_at)}`, { label: "Open", onclick: () => openNote(r.saved.id) });
     else if (quiet) toast("Saved the note you were writing", r?.saved?.id ? { label: "Open", onclick: () => openNote(r.saved.id) } : null);
-    else toast(n > 1 ? savedMessage(r).replace(/^Saved/, `Saved ${n} notes`) : savedMessage(r), { label: "Undo", onclick: () => undoSave(ids.filter(Boolean)) });
+    else toast((n > 1 ? savedMessage(r).replace(/^Saved/, `Saved ${n} notes`) : savedMessage(r)) + sec, { label: "Undo", onclick: () => undoSave(ids.filter(Boolean)) });
     if (!state.q && !state.archived) resetFeed();
   } catch (err) {
     if ($("capture").hidden && !quiet) {
@@ -3475,6 +3538,7 @@ function reopenCapture(d, pics) {
   state.capImages = [...pics];
   $("c-title").value = d.title; $("c-note").value = d.note;
   $("c-lock").checked = d.lock; $("c-book").checked = d.book;
+  state.capSection = d.project ? d.section || null : null; renderCapProject();
   if (d.list && !$("c-list").closest("label").hidden) { $("c-list").checked = true; $("c-note").value = d.items.map((i) => i.text).join("\n"); setCaptureList(); }
   renderCapturePreview();
   $("c-split").checked = d.split && !$("c-split").closest("label").hidden;
@@ -3499,15 +3563,19 @@ async function addNoteToSaved() {
   const fields = {};
   if (why) fields.why_saved = why;
   if (title !== (saved.title || "").trim()) fields.title = title;
+  const proj = lock ? null : projectById(state.capProject);
   if ($("capture-save").disabled) return; // already saving: a second tap outside mustn't send it twice
-  if (!Object.keys(fields).length && !lock && !book) { closeCapture(); return; }
+  if (!Object.keys(fields).length && !lock && !book && !proj) { closeCapture(); return; }
   $("capture-save").disabled = true;
   try {
     if (Object.keys(fields).length) await api({ action: "update", id: saved.id, ...fields });
+    // A share saves before the sheet opens, so the project chosen here files the saved note (HOP-105).
+    let where = "";
+    if (proj) { await api({ action: "tag", id: saved.id, kind: "project", name: proj.name, op: "add" }); where = ` in ${proj.name}${await fileCapSection([saved.id])}`; }
     if (book) await api({ action: "book", id: saved.id, answer: "is_pages" });
     if (lock) await api({ action: "lock", id: saved.id, lock: true });
     closeCapture();
-    toast(lock ? (why ? "Note added and locked" : "Locked") : why ? "Note added" : "Saved");
+    toast(lock ? (why ? "Note added and locked" : "Locked") : (why ? "Note added" : "Saved") + where);
     if (!state.q && !state.archived) resetFeed();
   } catch (err) { toast(err.message); }
   $("capture-save").disabled = false;

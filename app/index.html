@@ -317,16 +317,6 @@
   </div>
 </section>
 
-<!-- Save to project (9 Dec 2026): projects first as picture tiles, then a section if the project has them -->
-<section id="filer" class="overlay" hidden>
-  <div class="sheet tall">
-    <div class="sheet-head filer-head"><span id="filer-thumb" class="ft" aria-hidden="true"></span><h2>Save to project<small id="filer-title"></small></h2><button class="icon-btn close" data-close="filer" aria-label="Close">✕</button></div>
-    <input id="filer-q" class="quiet-input" type="search" placeholder="Find or make a project…" autocomplete="off" aria-label="Find or make a project">
-    <div id="filer-step" class="filer-step" hidden></div>
-    <div id="filer-list" class="tag-list"></div>
-  </div>
-</section>
-
 <!-- New project comes after the note view and the tag picker, so a project made from a note's picker shows on top. -->
 <!-- HOP-84: a new project, then the notes that look like they belong in it -->
 <section id="new-project" class="overlay" hidden>
@@ -351,6 +341,7 @@
     <textarea id="c-note" class="quiet body" rows="3" placeholder="Note"></textarea>
     <div id="c-checklist" hidden></div>
     <div class="capture-split"><label class="lock-toggle" title="Make this note a checklist" hidden><input id="c-list" type="checkbox"><svg><use href="#i-checklist"/></svg><span>Checklist</span></label><label class="lock-toggle" title="Save each picture as its own note, not one note holding them all" hidden><input id="c-split" type="checkbox"><svg><use href="#i-m-set"/></svg><span>One note each</span></label></div>
+    <div class="capture-file"><button type="button" id="c-proj" class="chip add proj"></button></div>
     <div class="actions">
       <label class="lock-toggle"><input id="c-lock" type="checkbox"><svg><use href="#i-lock"/></svg><span>Lock</span></label>
       <label class="lock-toggle" title="Pages of a book: Hopper reads the words and works out the book" hidden><input id="c-book" type="checkbox"><svg><use href="#i-book"/></svg><span>Book page</span></label>
@@ -359,6 +350,17 @@
       <button type="submit" class="primary" id="capture-save">Done</button>
     </div>
   </form>
+</section>
+
+<!-- Save to project (9 Dec 2026): projects first as picture tiles, then always the section step (HOP-105).
+     After the capture sheet, so it opens over it when the project is picked there. -->
+<section id="filer" class="overlay" hidden>
+  <div class="sheet tall">
+    <div class="sheet-head filer-head"><span id="filer-thumb" class="ft" aria-hidden="true"></span><h2>Save to project<small id="filer-title"></small></h2><button class="icon-btn close" data-close="filer" aria-label="Close">✕</button></div>
+    <input id="filer-q" class="quiet-input" type="search" placeholder="Find or make a project…" autocomplete="off" aria-label="Find or make a project">
+    <div id="filer-step" class="filer-step" hidden></div>
+    <div id="filer-list" class="tag-list"></div>
+  </div>
 </section>
 
 <div id="toast" class="toast" hidden></div>
