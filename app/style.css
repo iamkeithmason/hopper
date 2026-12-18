@@ -85,7 +85,8 @@ button, .card, .lock-toggle { -webkit-tap-highlight-color: transparent; }
   :where(button):active:not(:disabled), .lock-toggle:active { scale: 0.95; }
   .card:active, .lb-pill:active, .ns-row:active, .menu button:active, .menu-pop button:active, .tag-list button:active, .projects-grid button:active { scale: 0.98; }
 }
-input, textarea { font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-md); padding: var(--space-10) var(--space-12); width: 100%; }
+/* Field borders use --faint, the 3:1 outline token (WCAG 1.4.11; Keith, 18 Dec 2026, from the design-guardrails run). */
+input, textarea { font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--faint); border-radius: var(--radius-md); padding: var(--space-10) var(--space-12); width: 100%; }
 textarea { resize: vertical; }
 .muted { color: var(--soft); } .center { text-align: center; }
 /* An icon inside text takes the text's size and colour, sitting on its baseline like a letter. */
@@ -123,7 +124,7 @@ header#top.hide { transform: translateY(-100%); }
 .bar { display: flex; gap: var(--space-6); align-items: center; }
 #search-form { flex: 1; display: flex; align-items: center; gap: var(--space-4); min-width: 0; }
 /* Narrowing a search step by step (HOP-92, 16 Dec 2026): with chips, the field's pill holds them and the words typed. */
-#search-form.has-chips { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-full); padding: var(--space-4) var(--space-4) var(--space-4) var(--space-6); }
+#search-form.has-chips { background: var(--card); border: 1px solid var(--faint); border-radius: var(--radius-full); padding: var(--space-4) var(--space-4) var(--space-4) var(--space-6); }
 #search-form.has-chips #q { border: 0; background: none; padding: var(--space-6) var(--space-8); min-width: 0; flex: 1; }
 #search-form.has-chips #q:focus { outline: none; }
 #search-form.has-chips:focus-within { outline: 2px solid var(--brand-blue); outline-offset: -1px; }
@@ -313,7 +314,7 @@ main { padding: var(--space-6) var(--gutter) var(--space-40); }
 .quiet.title { font-family: var(--font-display); font-variation-settings: "opsz" 72; font-size: var(--fs-display); line-height: var(--lh-display); font-weight: 600; }
 .quiet.body { font-size: var(--fs-reading); line-height: var(--lh-reading); min-height: 3.2em; }
 .quiet.body.quote { font-family: var(--font-display); font-style: italic; font-size: var(--fs-reading); line-height: var(--lh-reading); }
-.quiet-input { border-bottom: 1px solid var(--line); margin: var(--space-6) 0 var(--space-10); font-size: var(--fs-body); line-height: var(--lh-body); }
+.quiet-input { border-bottom: 1px solid var(--faint); margin: var(--space-6) 0 var(--space-10); font-size: var(--fs-body); line-height: var(--lh-body); }
 
 .detail { position: relative; display: flex; flex-direction: column; padding: 0; overflow: hidden; will-change: transform; }
 .detail.pulling .d-body { overflow: hidden; }
@@ -1235,7 +1236,7 @@ body.sorting-drag .toast { visibility: hidden; }
 .bs-wrong .linkish { color: var(--mid); }
 .bs-fix { display: grid; gap: var(--space-10); margin: var(--space-20) 0 0; }
 .bs-fix label { display: grid; gap: var(--space-4); font-size: var(--fs-label); line-height: var(--lh-label); color: var(--mid); }
-.bs-fix input { font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-md); padding: var(--space-8) var(--space-12); }
+.bs-fix input { font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--faint); border-radius: var(--radius-md); padding: var(--space-8) var(--space-12); }
 .bs-fix-go { display: flex; align-items: center; gap: var(--space-16); }
 .bs-fix-go .chip-btn { margin-left: 0; }
 /* The Books board's tile: up to three covers standing side by side on the cover paper. */
