@@ -73,6 +73,8 @@ READ = r"""() => {
   for (const n of names) if (n.startsWith("--fs-")) { const lh = rcs.getPropertyValue("--lh-" + n.slice(5)).trim(); const fs = rcs.getPropertyValue(n).trim();
     if (fs && lh) { const f = resolve("width", fs), l = resolve("width", lh); pairs.add(`${f}/${l}`); sizes.add(f); } }
   tokens.typePairs = pairs; tokens.fontSizes = sizes;
+  // Icon sizes for icons alone in their control, with no text to size from (--icon-bar, 18 Dec 2026).
+  tokens.iconSizes = [...names].filter((n) => n.startsWith("--icon-")).map((n) => resolve("width", rcs.getPropertyValue(n).trim()));
   tokens.caps = parseFloat(rcs.getPropertyValue("--caps")) || null;
   probe.remove();
   const out = [];
@@ -94,7 +96,8 @@ READ = r"""() => {
     if (cs.borderTopStyle !== "none" && cs.borderTopWidth !== "0px" && cs.borderTopColor !== "rgba(0, 0, 0, 0)") v.push(["colour", cs.borderTopColor]);
     if (cs.boxShadow !== "none") v.push(["shadow", cs.boxShadow]);
     if (el.tagName === "svg" && r.width < 64) { const pc = getComputedStyle(el.parentElement);
-      v.push(["icon", `${Math.round(r.width)}x${Math.round(r.height)} in ${pc.fontSize}/${pc.lineHeight}`]); }
+      const alone = !el.parentElement.textContent.trim();  // no text beside it: a size token, not a font size, sets it
+      v.push(["icon", `${Math.round(r.width)}x${Math.round(r.height)} in ${pc.fontSize}/${pc.lineHeight}${alone ? " alone" : ""}`]); }
     if (cs.transitionDuration.split(",").some((d) => parseFloat(d) > 0))
       cs.transitionProperty.split(",").forEach((p, i) => { const d = cs.transitionDuration.split(",")[i] || cs.transitionDuration.split(",")[0];
         const e = cs.transitionTimingFunction.split(/,(?![^(]*\))/)[i] || cs.transitionTimingFunction;
@@ -126,7 +129,12 @@ def is_token(f, val, tok):
         return transform == "uppercase" and tok["caps"] is not None and abs(float(ls[:-2]) - tok["caps"] * size) < 0.05
     if f == "icon":  # sized from its text: as wide and tall as the font size of the element it sits in, on the scale
         m = re.match(r"(\d+)x(\d+) in ([\d.]+)px/", val)
-        return bool(m) and m.group(1) == m.group(2) and f"{m.group(3)}px" in tok["fontSizes"] and abs(int(m.group(1)) - float(m.group(3))) < 0.6
+        if not m or m.group(1) != m.group(2):
+            return False
+        if f"{m.group(3)}px" in tok["fontSizes"] and abs(int(m.group(1)) - float(m.group(3))) < 0.6:
+            return True
+        # Alone in its control, with no text to size from: an --icon- size token (--icon-bar) also passes.
+        return val.endswith(" alone") and f"{m.group(1)}px" in tok["iconSizes"]
     return False
 
 

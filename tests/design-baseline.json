@@ -1,7 +1,7 @@
 {
  "note": "Drift that existed when the design check arrived. May only shrink; see tests/design_check.py.",
  "created": "2026-11-26",
- "updated": "2026-11-27",
+ "updated": "2026-12-18",
  "families": {
   "type": [],
   "icon": [],
@@ -12,11 +12,5 @@
   "motion": [],
   "source": []
  },
- "admitted": [
-  {
-   "family": "icon",
-   "value": "24x24 in 15px/22px",
-   "reason": "The phone bar's round New button (.lb-new): the bar's main action, drawn larger than its text on purpose (type scale, 26 Nov 2026)."
-  }
- ]
+ "admitted": []
 }
