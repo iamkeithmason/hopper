@@ -227,10 +227,14 @@ function pictureSize(b: Uint8Array): { width: number; height: number } | null {
 
 // Store the picture as the note's image, unless the note already has images (shared files win).
 // Safe to run again: the source address is the attachment's original_file, unique per note.
-async function keepPicture(noteId: string, p: Picture) {
+// HOP-113: a page's preview picture kept from an article (not a picture site) is stored as link/<note>/preview.<ext>.
+// The design sweep (hopper-design) and the design step's counts skip these unless the picture is named.
+const MAX_PREVIEW = 2_000_000;
+const PREVIEW_SQL = `a.storage_path like 'link/%/preview.%'`;
+async function keepPicture(noteId: string, p: Picture, preview = false) {
   const [{ c }] = await sql`select count(*)::int as c from hopper.attachments where note_id = ${noteId}`;
   if (c > 0) return false;
-  const path = `link/${noteId}/0.${IMAGE_TYPES[p.mime]}`;
+  const path = `link/${noteId}/${preview ? "preview" : "0"}.${IMAGE_TYPES[p.mime]}`;
   const { error } = await storage.upload(path, p.bytes, { contentType: p.mime, upsert: true });
   if (error) return false;
   const size = pictureSize(p.bytes);
@@ -383,7 +387,7 @@ async function keepPictures(noteId: string, srcs: string[], referer: string) {
   return added;
 }
 
-type PageMeta = { url: string; title?: string; text?: string; image?: string; ok: boolean; kind?: string; provider?: string; media_id?: string; picture?: Picture; status?: number };
+type PageMeta = { url: string; title?: string; text?: string; body?: string; image?: string; ok: boolean; kind?: string; provider?: string; media_id?: string; picture?: Picture; status?: number };
 
 // HOP-50: tracking parameters say nothing about the page, and some sites refuse odd query strings, so they are
 // dropped before fetching (the saved address keeps them). A page that refuses Hopper is asked once more as a browser.
@@ -402,6 +406,41 @@ const BROWSER_HEADERS = {
 };
 // Sign-in walls and bot checks: a page whose title says so wasn't really read.
 const WALL = /just a moment|attention required|access denied|are you a (robot|human)|verify you are human|captcha|forbidden|\b403\b|security check|^(log|sign) ?in\b/i;
+// HOP-113 (19 Dec 2026, Keith chose full text plus a stored picture): a shared article keeps its whole readable text,
+// not just the page's description. The text is read from the page's own HTML: the <article> if it holds the text,
+// else <main>, else the body, without scripts, navigation, headers, footers, asides and forms. Headings, paragraphs,
+// list items, quotes and preformatted blocks are kept in order, one to a paragraph. Under READABLE_MIN characters it
+// isn't an article (a home page, an app), and the description stands. Pages that need a signed-in browser get their
+// text from the extension instead (HOP-66). The tagger reads at most 4,000 characters and search embeds 800, so the
+// longer text costs no more Claude credit; it costs about 10 KB of database a typical article.
+const READABLE_MIN = 500;
+const entity = (t: string) => t
+  .replace(/&#(\d+);/g, (_, n) => { try { return String.fromCodePoint(Number(n)); } catch { return " "; } })
+  .replace(/&#x([0-9a-f]+);/gi, (_, n) => { try { return String.fromCodePoint(parseInt(n, 16)); } catch { return " "; } })
+  .replace(/&nbsp;/g, " ").replace(/&rsquo;|&lsquo;/g, "'").replace(/&rdquo;|&ldquo;/g, '"').replace(/&mdash;/g, "—")
+  .replace(/&ndash;/g, "–").replace(/&hellip;/g, "…");
+function readableText(html: string): string | undefined {
+  const clean = html.replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<(script|style|noscript|svg|template|nav|header|footer|aside|form|button|select|iframe)\b[\s\S]*?<\/\1>/gi, " ");
+  const region = (tag: string) => clean.match(new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*)<\\/${tag}>`, "i"))?.[1];
+  const blocks = (part: string) => {
+    const out: string[] = [];
+    for (const m of part.matchAll(/<(h[1-6]|p|li|blockquote|pre)\b[^>]*>([\s\S]*?)<\/\1>/gi)) {
+      const t = decode(entity(m[2].replace(/<br\s*\/?>/gi, " ").replace(/<[^>]+>/g, " ")));
+      if (t.length < 2 || t === out[out.length - 1]) continue;
+      out.push(m[1].toLowerCase() === "li" ? `• ${t}` : t);
+    }
+    return out.join("\n\n");
+  };
+  let text = "";
+  for (const part of [region("article"), region("main"), region("body") ?? clean]) {
+    if (!part) continue;
+    text = blocks(part);
+    if (text.length >= READABLE_MIN) break;
+  }
+  return text.length >= READABLE_MIN ? text.slice(0, PAGE_TEXT_MAX) : undefined;
+}
+
 async function pageMeta(url: string): Promise<PageMeta> {
   const out: PageMeta = { url, ok: false };
   try {
@@ -455,6 +494,7 @@ async function pageMeta(url: string): Promise<PageMeta> {
       if (para) out.text = para.slice(0, 600);
     }
     out.image = meta("og:image") ?? meta("twitter:image");
+    out.body = readableText(html);
     out.ok = Boolean(out.title || out.text);
   } catch (_) { /* leave the bare link */ }
   return out;
@@ -859,10 +899,12 @@ async function linkify(id: string, anySite = false): Promise<{ ok: boolean; link
     m.ok = m.ok || Boolean(x.text || x.photos.length);
     if (!m.title && x.author) m.title = `${x.author} on X`;
   }
+  const pageText = (m.body && m.body.length > (m.text?.length ?? 0) ? m.body : m.text) ?? null;
   await sql`update hopper.note_links set
       page_title = coalesce(${m.title ?? null}::text, page_title),
       -- HOP-66: the longer text wins, so a refetch signed out never replaces what the extension read signed in.
-      page_text = case when length(coalesce(${m.text ?? null}::text, '')) >= length(coalesce(page_text, '')) then coalesce(${m.text ?? null}::text, page_text) else page_text end,
+      -- HOP-113: the article's readable text when there is one, else the description.
+      page_text = case when length(coalesce(${pageText}::text, '')) >= length(coalesce(page_text, '')) then coalesce(${pageText}::text, page_text) else page_text end,
       thumbnail_url = coalesce(${m.image ?? null}::text, thumbnail_url),
       kind = coalesce(${m.kind ?? null}::text, kind), provider = coalesce(${m.provider ?? null}::text, provider),
       media_id = coalesce(${m.media_id ?? null}::text, media_id),
@@ -889,7 +931,17 @@ async function linkify(id: string, anySite = false): Promise<{ ok: boolean; link
     let src = m.image; try { src = new URL(m.image, m.url).href; } catch (_) { /* use as given */ }
     pic = await fetchPicture(src, m.url);
   }
-  if (pic && await keepPicture(id, pic)) {
+  // HOP-113: any other page's preview picture is kept too, so it doesn't vanish when the site changes. It is stored as
+  // a preview (PREVIEW_PATH), which the design sweep passes over: an article's header picture is rarely a design
+  // reference, and a read can still be asked for by name. Videos keep their player, so their thumbnails aren't kept.
+  let preview = false;
+  if (!pic && m.image && m.kind !== "video") {
+    let src = m.image; try { src = new URL(m.image, m.url).href; } catch (_) { /* use as given */ }
+    pic = await fetchPicture(src, m.url);
+    if (pic && pic.bytes.length > MAX_PREVIEW) pic = null;
+    preview = Boolean(pic);
+  }
+  if (pic && await keepPicture(id, pic, preview)) {
     // A link that was only ever the picture is an image note; the tagger and the design read look again with it.
     await sql`update hopper.notes set
         format = case when ${Boolean(m.picture)}::boolean and (format is null or format = 'bookmark') then 'image' else format end,
@@ -1644,7 +1696,7 @@ const RATES: Record<string, number> = { filed: 45, searchable: 45, words: 36, de
 const STEP_LABELS: Record<string, string> = { filed: "Filed", searchable: "Searchable", words: "Words", design: "Design read",
   book: "Book pages", motion: "Motion" };
 // Which pictures each step reads (the sweeps' own conditions, see hopper.words_waiting() and hopper-design).
-const DESIGN_PIC = `(a.image_role is null or a.image_role = 'figure') and n.medium is distinct from 'book-page'`;
+const DESIGN_PIC = `(a.image_role is null or a.image_role = 'figure') and n.medium is distinct from 'book-page' and not (${PREVIEW_SQL})`;
 const WORDS_PIC = `a.image_role is null and n.medium is distinct from 'book-page'`;
 const DESIGN_DONE = `a.design_read is not null`;
 const WORDS_DONE = `(a.text_read is not null or a.book_read is not null)`;

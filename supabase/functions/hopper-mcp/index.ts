@@ -43,6 +43,8 @@ import { encodeBase64 } from "jsr:@std/encoding@1/base64";
 // Version 19 (16 Dec 2026, HOP-80): attach_artifact links what Claude makes from Hopper (wireframes, briefs, design.md,
 // prototypes, decks, docs) back to the notes and project it came from; list_artifacts finds them again, get_note lists a
 // note's artifacts and list_projects counts them. Only the link, title, kind and one line are kept, never the work itself.
+// Version 22 (19 Dec 2026, HOP-113): get_note gives the linked page's words (page_text), paged, now that shared
+// articles keep their whole text.
 // Version 21 (17 Dec 2026, HOP-110): filing has a section step, as in the app (HOP-105, PR 101): project, then section,
 // like Pinterest's board then section. save_to_hopper and set_note_projects return a section_step for each project a
 // note has just gone into ("Just the project" first, the project's sections, then "New section"), Claude asks Keith,
@@ -214,7 +216,7 @@ const TOOLS = [
   {
     name: "get_note",
     title: "Get a note",
-    description: "One note in full: title, text, why it was saved, summary, tags, links with fetched page titles, for book pages the book and the pages' transcribed words (pages_text), design reads of any images, and, for notes with several images, a set_read of them together (page types, what stays constant, what varies, order). Long texts come in parts of about 12,000 characters: when truncated is true, call again with offset set to next_offset to read on.",
+    description: "One note in full: title, text, why it was saved, summary, tags, links with fetched page titles, for book pages the book and the pages' transcribed words (pages_text), design reads of any images, and, for notes with several images, a set_read of them together (page types, what stays constant, what varies, order). A saved article or page also gives its words as read from the page (page_text: the whole article for shares from 19 Dec 2026, else the page's description). Long texts come in parts of about 12,000 characters: when truncated is true, call again with offset set to next_offset to read on (page_text_offset and page_text_next_offset for page_text).",
     inputSchema: {
       type: "object",
       properties: {
@@ -222,6 +224,7 @@ const TOOLS = [
         offset: { type: "integer", description: "Where in the text to start, in characters (default 0). Use next_offset from the previous call." },
         length: { type: "integer", description: "Most characters of text to return, 1,000 to 30,000 (default 12,000)." },
         pages_offset: { type: "integer", description: "Book pages: where in pages_text to start (default 0). Use pages_next_offset from the previous call." },
+        page_text_offset: { type: "integer", description: "Where in page_text to start (default 0). Use page_text_next_offset from the previous call." },
       },
       required: ["id"],
     },
@@ -1364,6 +1367,12 @@ async function getNote(a: any) {
   const book = await bookOf(id);
   const made = await sql`select x.title, x.kind, x.url, x.created_at from hopper.artifact_notes an join hopper.artifacts x on x.id = an.artifact_id
                          where an.note_id = ${id} order by x.created_at desc limit 20`;
+  // HOP-113: the linked page's words (the whole article for shares from 19 Dec 2026), paged like the note's text.
+  const [pt] = book ? [] : await sql`select page_text from hopper.note_links where note_id = ${id} and page_text is not null
+                                     order by length(page_text) desc limit 1`;
+  const ptAll = pt?.page_text ? String(pt.page_text) : "";
+  const ptp = ptAll ? part(ptAll, clamp(a.page_text_offset, 0, ptAll.length, 0), clamp(a.length, 1000, 30000, 12000)) : null;
+  const ptShort = !!ptp && (ptp.from > 0 || ptp.to < ptAll.length);
   const pagesAll = book?.pages_text ?? "";
   const pp = pagesAll ? part(pagesAll, clamp(a.pages_offset, 0, pagesAll.length, 0), 20000) : null;
   const pagesShort = !!pp && (pp.from > 0 || pp.to < pagesAll.length);
@@ -1383,6 +1392,8 @@ async function getNote(a: any) {
     aesthetics: n.aesthetics, links, benchmark: bench,
     book: book?.book, pages_text: pp ? pp.text : undefined, pages_length: pagesShort ? pagesAll.length : undefined,
     pages_next_offset: pagesShort && pp!.to < pagesAll.length ? pp!.to : undefined,
+    page_text: ptp ? ptp.text : undefined, page_text_length: ptShort ? ptAll.length : undefined,
+    page_text_next_offset: ptShort && ptp!.to < ptAll.length ? ptp!.to : undefined,
     images: atts.length && !book ? atts.map((x: any) => brief(x.design_read, x, links.some((l: any) => l.page_read))) : undefined,
     // HOP-31: the note's images read together, as a set.
     set_read: n.set_read?.summary ? (({ v, n: _n, model, read_at, images, error, ...rest }: any) => rest)(n.set_read) : undefined,
