@@ -2041,7 +2041,7 @@ function setRead(n) {
       el("summary", {}, "Kinds of page, what stays, what changes"),
       r.page_types.length ? el("div", {}, el("p", { class: "dn-label" }, "Kinds of page"),
         el("ul", {}, r.page_types.map((t) => el("li", {}, el("b", {}, t.type), ` (image${t.images.length > 1 ? "s" : ""} ${t.images.join(", ")}): ${t.what_it_does}`)))) : null,
-      r.constants.length ? el("div", {}, el("p", { class: "dn-label" }, "What stays the same"), list(r.constants)) : null,
+      r.constants?.length ? el("div", {}, el("p", { class: "dn-label" }, "What stays the same"), list(r.constants.slice(0, 5))) : null,
       r.variations.length ? el("div", {}, el("p", { class: "dn-label" }, "What changes"), list(r.variations)) : null,
       r.sequence && !/^none\b/i.test(r.sequence) ? el("div", {}, el("p", { class: "dn-label" }, "Order"), el("p", {}, r.sequence)) : null));
 }
@@ -3276,12 +3276,24 @@ async function saveShare(s) {
     clearSharedImages();
     // A link already in Hopper isn't saved twice (10 Dec 2026): the toast says so and opens the note it's in.
     if (r.already) toast(`Already in Hopper, saved ${fmtDate(r.saved.created_at)}`, { label: "Open", onclick: () => openNote(r.saved.id) });
+    // HOP-112: a picture shared just after a blocked link (or a link just after a picture) joins that note. Undo
+    // takes it back off and saves the share as its own note.
+    else if (r.joined) toast(`Added to ${r.joined.title || "the note before"}`, { label: "Undo", onclick: () => unjoinShare(r.joined, payload) });
     else toast(savedMessage(r), { label: "Add note", onclick: () => openCapture(s, r.saved) });
     if (!state.q && !state.archived) resetFeed();
   } catch (err) {
     openCapture(s);
     toast(`Not saved yet: ${err.message}`);
   }
+}
+async function unjoinShare(j, payload) {
+  toast("Undoing…", null, 0);
+  try {
+    await api({ action: "unjoin", id: j.id, images: j.images, url: j.url, title: payload.title });
+    const r = await api({ ...payload, join: false });
+    toast(savedMessage(r), { label: "Add note", onclick: () => openNote(r.saved.id) });
+    if (!state.q && !state.archived) resetFeed();
+  } catch (err) { toast(`Couldn't undo: ${err.message}`); }
 }
 function savedMessage(r) {
   const filed = (r && r.filed) || [];

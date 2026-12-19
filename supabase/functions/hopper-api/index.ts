@@ -29,6 +29,11 @@ const NOTE_IMAGES = 12;
 // "note" also returns the note's aesthetic tags and, for images judged design references, their design read.
 // Bin: "delete" moves a note to the Bin (deleted_at); the nightly hopper-bin job erases it after BIN_DAYS.
 // Binned notes are hidden from the feed, search, related notes, projects and the AI, and can't be edited until restored.
+// HOP-112: a phone share ("capture" with route "share") joins the share just before it when a site blocks Hopper:
+// pictures shared within five minutes of a picture-site or unread link go on that link's note, and a picture-site link
+// shared within five minutes of a picture-only share goes on that picture's note. The reply then has joined
+// { id, title, images | url }; "unjoin" { id, images | url } takes them off again (the app then saves the share on
+// its own with join: false).
 // "refetch" { id } reads a note's page again, plainly and then in a real browser (HOP-50); "add_images" { id, images }
 // adds pictures to a saved note. Captures whose page refuses the fetch get the same browser rescue in the background.
 // "remove_image" / "replace_image" { id, image_id, image? } change Keith's own pictures on a note (HOP-54).
@@ -2701,6 +2706,51 @@ Deno.serve(async (req: Request) => {
           : (["share", "new"].includes(b.route) ? b.route : "app");
         const device = source === "assistant" ? null
           : deviceFrom(service ? String(b.user_agent ?? "") : (req.headers.get("user-agent") ?? ""), Boolean(b.touch));
+        // HOP-112: join the share before it (see the header). Only Keith's own phone shares, never a locked one.
+        if (route === "share" && !service && !lock && !why && !list && b.join !== false) {
+          const [prev] = await sql`select n.id, n.title, n.body, n.format, n.is_locked, l.url, l.fetch_status
+                                   from hopper.notes n left join hopper.note_links l on l.note_id = n.id
+                                   where n.capture_route = 'share' and n.deleted_at is null
+                                     and n.created_at > now() - interval '5 minutes'
+                                   order by n.created_at desc limit 1`;
+          if (prev && !prev.is_locked && images.length && !url && !text && !imageUrls.length && prev.url
+              && (pictureSite(prev.url) || ["blocked", "error", "timeout"].includes(prev.fetch_status))) {
+            const [{ c }] = await sql`select count(*)::int as c from hopper.attachments where note_id = ${prev.id} and image_role is null`;
+            const added: string[] = [];
+            for (const im of images.slice(0, Math.max(0, NOTE_IMAGES - c))) {
+              const bytes = Uint8Array.from(atob(im.data), (ch) => ch.charCodeAt(0));
+              const hash = await bytesHash(bytes);
+              if (await sameOnNote(prev.id, hash)) continue;
+              const path = `app/${prev.id}/${hash.slice(0, 12)}.jpg`;
+              const { error } = await storage.upload(path, bytes, { contentType: "image/jpeg", upsert: true });
+              if (error) continue;
+              const [row] = await sql`insert into hopper.attachments (note_id, storage_path, mime, width, height, content_sha256)
+                        values (${prev.id}, ${path}, 'image/jpeg', ${Number(im.width) || null}, ${Number(im.height) || null}, ${hash}) returning id`;
+              added.push(row.id);
+            }
+            if (added.length) {
+              await sql`update hopper.notes set tagged_at = null where id = ${prev.id} and not is_locked`;
+              try { await sql`select hopper.tag_new(${prev.id}::uuid)`; } catch (_) { /* the sweep picks it up */ }
+              const [n] = await sql`select id, title, created_at from hopper.notes where id = ${prev.id}`;
+              return json({ saved: n, filed: [], joined: { id: n.id, title: n.title, images: added } });
+            }
+          }
+          const shortText = !text || text.length <= 300;
+          if (prev && !prev.is_locked && url && /^https?:\/\//i.test(url) && pictureSite(url) && !images.length && !imageUrls.length
+              && shortText && !prev.url && prev.format === "image" && !prev.body) {
+            await sql`insert into hopper.note_links (note_id, url, page_title) values (${prev.id}, ${url}, ${title}) on conflict (note_id, url) do nothing`;
+            if (title) await sql`update hopper.notes set title = ${title} where id = ${prev.id} and coalesce(title, '') = ''`;
+            await sql`update hopper.notes set format = null, tagged_at = null where id = ${prev.id} and not is_locked`;
+            try {
+              const read = await linkify(prev.id);
+              if (read && !read.ok) background(rescue(prev.id, read.linkId, read.url));
+            } catch (_) { /* the link is on the note either way */ }
+            try { await embedAndFile(prev.id, false); } catch (_) { /* search catches up on the next edit */ }
+            try { await sql`select hopper.tag_new(${prev.id}::uuid)`; } catch (_) { /* the sweep picks it up */ }
+            const [n] = await sql`select id, title, created_at from hopper.notes where id = ${prev.id}`;
+            return json({ saved: n, filed: [], joined: { id: n.id, title: n.title, url } });
+          }
+        }
         // hopper-mcp only (HOP-60): projects named exactly, to file the note there instead of filing by closeness.
         const projectNames: string[] = user.email === "service" && Array.isArray(b.projects) ? b.projects.map(String).slice(0, 10) : [];
         // The app (9 Dec 2026): images dropped on a project page come with that project's id, Keith's own choice.
@@ -3050,6 +3100,34 @@ Deno.serve(async (req: Request) => {
         const [{ c }] = await sql`select count(*)::int as c from hopper.attachments where storage_path = ${old.storage_path}`;
         if (old.storage_path && c === 0) await storage.remove([old.storage_path]);
         if (old.video_path) await storage.remove([old.video_path, ...sheetPaths(old)]);
+        await sql`update hopper.notes set tagged_at = null where id = ${n.id} and not is_locked`;
+        return json({ ok: true });
+      }
+      case "unjoin": {
+        // HOP-112 Undo: takes a joined share back off a note (pictures it added, or the link it added).
+        const [n] = await sql`select id, is_locked, deleted_at from hopper.notes where id = ${b.id}`;
+        if (!n || n.is_locked) return json({ error: "not available" }, 404);
+        if (n.deleted_at) return IN_BIN();
+        const ids: string[] = Array.isArray(b.images) ? b.images.map(String).slice(0, NOTE_IMAGES) : [];
+        if (ids.length) {
+          const gone = await sql`delete from hopper.attachments where note_id = ${n.id} and image_role is null and id = any(${ids}::uuid[])
+                                 returning storage_path`;
+          for (const g of gone) {
+            const [{ c }] = await sql`select count(*)::int as c from hopper.attachments where storage_path = ${g.storage_path}`;
+            if (g.storage_path && c === 0) await storage.remove([g.storage_path]);
+          }
+        } else if (typeof b.url === "string" && b.url) {
+          const [l] = await sql`delete from hopper.note_links where note_id = ${n.id} and url = ${b.url} returning page_title`;
+          if (!l) return json({ error: "that link isn't on this note" }, 404);
+          await sql`update hopper.notes set format = 'image', summary = null,
+                      title = case when title = ${l.page_title ?? ""}::text or title = ${String(b.title ?? "")}::text then null else title end
+                    where id = ${n.id}`;
+          // A picture the link brought (HOP-50's first screen or the page's preview) goes with it.
+          const brought = await sql`delete from hopper.attachments where note_id = ${n.id} and (storage_path like 'link/%' or original_file like 'rescue:%')
+                                    returning storage_path`;
+          for (const g of brought) if (g.storage_path) await storage.remove([g.storage_path]);
+          try { await embedAndFile(n.id, false); } catch (_) { /* search catches up on the next edit */ }
+        } else return json({ error: "nothing to undo" }, 400);
         await sql`update hopper.notes set tagged_at = null where id = ${n.id} and not is_locked`;
         return json({ ok: true });
       }

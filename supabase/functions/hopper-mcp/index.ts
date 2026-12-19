@@ -1396,7 +1396,9 @@ async function getNote(a: any) {
     page_text_next_offset: ptShort && ptp!.to < ptAll.length ? ptp!.to : undefined,
     images: atts.length && !book ? atts.map((x: any) => brief(x.design_read, x, links.some((l: any) => l.page_read))) : undefined,
     // HOP-31: the note's images read together, as a set.
-    set_read: n.set_read?.summary ? (({ v, n: _n, model, read_at, images, error, ...rest }: any) => rest)(n.set_read) : undefined,
+    // Keith, 19 Dec: no order line when there isn't one, and at most 5 constants (older reads had up to 8).
+    set_read: n.set_read?.summary ? (({ v, n: _n, model, read_at, images, error, sequence, constants, ...rest }: any) => ({ ...rest,
+      constants: constants?.slice(0, 5), sequence: sequence && !/^none\b/i.test(sequence) ? sequence : undefined }))(n.set_read) : undefined,
     // HOP-80: what Claude has made from this note (attach_artifact).
     artifacts: made.length ? made.map((x: any) => ({ title: x.title, kind: x.kind, url: x.url, made: day(x.created_at) })) : undefined,
   })];
@@ -2122,7 +2124,7 @@ async function handle(msg: any) {
       return ok({
         protocolVersion: typeof params?.protocolVersion === "string" ? params.protocolVersion : PROTOCOL,
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: "hopper", title: "Hopper", version: "1.29.0" },
+        serverInfo: { name: "hopper", title: "Hopper", version: "1.29.1" },
         instructions: INSTRUCTIONS,
       });
     case "ping":
