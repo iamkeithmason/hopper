@@ -4,6 +4,8 @@ Opens the app as Android's share sheet does (/share?text=<link>) and checks: one
 "share" and no note, no sheet stands in the way, and the toast says Saved with an "Add note" button. Add note opens
 the sheet on the saved note (Save note, no Image button); saving sends the why-saved line as an update and the lock
 as a lock call, with no second capture. A link already in Hopper says when it was saved and opens that note. A failed save opens the sheet with the share on it, so nothing is lost.
+HOP-112: a share the server joins onto the note before it says "Added to <title>"; Undo unjoins it and saves the
+share on its own (join: false).
 Runs the real app against a fake API in headless Chrome, like capture_check.py.
 Run:  python3 tests/share_check.py         (needs: pip install playwright, and Chrome or Chromium)
 """
@@ -27,6 +29,9 @@ window.fetch = async (url, o) => {
   else if (b.action === "feed") r = { notes: [] };
   else if (b.action === "capture") {
     if (window.FAIL_CAPTURE) return new Response(JSON.stringify({ error: "offline" }), { status: 500 });
+    if (window.JOIN && b.join !== false) return new Response(JSON.stringify({ saved: { id: "55555555-5555-5555-5555-555555555555",
+      title: "Sketch Dump 5" }, filed: [], joined: { id: "55555555-5555-5555-5555-555555555555", title: "Sketch Dump 5",
+      url: b.url } }), { status: 200 });
     if (window.ALREADY) return new Response(JSON.stringify({ saved: { id: "44444444-4444-4444-4444-444444444444", title: "Old save",
       created_at: "2026-12-05T07:42:24Z" }, already: true, filed: [] }), { status: 200 });
     await new Promise((res) => setTimeout(res, 150));
@@ -34,6 +39,7 @@ window.fetch = async (url, o) => {
   }
   else if (b.action === "update") r = { note: { id: b.id } };
   else if (b.action === "note") r = { note: { id: b.id, title: "Old save", images: [], links: [], projects: [] } };
+  else if (b.action === "unjoin") r = { ok: true };
   else if (b.action === "lock") r = { ok: true, locked: b.lock };
   return new Response(JSON.stringify(r), { status: 200 });
 };
@@ -129,6 +135,23 @@ def main():
             opened = [c for c in calls(pg, "note") if c.get("id") == "44444444-4444-4444-4444-444444444444"]
             check(len(opened) >= 1, f"{w}: Open opens the note it's already in")
             check(not errors, f"{w}: no page errors on an already-saved link {errors[:1]}")
+            pg.close()
+
+            # HOP-112: a share joined onto the note before it says so, and Undo saves it on its own.
+            pg = b.new_page(viewport={"width": w, "height": h})
+            errors = []; pg.on("pageerror", lambda e: errors.append(str(e)))
+            pg.add_init_script("window.JOIN = true;" + share)
+            pg.goto(url); pg.wait_for_timeout(1000)
+            t = pg.text_content("#toast") or ""
+            check("Added to Sketch Dump 5" in t and pg.text_content("#toast .toast-act") == "Undo", f"{w}: a joined share says where it went, with Undo ({t})")
+            pg.click("#toast .toast-act"); pg.wait_for_timeout(600)
+            un = calls(pg, "unjoin")
+            check(len(un) == 1 and un[0].get("id") == "55555555-5555-5555-5555-555555555555" and un[0].get("url") == LINK,
+                  f"{w}: Undo takes the link back off that note")
+            cap = calls(pg, "capture")
+            check(len(cap) == 2 and cap[1].get("join") is False and cap[1].get("url") == LINK, f"{w}: Undo then saves the share on its own")
+            check("Saved" in (pg.text_content("#toast") or ""), f"{w}: and says it's saved")
+            check(not errors, f"{w}: no page errors on a joined share {errors[:1]}")
             pg.close()
 
             # A failed save keeps the share on the sheet.
