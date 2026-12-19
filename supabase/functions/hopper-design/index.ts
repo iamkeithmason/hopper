@@ -3,6 +3,8 @@ import postgres from "npm:postgres@3.4.4";
 import { decodeBase64, encodeBase64 } from "jsr:@std/encoding@1/base64";
 import { measure, imageSize } from "./palette.ts";
 
+// Article preview pictures (HOP-113, 19 Dec 2026: stored as link/<note>/preview.<ext>) get no read from the sweep;
+// naming the note or the picture still reads them.
 // Book pages (notes with medium 'book-page', 3 Dec 2026) get no design read: they were kept for their words, and
 // hopper-book transcribes them instead. Named attachments are still read when asked.
 // Kinds "palette", "diagram" and "map" added 28 Nov 2026 (stress test: these were being filed as "other").
@@ -664,6 +666,8 @@ Deno.serve(async (req: Request) => {
       from hopper.attachments a join hopper.notes_for_ai n on n.id = a.note_id
       where a.storage_path is not null and n.tagged_at is not null and ${sql.unsafe(PER_IMAGE)}
         and (n.medium is distinct from 'book-page' or ${only}::uuid[] is not null)
+        -- HOP-113: an article's stored preview picture is read only when its note or the picture is named.
+        and (a.storage_path not like 'link/%/preview.%' or ${ids}::uuid[] is not null or ${only}::uuid[] is not null)
         and (${ids}::uuid[] is null or a.note_id = any(${ids}::uuid[]))
         and (${only}::uuid[] is null or a.id = any(${only}::uuid[]))
         and (${redo}::boolean or a.design_read is null

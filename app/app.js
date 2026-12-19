@@ -2431,6 +2431,27 @@ function videoSummary(l) {
     points.length ? el("ul", {}, points.map((x) => el("li", {}, x))) : null);
 }
 
+// HOP-113 (19 Dec 2026): a shared article keeps its whole text. The note shows its opening, as before, with a button
+// that opens the rest in place, one paragraph each, and a button to fold it again.
+const PAGE_TEXT_SHOWN = 600;
+function pageTextBlock(desc) {
+  if (!desc) return null;
+  const full = String(desc).trim();
+  if (full.length <= PAGE_TEXT_SHOWN) return el("p", { class: "p-desc" }, full);
+  const cut = full.slice(0, PAGE_TEXT_SHOWN);
+  const opening = `${cut.slice(0, Math.max(cut.lastIndexOf(" "), 40)).replace(/[\s.,;:–-]+$/, "")}…`;
+  const words = full.split(/\s+/).length.toLocaleString("en-GB");
+  const box = el("div", {});
+  const more = el("button", { type: "button", class: "p-act" }, `Read the whole text, ${words} words`);
+  const less = el("button", { type: "button", class: "p-act" }, "Show less");
+  const fold = () => box.replaceChildren(...[el("p", { class: "p-desc" }, opening), more].filter(Boolean));
+  more.addEventListener("click", () => box.replaceChildren(
+    ...[...full.split(/\n\s*\n/).map((t) => el("p", { class: "p-desc" }, t)), less].filter(Boolean)));
+  less.addEventListener("click", fold);
+  fold();
+  return box;
+}
+
 // HOP-50: when Hopper couldn't read a page (the site blocked it, even in a real browser) and has nothing from it, a quiet
 // line says so, with Retry and Add screenshot. Feed cards show nothing.
 const UNREAD = ["blocked", "error", "timeout"];
@@ -2492,7 +2513,7 @@ function fromPage(n, onStage = false) {
     media,
     el("a", { class: "p-link", href: l.url, title: l.url, target: "_blank", rel: "noopener noreferrer" }, l.page_title || shortUrl(l.url), " ↗"),
     el("span", { class: "p-host" }, host),
-    desc ? el("p", { class: "p-desc" }, String(desc).slice(0, 600)) : null,
+    pageTextBlock(desc),
     unreadPage(n, l, desc),
     summaryOnce(l),
     ...n.links.slice(1).flatMap((x) => [el("a", { class: "p-link", href: x.url, title: x.url, target: "_blank", rel: "noopener noreferrer" }, x.page_title || shortUrl(x.url), " ↗"),
