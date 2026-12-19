@@ -3255,12 +3255,24 @@ async function saveShare(s) {
     clearSharedImages();
     // A link already in Hopper isn't saved twice (10 Dec 2026): the toast says so and opens the note it's in.
     if (r.already) toast(`Already in Hopper, saved ${fmtDate(r.saved.created_at)}`, { label: "Open", onclick: () => openNote(r.saved.id) });
+    // HOP-112: a picture shared just after a blocked link (or a link just after a picture) joins that note. Undo
+    // takes it back off and saves the share as its own note.
+    else if (r.joined) toast(`Added to ${r.joined.title || "the note before"}`, { label: "Undo", onclick: () => unjoinShare(r.joined, payload) });
     else toast(savedMessage(r), { label: "Add note", onclick: () => openCapture(s, r.saved) });
     if (!state.q && !state.archived) resetFeed();
   } catch (err) {
     openCapture(s);
     toast(`Not saved yet: ${err.message}`);
   }
+}
+async function unjoinShare(j, payload) {
+  toast("Undoing…", null, 0);
+  try {
+    await api({ action: "unjoin", id: j.id, images: j.images, url: j.url, title: payload.title });
+    const r = await api({ ...payload, join: false });
+    toast(savedMessage(r), { label: "Add note", onclick: () => openNote(r.saved.id) });
+    if (!state.q && !state.archived) resetFeed();
+  } catch (err) { toast(`Couldn't undo: ${err.message}`); }
 }
 function savedMessage(r) {
   const filed = (r && r.filed) || [];
