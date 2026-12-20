@@ -69,8 +69,8 @@ function toast(msg, action = null, ms = action ? 7000 : 2600) {
   if (ms) toast.t = setTimeout(() => (t.hidden = true), ms);
 }
 // Grows a textarea to fit its words. It measures a hidden twin rather than collapsing the textarea to "auto" first:
-// the collapse shortened the sheet or note for a moment, its scroll position was clipped, and on a phone (Safari has
-// no scroll anchoring) every keystroke in a long note threw the view away from the words being typed.
+// the collapse shortened the sheet or note for a moment and its scroll position was clipped (scroll anchoring can't
+// undo that, in Chrome or Safari), so every keystroke in a long note threw the view away from the words being typed.
 const TWIN_STYLE = ["font-family", "font-size", "font-weight", "font-style", "font-variation-settings", "font-feature-settings",
   "line-height", "letter-spacing", "word-spacing", "text-transform", "text-indent", "tab-size", "white-space", "overflow-wrap",
   "word-break", "padding-top", "padding-bottom", "padding-left", "padding-right", "border-top-width", "border-bottom-width",

@@ -1,11 +1,13 @@
 """Typing scroll check (20 Dec 2026): a long note stays in view while you type.
 
-Keith wrote a long note on his phone and, past a point, every keystroke threw the view away from the words. The old
-autosize set each textarea's height to "auto" before measuring it: for that moment the sheet or note was short, its
-scroll position was clipped to the top, and Safari (which has no scroll anchoring) didn't put it back. autosize now
-measures a hidden twin, so the textarea only ever grows or shrinks to its new height.
+Keith wrote a long note on his Pixel (Chrome on Android) and, past a point, every keystroke threw the view away from
+the words. The old autosize set each textarea's height to "auto" before measuring it: for that moment the sheet or note
+was short and its scroll position was clipped to the top. Scroll anchoring can't undo a clipped position, so this
+happens in Chrome as well as Safari; the browser then scrolled back to wherever it put the caret, which with the
+on-screen keyboard up was not where the words were. autosize now measures a hidden twin, so the textarea only ever grows
+or shrinks to its new height.
 
-Checks, at phone and computer sizes, with scroll anchoring switched off as in Safari: that autosize leaves a scrolled
+Checks, at phone and computer sizes, with Chrome's scroll anchoring on and then off (as in Safari): that autosize leaves a scrolled
 capture sheet where it was; that typing at the end of a long note keeps the textarea's last line on screen and never
 jumps; and that autosize gives the same heights as before (an empty note keeps its three rows).
 
@@ -45,11 +47,12 @@ def main():
     with sync_playwright() as p:
         exe = base.chrome()
         b = p.chromium.launch(**({"executable_path": exe} if exe else {}))
-        for w, h in ((390, 500), (1440, 700)):
+        for w, h, anchoring in ((390, 500, True), (390, 500, False), (1440, 700, False)):
             pg = b.new_page(viewport={"width": w, "height": h})
             errors = []; pg.on("pageerror", lambda e: errors.append(str(e)))
             pg.goto(url); pg.wait_for_timeout(900)
-            pg.add_style_tag(content="* { overflow-anchor: none !important; }")  # as in Safari
+            if not anchoring: pg.add_style_tag(content="* { overflow-anchor: none !important; }")  # as in Safari
+            w = f"{w}{'' if anchoring else ' no anchoring'}"
             pg.click("#new-btn:visible, #lb-new:visible"); pg.wait_for_timeout(200)
             if pg.is_visible("#nw-note"): pg.click("#nw-note"); pg.wait_for_timeout(200)
             if pg.is_visible("#nm-note"): pg.click("#nm-note"); pg.wait_for_timeout(200)
