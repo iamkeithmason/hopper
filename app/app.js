@@ -109,7 +109,75 @@ const colourClass = (c) => (c ? `c-${c}` : "");
 // app until the signal returned). A call that can't reach Hopper throws this, so a save can wait on the phone instead.
 class NoSignal extends Error { constructor() { super("No signal"); this.offline = true; } }
 const noSignal = (e) => !!e?.offline || !navigator.onLine;
+// Recent notes on the phone (HOP-116, Keith 20 Dec 2026: "could you view and amend recent notes offline too?").
+// Each projects, feed, topics and note answer that comes back is kept on the phone ("hopper-data" cache, newest 120,
+// none older than a fortnight); with no signal the same call gets the kept answer, so Hopper opens on the notes it
+// last showed and any note opened lately opens again. Locked notes are never kept (the API sends only their title
+// anyway). Edits made offline wait in the outbox (hopper-edits) and are laid over a kept note when it opens.
+const KEEP_ACTIONS = new Set(["projects", "feed", "topics", "note"]);
+const KEPT = "hopper-kept", KEPT_MAX = 120, KEPT_DAYS = 14;
+const keptKey = (body) => `/kept/${body.action}?${encodeURIComponent(JSON.stringify(body))}`;
+const keptIndex = () => { try { return JSON.parse(localStorage.getItem(KEPT) || "{}") || {}; } catch { return {}; } };
+async function keepAnswer(key, body, j) {
+  if (!("caches" in window)) return;
+  let keep = j;
+  if (body.action === "note") { if (!j?.note || j.note.locked || j.note.deleted_at) return dropKept(key); }
+  else if (Array.isArray(j?.notes)) keep = { ...j, notes: j.notes.filter((n) => !n.locked) };
+  try {
+    const cache = await caches.open("hopper-data");
+    await cache.put(key, new Response(JSON.stringify(keep), { headers: { "content-type": "application/json" } }));
+    const idx = keptIndex(); idx[key] = Date.now();
+    const old = Date.now() - KEPT_DAYS * 86400000;
+    const order = Object.entries(idx).sort((a, b) => b[1] - a[1]);
+    for (const [k, at] of order.slice(KEPT_MAX).concat(order.filter(([, at]) => at < old))) { delete idx[k]; cache.delete(k); }
+    localStorage.setItem(KEPT, JSON.stringify(idx));
+  } catch { /* storage full or unavailable: nothing kept */ }
+}
+async function keptAnswer(key) {
+  try { const r = await (await caches.open("hopper-data")).match(key); return r ? await r.json() : null; } catch { return null; }
+}
+async function dropKept(key) {
+  const idx = keptIndex(); delete idx[key];
+  try { localStorage.setItem(KEPT, JSON.stringify(idx)); (await caches.open("hopper-data")).delete(key); } catch {}
+}
+// A saved edit is laid over the kept copy of its note, so it opens offline as it was left.
+async function patchKept(id, fields) {
+  const key = keptKey({ action: "note", id }), j = await keptAnswer(key);
+  if (j?.note) { Object.assign(j.note, fields); keepAnswer(key, { action: "note", id }, j); }
+}
+// Everything kept goes when Keith signs out on this device.
+function forgetKept() {
+  try { localStorage.removeItem(KEPT); } catch {}
+  if ("caches" in window) { caches.delete("hopper-data").catch(() => {}); caches.delete("hopper-pics-v1").catch(() => {}); }
+}
+function showingKept() {
+  if (showingKept.on) return;
+  showingKept.on = true;
+  toast("No signal: showing the notes kept on your phone", null, 5000);
+}
+// The signal's back after kept notes were shown: bring the board up to date, unless a note or the sheet is open.
+addEventListener("online", () => {
+  if (!showingKept.on) return;
+  showingKept.on = false;
+  if (!booted || !$("detail").hidden || !$("capture").hidden) return;
+  loadProjects().then(() => resetFeed()).catch(() => {});
+});
 async function api(body) {
+  const key = KEEP_ACTIONS.has(body.action) ? keptKey(body) : null;
+  try {
+    const j = await apiLive(body);
+    if (key) keepAnswer(key, body, j);
+    return j;
+  } catch (e) {
+    if (!key || !noSignal(e)) throw e;
+    const j = await keptAnswer(key);
+    if (!j) throw e;
+    showingKept();
+    if (body.action === "note" && j.note) Object.assign(j.note, readEdits()[j.note.id] || {});
+    return j;
+  }
+}
+async function apiLive(body) {
   if (!navigator.onLine) throw new NoSignal();
   const { data: { session }, error } = await sb.auth.getSession();
   // An expired session refreshes over the network, so with no signal getSession comes back empty: that isn't a sign-out.
@@ -129,7 +197,7 @@ async function api(body) {
     const { error } = await sb.auth.getUser();
     if (error) {
       signinNote = "You were signed out. Sign in again to carry on.";
-      await sb.auth.signOut({ scope: "local" });
+      forgetKept(); await sb.auth.signOut({ scope: "local" });
       throw new Error("signed out");
     }
     throw new Error("This account isn't Hopper's owner.");
@@ -172,6 +240,8 @@ async function boot() {
     if (r.error && !bad) signinNote = signinError(r.error);
   } catch (e) { signinNote = signinError(e); }
   if (bad) signinNote = bad;
+  // With no signal an expired session can't refresh, but Keith is still signed in on this phone: open on what's kept.
+  if (!session && !bad && !navigator.onLine && Object.keys(localStorage).some((k) => /^sb-.+-auth-token$/.test(k))) { session = true; signinNote = ""; }
   if (!session) {
     // Never leave a blank page: both screens start hidden, so always show one.
     $("signin-msg").textContent = signinNote;
@@ -1314,7 +1384,11 @@ async function loadMore() {
       if (inbox && unsorted != null && $("feed").gen === gen) { state.unsorted = unsorted; renderSortHead(); }
       if (sug && suggested != null && $("feed").gen === gen) { const p = projectById(state.project); if (p) p.suggested = suggested; renderSortHead(); }
       // Stacks take the place of their newest note, by date among the cards.
-      const items = [...notes.map((n) => ({ at: n.created_at, make: () => card(n) })), ...stacks.map((s) => ({ at: s.newest, make: () => stackCard(s) }))]
+      // Notes written with no signal show at the top of every note, marked as waiting, until they're saved (HOP-116).
+      const home = !state.oldest && !state.project && !state.kind && !state.topic && !state.archived && !inbox && !sug;
+      const waiting = home ? Object.values(readDrafts()).filter((d) => d?.waiting && d.id !== state.capDraft) : [];
+      const items = [...notes.map((n) => ({ at: n.created_at, make: () => card(n) })), ...stacks.map((s) => ({ at: s.newest, make: () => stackCard(s) })),
+        ...waiting.map((d) => ({ at: new Date(d.at || Date.now()).toISOString(), make: () => waitingCard(d) }))]
         .sort((a, b) => new Date(b.at) - new Date(a.at)).map((x) => x.make());
       if (await placeSized($("feed"), items, gen)) {
         if (notes.length) state.oldest = notes[notes.length - 1].created_at;
@@ -1543,7 +1617,7 @@ async function flushSave() {
   try {
     const { note } = await api({ action: "update", id: n.id, ...fields });
     Object.assign(n, fields);
-    dropEdits(n.id);
+    dropEdits(n.id); patchKept(n.id, fields);
     $("d-meta").textContent = `Edited ${fmtTime(note.edited_at)}`;
     refreshCard(n.id, cardFromNote(n));
   } catch (e) {
@@ -3633,6 +3707,7 @@ async function saveDraft(d, pics, { quiet = false } = {}) {
       await waitDraft(d, pics, sentSome);
       if (!quiet) toast("No signal, so the note is kept on your phone. It'll save itself when you're back online.", null, 6000);
       watchOutbox();
+      if (!quiet && !state.q && !state.archived && $("capture").hidden) resetFeed(); // so it shows, marked as waiting
     } else if ($("capture").hidden && !quiet) {
       reopenCapture({ ...d, pics: pics.length }, pics);
       toast(`Not saved yet: ${err.message}. Close the note to try again.`);
@@ -3652,6 +3727,21 @@ async function waitDraft(d, pics, sentSome) {
     for (let i = 0; i < pics.length; i++) await cache.put(`/draft/${d.id}/${i}`, new Response(pics[i]));
   } catch {}
 }
+// A note waiting for signal, on the board: a tap puts it back on the sheet to change, and closing it queues it again.
+function waitingCard(d) {
+  const text = d.list && !d.shared ? (d.items || []).map((i) => i.text).join("\n") : [d.note, d.share?.url].filter(Boolean).join("\n");
+  return el("div", { class: "card text", "data-draft": d.id, onclick: () => openWaiting(d.id) },
+    el("div", { class: "c-text" },
+      d.title ? el("p", { class: "c-title" }, d.title) : null,
+      text || d.pics ? el("div", { class: "c-excerpt" }, text ? text.slice(0, 220) : d.pics > 1 ? `${d.pics} pictures` : "A picture") : null),
+    el("div", { class: "c-erase" }, "Waiting for signal"));
+}
+async function openWaiting(id) {
+  const d = readDrafts()[id];
+  if (!d || sendingDrafts.has(id) || !$("capture").hidden) return;
+  document.querySelector(`#feed [data-draft="${id}"]`)?.remove();
+  reopenCapture({ title: "", note: "", items: [], share: null, ...d }, await draftPics(d));
+}
 // The outbox: notes and edits kept on the phone are sent when the signal comes back, when Hopper comes back to the
 // front, and every 30 seconds while anything is waiting.
 async function sendWaiting() {
@@ -3661,7 +3751,7 @@ async function sendWaiting() {
     await saveLeftDrafts();
     for (const [id, fields] of Object.entries(readEdits())) {
       if (id === state.note?.id) { Object.assign(pending, { ...fields, ...pending }); await flushSave(); continue; }
-      try { await api({ action: "update", id, ...fields }); dropEdits(id); toast("Signal's back: saved your changes"); }
+      try { await api({ action: "update", id, ...fields }); dropEdits(id); patchKept(id, fields); toast("Signal's back: saved your changes"); }
       catch (e) { if (noSignal(e)) break; if (!/not found/i.test(e.message)) continue; dropEdits(id); } // a note gone since can't take them
     }
   } finally { sendWaiting.busy = false; watchOutbox(); }
@@ -3741,7 +3831,7 @@ async function makeChecklist(n, body) {
 $("menu-btn").addEventListener("click", () => ($("menu").hidden = !$("menu").hidden));
 $("all-projects-btn").addEventListener("click", openProjects);
 $("signout-btn").addEventListener("click", signOut);
-async function signOut() { $("menu").hidden = true; await sb.auth.signOut({ scope: "local" }); } // this device only: a global sign-out also ends the phone's session and the claude.ai connector
+async function signOut() { $("menu").hidden = true; forgetKept(); await sb.auth.signOut({ scope: "local" }); } // this device only: a global sign-out also ends the phone's session and the claude.ai connector
 
 // ---------- phone: one bar and the navigation sheet (HOP-39, designed for Keith's left thumb) ----------
 // Below 700px the top header gives way to a bar at the bottom: New on the left, then one wide button that says where
