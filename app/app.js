@@ -2861,7 +2861,7 @@ async function openNote(id, push = true, from = null) {
     setEditorChrome(null); $("d-meta").textContent = "";
     $("d-colours").hidden = true; $("d-menu").hidden = true;
     $("d-sheet").style.transform = ""; $("d-sheet").style.transition = ""; $("detail").style.backgroundColor = "";
-    $("detail").hidden = false; document.body.style.overflow = "hidden"; feedClips();
+    $("d-sheet").classList.remove("risen"); $("detail").hidden = false; document.body.style.overflow = "hidden"; feedClips();
     // The open note is modal (jury, 8 Dec 2026): the page behind it takes no focus, and focus starts on Back.
     if (!$("home").inert) { state.focusBack = document.activeElement; $("home").inert = true; }
     const back = [$("detail-close"), $("d-back")].find((b) => b.offsetParent);
@@ -2927,7 +2927,7 @@ async function openNote(id, push = true, from = null) {
     ].filter(Boolean));
     if (spread) galleryOpen(n, related);
     requestAnimationFrame(() => { autosize(title); autosize(bodyBox); });
-    $("d-body").scrollTop = 0;
+    $("d-body").scrollTop = 0; $("d-sheet").classList.remove("risen");
   } catch (e) { body.replaceChildren(el("p", { class: "muted" }, e.message)); }
 }
 
@@ -2949,6 +2949,20 @@ async function closeDetail() {
 }
 $("detail-close").addEventListener("click", () => history.state?.note ? history.back() : (closeDetail(), history.replaceState({}, "", "/")));
 $("detail").addEventListener("click", (e) => { if (e.target.id === "detail") $("detail-close").click(); });
+
+// Phone: scrolling down into a note lifts its card to the top of the screen; back at the very top it settles down
+// again. A note with too little to scroll stays put, or lifting it would scroll it back to the top and drop it again.
+(function riseOnScroll() {
+  const sheet = $("d-sheet"), body = $("d-body"), phone = matchMedia("(max-width: 759px)");
+  body.addEventListener("scroll", () => {
+    if (!phone.matches || sheet.classList.contains("pulling")) return;
+    const risen = sheet.classList.contains("risen");
+    if (!risen && body.scrollTop > 24) {
+      const gap = innerHeight - sheet.offsetHeight;
+      if (body.scrollHeight - body.clientHeight > gap + 48) sheet.classList.add("risen");
+    } else if (risen && body.scrollTop <= 0) sheet.classList.remove("risen");
+  }, { passive: true });
+})();
 
 // Pull down to dismiss (touch screens): with the note scrolled to the top, keep dragging down and the sheet
 // follows your finger; let go past a short distance, or flick, and it closes. Otherwise it springs back.
