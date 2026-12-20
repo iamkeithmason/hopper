@@ -322,6 +322,12 @@ main { padding: var(--space-6) var(--gutter) var(--space-40); }
 .editor-bar, .editor-foot { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-8) var(--space-10); flex: none; }
 .editor-foot { border-top: 1px solid var(--line); padding-bottom: calc(env(safe-area-inset-bottom) + var(--space-8)); }
 .d-body { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 0 var(--space-20) var(--space-24); }
+/* Phone: scroll down into a note and its card rises to the top of the screen, so the gap above it goes; back at the
+   top it settles back down, ready to pull away (20 Dec 2026, Keith). */
+@media (max-width: 759px) { #d-sheet.risen { height: 100dvh; max-height: 100dvh; border-radius: 0; padding-top: env(safe-area-inset-top); } }
+@media (max-width: 759px) and (prefers-reduced-motion: no-preference) {
+  .overlay:not([hidden]) > #d-sheet { transition: translate var(--dur-enter) var(--ease-sheet), height var(--dur-enter) var(--ease-sheet), max-height var(--dur-enter) var(--ease-sheet), border-radius var(--dur-enter) var(--ease-sheet); }
+}
 #d-format { width: auto; border: 0; background: transparent; color: var(--mid); font-size: var(--fs-body); line-height: var(--lh-body); padding: var(--space-6) var(--space-4); }
 .pop { position: absolute; bottom: calc(env(safe-area-inset-bottom) + 62px); background: var(--card); border-radius: var(--radius-card); box-shadow: var(--shadow-pop); z-index: 5; }
 .colours { right: 12px; display: flex; flex-wrap: wrap; gap: var(--space-8); padding: var(--space-12); max-width: 290px; }
