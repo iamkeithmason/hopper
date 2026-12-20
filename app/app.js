@@ -68,7 +68,41 @@ function toast(msg, action = null, ms = action ? 7000 : 2600) {
   t.hidden = false; clearTimeout(toast.t);
   if (ms) toast.t = setTimeout(() => (t.hidden = true), ms);
 }
-function autosize(t) { t.style.height = "auto"; t.style.height = `${t.scrollHeight}px`; }
+// Grows a textarea to fit its words. It measures a hidden twin rather than collapsing the textarea to "auto" first:
+// the collapse shortened the sheet or note for a moment and its scroll position was clipped (scroll anchoring can't
+// undo that, in Chrome or Safari), so every keystroke in a long note threw the view away from the words being typed.
+const TWIN_STYLE = ["font-family", "font-size", "font-weight", "font-style", "font-variation-settings", "font-feature-settings",
+  "line-height", "letter-spacing", "word-spacing", "text-transform", "text-indent", "tab-size", "white-space", "overflow-wrap",
+  "word-break", "padding-top", "padding-bottom", "padding-left", "padding-right", "border-top-width", "border-bottom-width",
+  "border-left-width", "border-right-width", "border-style", "box-sizing"];
+function autosize(t) {
+  if (!t.isConnected || !t.offsetWidth) return;
+  let m = autosize.twin;
+  if (!m) {
+    m = autosize.twin = document.createElement("textarea");
+    m.tabIndex = -1; m.setAttribute("aria-hidden", "true");
+    m.style.cssText = "position:fixed;top:0;left:-9999px;visibility:hidden;pointer-events:none;height:auto;min-height:0;overflow:hidden;resize:none";
+    document.body.append(m);
+  }
+  const cs = getComputedStyle(t);
+  for (const k of TWIN_STYLE) m.style.setProperty(k, cs.getPropertyValue(k));
+  m.rows = t.rows || 1; m.style.width = `${t.offsetWidth}px`; m.value = t.value;
+  const h = Math.max(m.scrollHeight, parseFloat(cs.minHeight) || 0);
+  const grew = h - t.offsetHeight;
+  if (Math.abs(grew) < 1) return;
+  t.style.height = `${h}px`;
+  // Typing at the end of a long note: keep the line being written above the phone's keyboard.
+  if (grew > 0 && document.activeElement === t && t.selectionEnd === t.value.length) keepCaretInView(t);
+}
+function keepCaretInView(t) {
+  const vv = window.visualViewport;
+  const visibleBottom = vv ? vv.offsetTop + vv.height : innerHeight;
+  const below = t.getBoundingClientRect().bottom - (visibleBottom - 16);
+  if (below <= 0) return;
+  let box = t.parentElement;
+  while (box && !(box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+  (box || document.scrollingElement).scrollTop += below;
+}
 const colourClass = (c) => (c ? `c-${c}` : "");
 
 async function api(body) {
