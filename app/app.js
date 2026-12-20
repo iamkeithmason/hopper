@@ -105,14 +105,23 @@ function keepCaretInView(t) {
 }
 const colourClass = (c) => (c ? `c-${c}` : "");
 
+// No signal (Keith, 20 Dec 2026: a note written in a moving car wouldn't send, and the sheet it came back on held the
+// app until the signal returned). A call that can't reach Hopper throws this, so a save can wait on the phone instead.
+class NoSignal extends Error { constructor() { super("No signal"); this.offline = true; } }
+const noSignal = (e) => !!e?.offline || !navigator.onLine;
 async function api(body) {
-  const { data: { session } } = await sb.auth.getSession();
-  if (!session) throw new Error("signed out");
-  const r = await fetch(API, {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${session.access_token}`, apikey: PUBLISHABLE_KEY },
-    body: JSON.stringify(body),
-  });
+  if (!navigator.onLine) throw new NoSignal();
+  const { data: { session }, error } = await sb.auth.getSession();
+  // An expired session refreshes over the network, so with no signal getSession comes back empty: that isn't a sign-out.
+  if (!session) throw error && (!navigator.onLine || /fetch|network/i.test(error.message || "") || error.status === 0) ? new NoSignal() : new Error("signed out");
+  let r;
+  try {
+    r = await fetch(API, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${session.access_token}`, apikey: PUBLISHABLE_KEY },
+      body: JSON.stringify(body),
+    });
+  } catch (e) { if (e?.name === "AbortError") throw e; throw new NoSignal(); } // fetch only throws when nothing came back
   const j = await r.json().catch(() => ({}));
   if (r.status === 401) {
     // A 401 is either a dead session (signed out elsewhere, or expired) or a signed-in account that isn't the owner.
@@ -189,7 +198,7 @@ async function boot() {
     track("open");
     route();
     if (state.share) { state.share.blobs = await sharedImages(state.share.images); saveShare(state.share); }
-    saveLeftDrafts(); // HOP-103: a note left mid-way when the app last closed
+    sendWaiting(); // HOP-103: a note left mid-way when the app last closed, or one waiting for signal
   } catch (e) { $("status").textContent = e.message; }
 }
 
@@ -1529,14 +1538,29 @@ async function flushSave() {
   clearTimeout(saveTimer);
   const n = state.note;
   if (!n || !Object.keys(pending).length) return;
-  const fields = pending; pending = {};
+  // Edits kept on the phone from an earlier try go first, so the newest words win.
+  const fields = { ...(readEdits()[n.id] || {}), ...pending }; pending = {};
   try {
     const { note } = await api({ action: "update", id: n.id, ...fields });
     Object.assign(n, fields);
+    dropEdits(n.id);
     $("d-meta").textContent = `Edited ${fmtTime(note.edited_at)}`;
     refreshCard(n.id, cardFromNote(n));
-  } catch (e) { $("d-meta").textContent = "Not saved"; toast(e.message); Object.assign(pending, fields); }
+  } catch (e) {
+    Object.assign(pending, fields);
+    if (noSignal(e)) {
+      // Kept on the phone, so closing the note loses nothing; they're sent when the signal comes back.
+      keepEdits(n.id, fields); watchOutbox();
+      $("d-meta").textContent = "No signal: kept on your phone";
+    } else { $("d-meta").textContent = "Not saved"; toast(e.message); }
+  }
 }
+// Edits to saved notes that couldn't be sent, by note id (localStorage "hopper-edits").
+const EDITS = "hopper-edits";
+const readEdits = () => { try { return JSON.parse(localStorage.getItem(EDITS) || "{}") || {}; } catch { return {}; } };
+const writeEdits = (all) => { try { if (Object.keys(all).length) localStorage.setItem(EDITS, JSON.stringify(all)); else localStorage.removeItem(EDITS); } catch {} };
+function keepEdits(id, fields) { const all = readEdits(); all[id] = { ...(all[id] || {}), ...fields }; writeEdits(all); }
+function dropEdits(id) { const all = readEdits(); if (all[id]) { delete all[id]; writeEdits(all); } }
 function cardFromNote(n) {
   const host = n.links?.[0]?.url ? n.links[0].url.replace(/^https?:\/\/(www\.)?/, "").split("/")[0] : null;
   // The display title holds only while the title is as it was when the note opened.
@@ -3503,7 +3527,8 @@ addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("new-menu").hi
 // Done, a tap outside the sheet or Escape closes it, and closing saves whatever is on it. An empty sheet makes no
 // note. The sheet closes at once and the note saves behind it; the toast offers Undo, which moves it to the Bin.
 // While Keith types, the sheet is kept on the phone as a draft (words in localStorage, pictures in the
-// "hopper-draft" cache), so a save that fails, or an app closed mid-note, loses nothing: a failed save reopens the
+// "hopper-draft" cache), so a save that fails, or an app closed mid-note, loses nothing. With no signal the note waits
+// on the phone and saves itself when the signal is back (sendWaiting); any other failed save reopens the
 // sheet, and a draft left behind is saved the next time Hopper opens.
 $("capture-form").addEventListener("submit", (e) => { e.preventDefault(); finishCapture(); });
 $("capture").addEventListener("click", (e) => { if (e.target.id === "capture") finishCapture(); });
@@ -3570,7 +3595,10 @@ function finishCapture() {
 
 // Make the note (or notes) a draft describes. On failure the sheet comes back with it, or, if another note is open
 // on the sheet by then, the draft waits on the phone and is saved the next time Hopper opens.
+const sendingDrafts = new Set(); // a draft being sent isn't sent again by the outbox at the same time
 async function saveDraft(d, pics, { quiet = false } = {}) {
+  if (d.id && sendingDrafts.has(d.id)) return;
+  if (d.id) sendingDrafts.add(d.id);
   const s = d.share, listing = d.list && !d.shared, typed = listing ? "" : d.note;
   const payload = { action: "capture", title: d.title, url: s?.url || "", lock: d.lock,
     text: d.shared ? (s?.text || "") : typed, note: d.shared ? typed : "",
@@ -3578,13 +3606,14 @@ async function saveDraft(d, pics, { quiet = false } = {}) {
     route: s ? "share" : "new", touch: navigator.maxTouchPoints > 1, book_page: d.book && pics.length > 0,
     project_id: d.project || undefined, list_items: listing && d.items.length ? d.items : undefined };
   const each = pics.length > 1 && d.split;
+  let sentSome = false;
   if (!quiet) toast("Saving…", null, 0);
   try {
     const shrunk = await Promise.all(pics.map(shrink)).catch(() => { throw new Error("Couldn't read the image"); });
     let r, ids = [];
     if (each) {
       // One at a time; a picture leaves the draft once its note is saved, so a failure part-way never saves twice.
-      while (shrunk.length) { r = await api({ ...payload, images: [shrunk[0]] }); ids.push(r?.saved?.id); shrunk.shift(); pics.shift(); }
+      while (shrunk.length) { r = await api({ ...payload, images: [shrunk[0]] }); ids.push(r?.saved?.id); shrunk.shift(); pics.shift(); sentSome = true; }
     } else {
       if (shrunk.length) payload.images = shrunk;
       r = await api(payload); ids.push(r?.saved?.id);
@@ -3595,16 +3624,55 @@ async function saveDraft(d, pics, { quiet = false } = {}) {
     if (s && d.shared) clearSharedImages();
     const n = ids.length;
     if (r?.already) toast(`Already in Hopper, saved ${fmtDate(r.saved.created_at)}`, { label: "Open", onclick: () => openNote(r.saved.id) });
-    else if (quiet) toast("Saved the note you were writing", r?.saved?.id ? { label: "Open", onclick: () => openNote(r.saved.id) } : null);
+    else if (quiet) toast(d.waiting ? "Signal's back: saved the note you wrote offline" : "Saved the note you were writing", r?.saved?.id ? { label: "Open", onclick: () => openNote(r.saved.id) } : null);
     else toast((n > 1 ? savedMessage(r).replace(/^Saved/, `Saved ${n} notes`) : savedMessage(r)) + sec, { label: "Undo", onclick: () => undoSave(ids.filter(Boolean)) });
     if (!state.q && !state.archived) resetFeed();
   } catch (err) {
-    if ($("capture").hidden && !quiet) {
+    if (d.id && noSignal(err)) {
+      // No signal: the sheet stays closed and the note waits on the phone, then sends itself when the signal's back.
+      await waitDraft(d, pics, sentSome);
+      if (!quiet) toast("No signal, so the note is kept on your phone. It'll save itself when you're back online.", null, 6000);
+      watchOutbox();
+    } else if ($("capture").hidden && !quiet) {
       reopenCapture({ ...d, pics: pics.length }, pics);
       toast(`Not saved yet: ${err.message}. Close the note to try again.`);
     } else if (!quiet) toast(`Not saved yet: ${err.message}. Hopper will try again next time it opens.`);
-  }
+  } finally { if (d.id) sendingDrafts.delete(d.id); }
 }
+// Keep a draft that's waiting for signal. If some of its pictures already went (one note each), only the rest stay,
+// so they're never saved twice.
+async function waitDraft(d, pics, sentSome) {
+  const all = readDrafts();
+  all[d.id] = { ...d, pics: pics.length, waiting: true };
+  keepDrafts(all);
+  if (!sentSome || !("caches" in window)) return;
+  try {
+    const cache = await caches.open("hopper-draft");
+    for (const k of await cache.keys()) if (new URL(k.url).pathname.startsWith(`/draft/${d.id}/`)) await cache.delete(k);
+    for (let i = 0; i < pics.length; i++) await cache.put(`/draft/${d.id}/${i}`, new Response(pics[i]));
+  } catch {}
+}
+// The outbox: notes and edits kept on the phone are sent when the signal comes back, when Hopper comes back to the
+// front, and every 30 seconds while anything is waiting.
+async function sendWaiting() {
+  if (sendWaiting.busy || !navigator.onLine || !booted) return;
+  sendWaiting.busy = true;
+  try {
+    await saveLeftDrafts();
+    for (const [id, fields] of Object.entries(readEdits())) {
+      if (id === state.note?.id) { Object.assign(pending, { ...fields, ...pending }); await flushSave(); continue; }
+      try { await api({ action: "update", id, ...fields }); dropEdits(id); toast("Signal's back: saved your changes"); }
+      catch (e) { if (noSignal(e)) break; if (!/not found/i.test(e.message)) continue; dropEdits(id); } // a note gone since can't take them
+    }
+  } finally { sendWaiting.busy = false; watchOutbox(); }
+}
+const outboxFull = () => Object.keys(readDrafts()).some((id) => id !== state.capDraft) || Object.keys(readEdits()).length > 0;
+function watchOutbox() {
+  clearInterval(watchOutbox.t);
+  if (outboxFull()) watchOutbox.t = setInterval(() => (outboxFull() ? sendWaiting() : clearInterval(watchOutbox.t)), 30000);
+}
+addEventListener("online", () => sendWaiting());
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") sendWaiting(); });
 async function undoSave(ids) {
   try {
     for (const id of ids) await api({ action: "delete", id });
