@@ -86,7 +86,7 @@ function autosize(t) {
   }
   const cs = getComputedStyle(t);
   for (const k of TWIN_STYLE) m.style.setProperty(k, cs.getPropertyValue(k));
-  m.rows = t.rows || 1; m.style.width = `${t.offsetWidth}px`; m.value = t.value;
+  m.rows = t.rows || 1; m.style.width = `${t.offsetWidth}px`; m.value = t.value || t.placeholder; // a suggested title shows in full, not cut to one line
   const h = Math.max(m.scrollHeight, parseFloat(cs.minHeight) || 0);
   const grew = h - t.offsetHeight;
   if (Math.abs(grew) < 1) return;
