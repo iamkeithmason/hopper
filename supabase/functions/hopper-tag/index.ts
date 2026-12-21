@@ -322,7 +322,7 @@ async function loadNotes(where: "files" | "ids" | "next", arg: any, limit: numbe
                 order by n.created_at limit ${limit}`;
   const ids = notes.map((n: any) => n.id);
   const links = ids.length ? await sql`select note_id, url, kind, page_title, page_text, is_dead from hopper.note_links where note_id = any(${ids})` : [];
-  const atts = ids.length ? await sql`select note_id, storage_path, mime from hopper.attachments where note_id = any(${ids})` : [];
+  const atts = ids.length ? await sql`select note_id, storage_path, mime from hopper.attachments where note_id = any(${ids}) and image_role is distinct from 'inline'` : [];
   return { notes: notes as any[], links: links as any[], atts: atts as any[] };
 }
 

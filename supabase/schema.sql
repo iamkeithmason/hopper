@@ -122,7 +122,7 @@ create table hopper.attachments (
   caption text,
   text_in_image text,                     -- book pages: the page's words, transcribed by hopper-book
   design_read jsonb,
-  image_role text,                        -- first-screen-1440, first-screen-390, full-page, figure, motion-strip or page-tile
+  image_role text,                        -- first-screen-1440, first-screen-390, full-page, figure, motion-strip, page-tile or inline (HOP-49: an article's own picture)
   source_page_url text,                   -- the page the image was captured from
   caption_on_page text,
   rendered_width_at_1440 integer,
@@ -137,8 +137,9 @@ create table hopper.attachments (
   video_loops boolean not null default false,  -- a GIF (a silent MP4 that loops)
   video_motion jsonb,                     -- the clip's motion: { v, measured, sheets, read, model, usage, read_at } (hopper-motion)
   text_read jsonb,                        -- other images: { v, model, read_at, has_text } once their words are read (hopper-book words mode)
+  after_paragraph integer,                -- HOP-49: an inline picture's place, the page_text paragraph it follows (-1: before the first)
   constraint attachments_pkey primary key (id),
-  constraint attachments_image_role_check check (image_role in ('first-screen-1440','first-screen-390','full-page','figure','motion-strip','page-tile')),
+  constraint attachments_image_role_check check (image_role in ('first-screen-1440','first-screen-390','full-page','figure','motion-strip','page-tile','inline')),
   constraint attachments_note_id_original_file_key unique (note_id, original_file)
 );
 
@@ -420,11 +421,11 @@ create or replace view hopper.note_cards as
        then coalesce(nullif(summary, ''), left(body, 220))
      else left(body, 220)
    end as excerpt,
-   (select a.storage_path from hopper.attachments a where a.note_id = n.id limit 1) as image_path,
+   (select a.storage_path from hopper.attachments a where a.note_id = n.id and a.image_role is distinct from 'inline' limit 1) as image_path,
    (select l.thumbnail_url from hopper.note_links l where l.note_id = n.id and l.thumbnail_url is not null limit 1) as link_thumb,
    (select l.url from hopper.note_links l where l.note_id = n.id limit 1) as link_url,
    (select array_agg(p.name) from hopper.note_projects np join hopper.projects p on p.id = np.project_id where np.note_id = n.id) as projects,
-   pinned, keep_color, lock_source
+   pinned, keep_color, lock_source, deleted_at
  from hopper.notes n;
 -- New columns can only be appended at the end of this view.
 

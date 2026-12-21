@@ -3,6 +3,7 @@ import postgres from "npm:postgres@3.4.4";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { decodeBase64 } from "jsr:@std/encoding@1/base64";
 import { readPrice, type Price } from "./price.ts";
+import { decode, INLINE_MAX, INLINE_MIN_PX, PAGE_TEXT_MAX, readableParts, type InlinePic } from "./readable.ts";
 // Most pictures Keith can put on one note from the app: a gallery of dropped screenshots (raised from 4, 9 Dec 2026).
 const NOTE_IMAGES = 12;
 
@@ -64,7 +65,6 @@ const storage = createClient(URL_, SERVICE).storage.from("hopper-images");
 const session = new Supabase.ai.Session("gte-small");
 const BIN_DAYS = 7;
 const TRANSCRIPT_MAX = 400_000; // characters of a video transcript kept (HOP-61); about five hours of speech
-const PAGE_TEXT_MAX = 100_000; // characters of a page's text the extension may send (HOP-66)
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -166,7 +166,6 @@ async function erase(ids: string[]) {
 // can be shown, searched and filed. Best-effort: a page that won't load just leaves the bare link.
 const URL_RE = /https?:\/\/[^\s<>"']+/i;
 const onlyUrl = (t: string | null) => (t && URL_RE.test(t) && t.replace(URL_RE, "").trim() === "" ? t.match(URL_RE)![0] : null);
-const decode = (t: string) => t.replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;|&#x27;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/\s+/g, " ").trim();
 
 // Video sites block plain page fetches from servers, so use their oEmbed endpoints instead.
 const YT = /^https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|live\/)|youtu\.be\/)([\w-]{11})/i;
@@ -238,7 +237,7 @@ function pictureSize(b: Uint8Array): { width: number; height: number } | null {
 const MAX_PREVIEW = 2_000_000;
 const PREVIEW_SQL = `a.storage_path like 'link/%/preview.%'`;
 async function keepPicture(noteId: string, p: Picture, preview = false) {
-  const [{ c }] = await sql`select count(*)::int as c from hopper.attachments where note_id = ${noteId}`;
+  const [{ c }] = await sql`select count(*)::int as c from hopper.attachments where note_id = ${noteId} and image_role is distinct from 'inline'`;
   if (c > 0) return false;
   const path = `link/${noteId}/${preview ? "preview" : "0"}.${IMAGE_TYPES[p.mime]}`;
   const { error } = await storage.upload(path, p.bytes, { contentType: p.mime, upsert: true });
@@ -393,7 +392,7 @@ async function keepPictures(noteId: string, srcs: string[], referer: string) {
   return added;
 }
 
-type PageMeta = { url: string; title?: string; text?: string; body?: string; image?: string; ok: boolean; kind?: string; provider?: string; media_id?: string; picture?: Picture; status?: number; price?: Price };
+type PageMeta = { url: string; title?: string; text?: string; body?: string; image?: string; ok: boolean; kind?: string; provider?: string; media_id?: string; picture?: Picture; status?: number; price?: Price; inline?: InlinePic[] };
 
 // HOP-50: tracking parameters say nothing about the page, and some sites refuse odd query strings, so they are
 // dropped before fetching (the saved address keeps them). A page that refuses Hopper is asked once more as a browser.
@@ -412,41 +411,6 @@ const BROWSER_HEADERS = {
 };
 // Sign-in walls and bot checks: a page whose title says so wasn't really read.
 const WALL = /just a moment|attention required|access denied|are you a (robot|human)|verify you are human|captcha|forbidden|\b403\b|security check|^(log|sign) ?in\b/i;
-// HOP-113 (19 Dec 2026, Keith chose full text plus a stored picture): a shared article keeps its whole readable text,
-// not just the page's description. The text is read from the page's own HTML: the <article> if it holds the text,
-// else <main>, else the body, without scripts, navigation, headers, footers, asides and forms. Headings, paragraphs,
-// list items, quotes and preformatted blocks are kept in order, one to a paragraph. Under READABLE_MIN characters it
-// isn't an article (a home page, an app), and the description stands. Pages that need a signed-in browser get their
-// text from the extension instead (HOP-66). The tagger reads at most 4,000 characters and search embeds 800, so the
-// longer text costs no more Claude credit; it costs about 10 KB of database a typical article.
-const READABLE_MIN = 500;
-const entity = (t: string) => t
-  .replace(/&#(\d+);/g, (_, n) => { try { return String.fromCodePoint(Number(n)); } catch { return " "; } })
-  .replace(/&#x([0-9a-f]+);/gi, (_, n) => { try { return String.fromCodePoint(parseInt(n, 16)); } catch { return " "; } })
-  .replace(/&nbsp;/g, " ").replace(/&rsquo;|&lsquo;/g, "'").replace(/&rdquo;|&ldquo;/g, '"').replace(/&mdash;/g, "—")
-  .replace(/&ndash;/g, "–").replace(/&hellip;/g, "…");
-function readableText(html: string): string | undefined {
-  const clean = html.replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/<(script|style|noscript|svg|template|nav|header|footer|aside|form|button|select|iframe)\b[\s\S]*?<\/\1>/gi, " ");
-  const region = (tag: string) => clean.match(new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*)<\\/${tag}>`, "i"))?.[1];
-  const blocks = (part: string) => {
-    const out: string[] = [];
-    for (const m of part.matchAll(/<(h[1-6]|p|li|blockquote|pre)\b[^>]*>([\s\S]*?)<\/\1>/gi)) {
-      const t = decode(entity(m[2].replace(/<br\s*\/?>/gi, " ").replace(/<[^>]+>/g, " ")));
-      if (t.length < 2 || t === out[out.length - 1]) continue;
-      out.push(m[1].toLowerCase() === "li" ? `• ${t}` : t);
-    }
-    return out.join("\n\n");
-  };
-  let text = "";
-  for (const part of [region("article"), region("main"), region("body") ?? clean]) {
-    if (!part) continue;
-    text = blocks(part);
-    if (text.length >= READABLE_MIN) break;
-  }
-  return text.length >= READABLE_MIN ? text.slice(0, PAGE_TEXT_MAX) : undefined;
-}
-
 async function pageMeta(url: string): Promise<PageMeta> {
   const out: PageMeta = { url, ok: false };
   try {
@@ -501,7 +465,9 @@ async function pageMeta(url: string): Promise<PageMeta> {
     }
     out.image = meta("og:image") ?? meta("twitter:image");
     out.price = readPrice(html) ?? undefined; // HOP-47
-    out.body = readableText(html);
+    const parts = readableParts(html);
+    out.body = parts.text;
+    if (parts.text && parts.images.length) out.inline = parts.images;
     out.ok = Boolean(out.title || out.text);
   } catch (_) { /* leave the bare link */ }
   return out;
@@ -950,6 +916,8 @@ async function linkify(id: string, anySite = false): Promise<{ ok: boolean; link
     if (pic && pic.bytes.length > MAX_PREVIEW) pic = null;
     preview = Boolean(pic);
   }
+  // HOP-49: the article's own pictures, kept in Hopper after the reply (they load only with "Read the whole text").
+  if (m.inline?.length && m.kind !== "video" && !x) background(keepInline(id, m.inline, m.url));
   if (pic && await keepPicture(id, pic, preview)) {
     // A link that was only ever the picture is an image note; the tagger and the design read look again with it.
     await sql`update hopper.notes set
@@ -982,6 +950,37 @@ async function rescue(id: string, linkId: string, url: string) {
   if (await keepPicture(id, pic)) await sql`update hopper.notes set tagged_at = null where id = ${id} and not is_locked`;
   try { await embedAndFile(id, false); } catch (_) { /* search catches up on the next edit */ }
   return true;
+}
+
+// HOP-49: an article's pictures, stored at link/<note>/inline-<n>.<ext> as attachments with image_role 'inline' and the
+// paragraph each follows. Inline pictures are never the note's own pictures: cards, covers, the tagger, the design,
+// words and look sweeps all pass them over, and the note view shows them only inside "Read the whole text", from their
+// 640 px grid copy (hopper-thumb), so a picture costs egress only when the whole text is opened. At most INLINE_MAX a
+// page, each under MAX_PREVIEW bytes and at least INLINE_MIN_PX wide. Safe to run again: original_file is unique.
+async function keepInline(noteId: string, pics: InlinePic[], pageUrl: string) {
+  const [n] = await sql`select is_locked, deleted_at from hopper.notes where id = ${noteId}`;
+  if (!n || n.is_locked || n.deleted_at) return 0;
+  const want = pics.map((p) => { try { return { ...p, src: new URL(p.src, pageUrl).href }; } catch { return null; } })
+    .filter((p): p is InlinePic => Boolean(p && /^https?:/i.test(p.src)));
+  let kept = 0, i = 0;
+  for (let k = 0; k < want.length && kept < INLINE_MAX; k += 4) {
+    const got = await Promise.all(want.slice(k, k + 4).map((p) => fetchPicture(p.src, pageUrl).then((pic) => ({ p, pic }))));
+    for (const { p, pic } of got) {
+      if (!pic || pic.bytes.length > MAX_PREVIEW || kept >= INLINE_MAX) continue;
+      const size = pictureSize(pic.bytes);
+      if (size && (size.width < INLINE_MIN_PX || size.height < 60)) continue;
+      const path = `link/${noteId}/inline-${i++}.${IMAGE_TYPES[pic.mime]}`;
+      const { error } = await storage.upload(path, pic.bytes, { contentType: pic.mime, upsert: true });
+      if (error) continue;
+      const rows = await sql`insert into hopper.attachments (note_id, original_file, storage_path, mime, width, height, image_role,
+                  caption_on_page, after_paragraph, content_sha256)
+                values (${noteId}, ${`inline:${p.src}`}, ${path}, ${pic.mime}, ${size?.width ?? null}, ${size?.height ?? null}, 'inline',
+                  ${p.alt}, ${p.after}, ${await bytesHash(pic.bytes)})
+                on conflict (note_id, original_file) do nothing returning id`;
+      if (rows.length) kept++; else await storage.remove([path]);
+    }
+  }
+  return kept;
 }
 
 // Work that carries on after the reply (EdgeRuntime.waitUntil), so a slow rescue never holds up a save.
@@ -2417,7 +2416,7 @@ Deno.serve(async (req: Request) => {
                                   kind, transcript_summary, (transcript is not null) as has_transcript, fetch_status, price
                                 from hopper.note_links where note_id = ${n.id} order by (layout_read is null), url`;
         const attsQ = sql`select id, storage_path, width, height, caption, design_read, image_role, source_page_url, position_from_top_px_at_1440,
-                                 rendered_width_at_1440, caption_on_page, text_in_image, book_read, video_path, video_ms, video_loops
+                                 rendered_width_at_1440, caption_on_page, text_in_image, book_read, video_path, video_ms, video_loops, after_paragraph
                                from hopper.attachments where note_id = ${n.id}
                                order by source_page_url nulls first, position_from_top_px_at_1440 nulls first,
                                  coalesce(original_file, storage_path), id`;
@@ -2429,8 +2428,12 @@ Deno.serve(async (req: Request) => {
                    where e.note_id <> ${n.id} and exists (select 1 from me) order by e.embedding <=> (select embedding from me) limit 24)
           select n.*, 1 - near.d as score from near join hopper.note_cards n on n.id = near.note_id
           where not n.is_locked and n.deleted_at is null order by near.d limit 8`;
-        const attsSigned = attsQ.then(async (atts: any[]) => ({ atts, urls: await signed(atts.flatMap((a: any) => [a.storage_path, a.video_path])) }));
-        const [tags, [suggest], sections, links, { atts, urls }, relatedCards, book, through] = await Promise.all([
+        const attsSigned = attsQ.then(async (atts: any[]) => {
+          const own = atts.filter((a: any) => a.image_role !== "inline"), inl = atts.filter((a: any) => a.image_role === "inline");
+          const [urls, inlineUrls] = await Promise.all([signed(own.flatMap((a: any) => [a.storage_path, a.video_path])), gridSigned(inl.map((a: any) => a.storage_path))]);
+          return { atts, urls, inlineUrls };
+        });
+        const [tags, [suggest], sections, links, { atts, urls, inlineUrls }, relatedCards, book, through] = await Promise.all([
           tagsQ, suggestQ, sectionsQ, linksQ, attsSigned, relatedQ.then((r: any[]) => cards(r)), bookFor(n),
           n.deleted_at ? [] : throughFor(n),
         ]);
@@ -2454,7 +2457,12 @@ Deno.serve(async (req: Request) => {
             links: links.map(({ layout_read, ...l }: any) => ({ ...l, page_read: pageReadFor(layout_read) })),
             // Each image says where it came from: a page's screenshot (first screens, whole page) or figure, or neither.
             // width and height (pixels) let the app hold each picture's place while it loads (7 Dec 2026).
-            images: atts.map((a: any) => ({ id: a.id, url: urls[a.storage_path] ?? null, width: a.width ?? null, height: a.height ?? null,
+            // HOP-49: an article's own pictures, by the paragraph each follows, from their grid copy; the app loads them
+            // only when the whole text is opened.
+            inline_images: atts.filter((a: any) => a.image_role === "inline").map((a: any) => ({ id: a.id,
+              url: inlineUrls[a.storage_path] ?? null, width: a.width ?? null, height: a.height ?? null,
+              alt: a.caption_on_page ?? null, after: a.after_paragraph ?? -1 })),
+            images: atts.filter((a: any) => a.image_role !== "inline").map((a: any) => ({ id: a.id, url: urls[a.storage_path] ?? null, width: a.width ?? null, height: a.height ?? null,
               caption: a.caption, design: designFor(a.design_read),
               role: a.image_role ?? null, page: a.source_page_url ?? null, top: a.position_from_top_px_at_1440 ?? null,
               width_at_1440: a.rendered_width_at_1440 ?? null, caption_on_page: a.caption_on_page ?? null,
