@@ -756,7 +756,9 @@ function pageTokens() {
   const fits = (b) => used.filter(([v]) => v % b === 0).reduce((a, [, n]) => a + n, 0) / total;
   const base = [8, 6, 4].find((b) => fits(b) >= 0.7) ?? null;
 
-  const pageBg = hex(getComputedStyle(document.body).backgroundColor) ?? hex(getComputedStyle(document.documentElement).backgroundColor) ?? "#ffffff";
+  // The page's colour: body or html, else (both transparent, as on many built sites) the surface covering most of it.
+  const pageBg = hex(getComputedStyle(document.body).backgroundColor) ?? hex(getComputedStyle(document.documentElement).backgroundColor)
+    ?? top(surfaces, 1)[0]?.[0] ?? "#ffffff";
   const firstColour = (sel) => {
     const m = new Map();
     for (const el of document.querySelectorAll(sel)) if (shown(el)) tally(m, hex(getComputedStyle(el).color), 1);
