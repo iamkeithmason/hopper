@@ -126,7 +126,7 @@ async function writeSummary(cycle: string, token: string) {
     "",
     [`Changed: ${count("changed")}`, `the same: ${count("same")}`, count("first") && `measured for the first time: ${count("first")}`,
       count("failed") && `not measured: ${count("failed")}`, count("recent") && `captured in the last week, so left for next month: ${count("recent")}`]
-      .filter(Boolean).join(". ") + ".",
+      .filter(Boolean).join(", ") + ".",
   ];
   const changed = rows.filter((r: any) => r.outcome === "changed");
   if (changed.length) {
