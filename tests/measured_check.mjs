@@ -76,6 +76,15 @@ const ch = changesSince({ type: typeA, motion: { trigger: "load", entrance: { co
 check(ch.includes("desktop body size: was 16 px, now 17 px") && ch.includes("entrance animations: was 2, now 5"), "recapture names changes as was/now", ch);
 check(!ch.some((x) => /families|line height|motion trigger|largest text:/.test(x)), "recapture leaves out what stayed the same", ch);
 check(changesSince({ type: typeA }, { type: typeA }).length === 0, "no change, nothing listed", null);
+const wob = changesSince({ motion: { trigger: "load", entrance: { count: 47, duration_ms: { median: 1069 } }, scroll_reveals: { count: 20 } } },
+  { motion: { trigger: "load", entrance: { count: 51, duration_ms: { median: 1113 } }, scroll_reveals: { count: 14 } } });
+check(wob.length === 0, "recapture ignores small wobbles in counts and durations", wob);
+const big = changesSince({ motion: { trigger: "none", entrance: { count: 79, duration_ms: { median: 240 } }, scroll_reveals: { count: 0 } } },
+  { motion: { trigger: "load", entrance: { count: 6, duration_ms: { median: 500 } }, scroll_reveals: { count: 4 } } });
+check(big.length === 4 && big.includes("scroll reveals: was 0, now 4"), "recapture names big moves, and anything starting from none", big);
+const feed = copyChanges({ ...copyA, sections: Array.from({ length: 6 }, (_, i) => ({ heading: `Old ${i}` })) },
+  { ...copyA, sections: Array.from({ length: 6 }, (_, i) => ({ heading: `New ${i}` })) });
+check(feed.includes('sections adds 6 ("New 0", "New 1", …); drops 6 ("Old 0", "Old 1", …)'), "copy: a page that changes each visit gives counts", feed);
 
 const words = (n, w = "word") => Array.from({ length: n }, () => w).join(" ") + ".";
 const copyA = { navs: [{ where: "header", labels: ["Work", "About"] }], ctas: { primary: ["Get started"] },

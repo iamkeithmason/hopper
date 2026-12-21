@@ -182,8 +182,21 @@ export function differences(bench: Measured, mine: Measured) {
 
 // HOP-78: what changed on one page between two measurements of it (last month's and this month's), naming only the
 // changes, as "was …, now …".
+// Counts of moving things and durations wobble between two loads of the same page (lazy loading, timers, a carousel),
+// so a count or a duration is named only when it moves a lot; sizes, families, easings and the like whenever they change.
 export function changesSince(before: Measured, after: Measured) {
-  return pairs(before, after).filter(([, b, m]) => JSON.stringify(b) !== JSON.stringify(m)).map(([what, b, m]) => `${what}: was ${b}, now ${m}`);
+  return pairs(before, after).filter(([what, b, m]) => JSON.stringify(b) !== JSON.stringify(m) && notWobble(what, b, m))
+    .map(([what, b, m]) => `${what}: was ${b}, now ${m}`);
+}
+
+const COUNTED = /animations|reveals|sizes in use|tap targets|below WCAG|shadows in use/;
+export function notWobble(what: string, b: unknown, m: unknown) {
+  const x = parseFloat(String(b)), y = parseFloat(String(m));
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return true;
+  const d = Math.abs(x - y), rel = d / Math.max(Math.abs(x), Math.abs(y), 1);
+  if (/duration/.test(what)) return d >= 100 && rel >= 0.3;
+  if (COUNTED.test(what)) return (Math.min(x, y) === 0 && Math.max(x, y) >= 3) || (d >= 5 && rel >= 0.5);
+  return true;
 }
 
 // The measured facts both comparisons read, as [what, first page's value, second page's value]; a fact one side lacks is left out.
@@ -312,7 +325,11 @@ export function copyChanges(before: any, after: any) {
     const B = new Set(b.map(fold)), A = new Set(a.map(fold));
     const added = [...new Set(a.map(clip))].filter((x) => !B.has(x.toLowerCase()));
     const gone = [...new Set(b.map(clip))].filter((x) => !A.has(x.toLowerCase()));
-    const part = (n: string, xs: string[]) => xs.length ? `${n} ${xs.slice(0, 6).map((x) => `"${x}"`).join(", ")}${xs.length > 6 ? ` and ${xs.length - 6} more` : ""}` : "";
+    // A page that changes its content each visit (listings, a feed) would list dozens: past six in all, give counts and a few.
+    const many = added.length + gone.length > 6;
+    const part = (n: string, xs: string[]) => !xs.length ? "" : many
+      ? `${n} ${xs.length} (${xs.slice(0, 2).map((x) => `"${x.length > 50 ? `${x.slice(0, 49)}…` : x}"`).join(", ")}${xs.length > 2 ? ", …" : ""})`
+      : `${n} ${xs.map((x) => `"${x}"`).join(", ")}`;
     const said = [part("adds", added), part("drops", gone)].filter(Boolean).join("; ");
     if (said) out.push(`${what} ${said}`);
   };

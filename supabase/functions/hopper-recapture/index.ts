@@ -17,6 +17,7 @@ import { changesSince, copyChanges, sameCopy, thinMeasure } from "../hopper-mcp/
 // Body: { next: n }  measure the next n pages waiting this month (1 to 3, side by side); writes the month's note once
 //                     none are left.
 //       { ids: [note ids], write: false }  measure these notes' pages and answer with the changes, saving nothing.
+//       { rescore: true }  compare this month's changed pages again from their kept old measurements (no measuring).
 // Guarded by the hashed invoke token. Runs from the hopper-recapture-sweep cron on the 1st and 2nd of each month while
 // settings.auto_recapture is on.
 
@@ -45,6 +46,34 @@ async function measure(url: string, kind: "type" | "motion", cfg: { shot_url: st
   }
 }
 
+// What changed between two measurements of a page (either half may be missing).
+function compare(oldType: any, newType: any, oldMotion: any, newMotion: any) {
+  const changes: string[] = [];
+  if (newType && oldType) {
+    changes.push(...changesSince({ type: oldType, tokens: oldType.at_1440?.tokens }, { type: newType, tokens: newType.at_1440?.tokens }));
+    changes.push(...copyChanges(oldType.at_1440?.copy, newType.at_1440?.copy));
+  }
+  if (newMotion && oldMotion && !oldMotion.error) changes.push(...changesSince({ motion: oldMotion }, { motion: newMotion }));
+  return changes;
+}
+
+// The month's changed pages compared again from their kept old measurements (after the comparison rules change),
+// before the month's note is written. Nothing is measured.
+async function rescore(cycle: string) {
+  const rows = await sql`select r.link_id, r.before, l.type_scale, l.motion from hopper.page_recaptures r
+                         join hopper.note_links l on l.id = r.link_id
+                         where r.cycle = ${cycle} and r.outcome = 'changed' and r.before is not null`;
+  let still = 0;
+  for (const r of rows as any[]) {
+    const b = r.before ?? {};
+    const changes = compare(b.type_scale ?? null, b.type_scale ? r.type_scale : null, b.motion ?? null, b.motion ? r.motion : null);
+    if (changes.length) still++;
+    await sql`update hopper.page_recaptures set changes = ${sql.json(changes)}, outcome = ${changes.length ? "changed" : "same"},
+                before = ${changes.length ? sql.json(b) : null} where link_id = ${r.link_id} and cycle = ${cycle}`;
+  }
+  return { rescored: rows.length, still_changed: still };
+}
+
 // One page: measure, compare, and (when write) replace the link's measurements and record the outcome.
 async function one(p: any, cfg: { shot_url: string; tok: string }, write: boolean) {
   const [t, m] = await Promise.all([measure(p.url, "type", cfg), measure(p.url, "motion", cfg)]);
@@ -59,12 +88,7 @@ async function one(p: any, cfg: { shot_url: string; tok: string }, write: boolea
   }
   if (!newMotion) problems.push(`motion: ${m?.error ?? "no reading"}`);
 
-  const changes: string[] = [];
-  if (newType && oldType) {
-    changes.push(...changesSince({ type: oldType, tokens: oldType.at_1440?.tokens }, { type: newType, tokens: newType.at_1440?.tokens }));
-    changes.push(...copyChanges(oldType.at_1440?.copy, newType.at_1440?.copy));
-  }
-  if (newMotion && oldMotion && !oldMotion.error) changes.push(...changesSince({ motion: oldMotion }, { motion: newMotion }));
+  const changes = compare(oldType, newType, oldMotion, newMotion);
   const first = (newType && !oldType) || (newMotion && !oldMotion);
   const outcome = !newType && !newMotion ? "failed" : changes.length ? "changed" : first ? "first" : "same";
 
@@ -152,6 +176,8 @@ Deno.serve(async (req) => {
       (select decrypted_secret from vault.decrypted_secrets where name = 'hopper_shot_token') as tok`;
     if (!cfg?.shot_url || !cfg?.tok) return json({ error: "page measuring isn't set up (shot_url / hopper_shot_token)" }, 500);
     const [{ cycle }] = await sql`select to_char(date_trunc('month', now() at time zone 'utc'), 'YYYY-MM-DD') as cycle`;
+
+    if (body.rescore === true) return json({ cycle, ...(await rescore(cycle)) });
 
     // A dry run on chosen notes: measure and compare, write nothing.
     if (Array.isArray(body.ids)) {
