@@ -3706,6 +3706,11 @@ function finishCapture() {
 
 // Make the note (or notes) a draft describes. On failure the sheet comes back with it, or, if another note is open
 // on the sheet by then, the draft waits on the phone and is saved the next time Hopper opens.
+// A short fingerprint of a shrunk picture's data (HOP-117), the same each time the same picture is sent.
+async function fingerprint(text) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(text)));
+  return [...new Uint8Array(buf).slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
 const sendingDrafts = new Set(); // a draft being sent isn't sent again by the outbox at the same time
 async function saveDraft(d, pics, { quiet = false } = {}) {
   if (d.id && sendingDrafts.has(d.id)) return;
@@ -3722,11 +3727,17 @@ async function saveDraft(d, pics, { quiet = false } = {}) {
   try {
     const shrunk = await Promise.all(pics.map(shrink)).catch(() => { throw new Error("Couldn't read the image"); });
     let r, ids = [];
+    // HOP-117: each capture carries the draft's own key (with a fingerprint of the picture when each picture is its own
+    // note), so a draft whose save went through but whose reply was lost is never saved twice when it is sent again.
     if (each) {
       // One at a time; a picture leaves the draft once its note is saved, so a failure part-way never saves twice.
-      while (shrunk.length) { r = await api({ ...payload, images: [shrunk[0]] }); ids.push(r?.saved?.id); shrunk.shift(); pics.shift(); sentSome = true; }
+      while (shrunk.length) {
+        r = await api({ ...payload, images: [shrunk[0]], draft_key: d.id ? `${d.id}:${await fingerprint(shrunk[0].data)}` : undefined });
+        ids.push(r?.saved?.id); shrunk.shift(); pics.shift(); sentSome = true;
+      }
     } else {
       if (shrunk.length) payload.images = shrunk;
+      if (d.id) payload.draft_key = d.id;
       r = await api(payload); ids.push(r?.saved?.id);
     }
     let sec = "";

@@ -2688,6 +2688,15 @@ Deno.serve(async (req: Request) => {
           .map((u: unknown) => String(u ?? "").trim()).filter((u: string) => /^https?:\/\//i.test(u)).slice(0, 4 - images.length);
         if (!title && !text && !url && !why && !list && !images.length && !imageUrls.length) return json({ error: "nothing to save" }, 400);
         const wantShot = Boolean(b.screenshot) && Boolean(url) && /^https?:\/\//i.test(url ?? "");
+        // HOP-117: a draft the app has already saved (the reply was lost, so the phone sent it again) comes back as the
+        // note it made, whatever happened to that note since, and nothing new is saved. Only the app's own drafts.
+        const draftKey = user.email !== "service" && typeof b.draft_key === "string" && /^[\w:.-]{4,80}$/.test(b.draft_key) ? b.draft_key : null;
+        const sameDraft = async () => {
+          if (!draftKey) return null;
+          const [had] = await sql`select id, title, is_locked, created_at from hopper.notes where client_draft_key = ${draftKey}`;
+          return had ? json({ saved: { id: had.id, title: had.is_locked ? null : had.title, created_at: had.created_at }, filed: [], repeat: true }) : null;
+        };
+        { const again = await sameDraft(); if (again) return again; }
         // A bare link already in Hopper isn't saved twice (10 Dec 2026): the existing note comes back with already: true.
         // A capture carrying its own words, pictures, a screenshot or a transcript is new material and saves as usual,
         // so two quotes from one article stay two notes. again: true saves a second copy anyway.
@@ -2759,11 +2768,14 @@ Deno.serve(async (req: Request) => {
           : projectId ? await sql`select id, name from hopper.projects where id = ${projectId}::uuid` : [];
         if (chosen.length < new Set(projectNames).size || (projectId && !chosen.length)) return json({ error: "unknown project" }, 400);
         const [n] = await sql`
-          insert into hopper.notes (source, title, body, why_saved, is_locked, lock_source, lock_reason, format, capture_route, capture_device, list_items)
+          insert into hopper.notes (source, title, body, why_saved, is_locked, lock_source, lock_reason, format, capture_route, capture_device, list_items, client_draft_key)
           values (${source}, ${title}, ${text}, ${why}, ${lock}, ${lock ? "user" : null}, ${lock ? "Locked at capture" : null},
                   ${list ? "list" : (images.length || imageUrls.length) && !url && !text ? "image" : null}, ${route}, ${device},
-                  ${list ? sql.json(list) : null}::jsonb)
+                  ${list ? sql.json(list) : null}::jsonb, ${draftKey})
+          on conflict (client_draft_key) where client_draft_key is not null do nothing
           returning id, created_at`;
+        // Two sends of one draft at once: the second finds the first's note.
+        if (!n) { const again = await sameDraft(); if (again) return again; return json({ error: "couldn't save" }, 500); }
         // Keith's Book page switch: the medium is stated, so the tagger's guess never replaces it.
         if (b.book_page === true) await sql`update hopper.notes set medium = 'book-page', medium_inferred = false where id = ${n.id}`;
         // Screenshots first, so the first screen is the note's picture on the board.
