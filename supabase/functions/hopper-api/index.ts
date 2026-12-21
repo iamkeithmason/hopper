@@ -2,6 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.4";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { decodeBase64 } from "jsr:@std/encoding@1/base64";
+import { readPrice, type Price } from "./price.ts";
 // Most pictures Keith can put on one note from the app: a gallery of dropped screenshots (raised from 4, 9 Dec 2026).
 const NOTE_IMAGES = 12;
 
@@ -392,7 +393,7 @@ async function keepPictures(noteId: string, srcs: string[], referer: string) {
   return added;
 }
 
-type PageMeta = { url: string; title?: string; text?: string; body?: string; image?: string; ok: boolean; kind?: string; provider?: string; media_id?: string; picture?: Picture; status?: number };
+type PageMeta = { url: string; title?: string; text?: string; body?: string; image?: string; ok: boolean; kind?: string; provider?: string; media_id?: string; picture?: Picture; status?: number; price?: Price };
 
 // HOP-50: tracking parameters say nothing about the page, and some sites refuse odd query strings, so they are
 // dropped before fetching (the saved address keeps them). A page that refuses Hopper is asked once more as a browser.
@@ -499,6 +500,7 @@ async function pageMeta(url: string): Promise<PageMeta> {
       if (para) out.text = para.slice(0, 600);
     }
     out.image = meta("og:image") ?? meta("twitter:image");
+    out.price = readPrice(html) ?? undefined; // HOP-47
     out.body = readableText(html);
     out.ok = Boolean(out.title || out.text);
   } catch (_) { /* leave the bare link */ }
@@ -913,6 +915,8 @@ async function linkify(id: string, anySite = false): Promise<{ ok: boolean; link
       thumbnail_url = coalesce(${m.image ?? null}::text, thumbnail_url),
       kind = coalesce(${m.kind ?? null}::text, kind), provider = coalesce(${m.provider ?? null}::text, provider),
       media_id = coalesce(${m.media_id ?? null}::text, media_id),
+      -- HOP-47: the price on a product page, with the day it was read. A refetch with no price keeps the last one.
+      price = coalesce(${m.price ? sql.json({ ...m.price, read_at: new Date().toISOString() }) : null}::jsonb, price),
       fetched_at = now(), fetch_status = ${m.ok ? "ok" : BLOCKED.includes(m.status ?? 0) ? "blocked" : "error"}
     where id = ${link.id}`;
   await sql`update hopper.notes set
@@ -1440,6 +1444,10 @@ async function cards(rows: any[]) {
                           from hopper.note_projects np join hopper.projects p on p.id = np.project_id
                           where np.note_id = any(${sql.array(open)}::uuid[]) and np.confirmed group by np.note_id` : [])
                           .map((r: any) => [r.note_id, r.names]));
+  // HOP-47: a product page's price, read when the link was fetched.
+  const prices = new Map((open.length ? await sql`select distinct on (note_id) note_id, price from hopper.note_links
+                          where note_id = any(${sql.array(open)}::uuid[]) and price is not null order by note_id, fetched_at desc nulls last` : [])
+                          .map((r: any) => [r.note_id, r.price]));
   return rows.map((r) => {
     const bin = r.deleted_at ? { deleted_at: r.deleted_at, erases_at: erasesAt(r.deleted_at) } : {};
     return r.is_locked
@@ -1452,6 +1460,7 @@ async function cards(rows: any[]) {
         projects: filed.get(r.id) ?? [], score: r.score ?? undefined, pinned: !!r.pinned, color: r.keep_color ?? null,
         media: media.get(r.id) ?? null, ...bin, list: listPeek(heads.get(r.id)?.list_items),
         display_title: displayTitle(r.title, heads.get(r.id)?.head ?? null, heads.get(r.id)?.summary ?? null, r.format),
+        price: prices.get(r.id) ?? undefined,
       };
   });
 }
@@ -2405,7 +2414,7 @@ Deno.serve(async (req: Request) => {
           left join hopper.note_sections ns on ns.section_id = s.id and ns.note_id = ${n.id}
           order by p.name, s.position nulls last, s.created_at, s.name`;
         const linksQ = sql`select url, page_title, page_text, thumbnail_url, captured_on, page_height_px_at_1440, videos_on_page, layout_read,
-                                  kind, transcript_summary, (transcript is not null) as has_transcript, fetch_status
+                                  kind, transcript_summary, (transcript is not null) as has_transcript, fetch_status, price
                                 from hopper.note_links where note_id = ${n.id} order by (layout_read is null), url`;
         const attsQ = sql`select id, storage_path, width, height, caption, design_read, image_role, source_page_url, position_from_top_px_at_1440,
                                  rendered_width_at_1440, caption_on_page, text_in_image, book_read, video_path, video_ms, video_loops

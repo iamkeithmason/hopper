@@ -635,6 +635,7 @@ async function saveSet(noteId: string, out: any, model: string) {
 const VOICE_MODEL = "claude-haiku-5-5";
 const VOICE_VERSION = 1;
 const VOICE_FROM = "2026-12-21";
+const TOO_FEW = "too few words to read";
 const VOICE_TOOL = {
   name: "record_voice_read", strict: true,
   description: "Record the read of this page's tone of voice.",
@@ -671,7 +672,7 @@ async function pendingVoice(ids: string[] | null, limit: number) {
 
 async function readVoice(pg: any, key: string) {
   const input = voiceInput(pg.copy);
-  if (input.words_sent < 20) return { error: "too few words to read" };
+  if (input.words_sent < 20) return { error: TOO_FEW };
   const res = await fetch(`${API}/messages`, {
     method: "POST", headers: headers(key, VOICE_MODEL),
     body: JSON.stringify({ model: VOICE_MODEL, max_tokens: 2048, system: VOICE_SYSTEM, tools: [VOICE_TOOL], tool_choice: { type: "auto" },
@@ -782,6 +783,8 @@ Deno.serve(async (req: Request) => {
     if ((write && !only) || ids) {
       for (const pg of await pendingVoice(ids, 2) as any[]) {
         const out: any = await readVoice(pg, key);
+        // A page with too few words to read is marked, so it stops waiting (no model call was made).
+        if (write && out.error === TOO_FEW) out.write = await saveVoice(pg, { read: { skipped: TOO_FEW }, words_sent: 0 });
         if (write && out.read) out.write = await saveVoice(pg, out);
         results.push({ voice: pg.url, note_id: pg.note_id, model: VOICE_MODEL, ...out });
       }

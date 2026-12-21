@@ -170,6 +170,7 @@ create table hopper.note_links (
   transcript_model text,
   motion jsonb,                           -- HOP-55/56: measured motion (durations, easing, delays, travel, stagger, trigger, reduced motion, library)
   type_scale jsonb,                       -- HOP-57: text treatments and icon sizes at 1440 and 390, with the roles each is used for
+  price jsonb,                            -- HOP-47: { amount, currency, from, source, read_at } read off a product page when fetched
   constraint note_links_pkey primary key (id),
   constraint note_links_note_id_url_key unique (note_id, url),
   constraint note_links_fetch_status_check check (fetch_status in ('ok','browser','dead','blocked','private','timeout','error','skipped')),
