@@ -506,6 +506,9 @@ body.file-over main { outline: 2px dashed var(--mid); outline-offset: -6px; } /*
 .card .c-kind { position: absolute; right: 8px; bottom: 8px; display: flex; align-items: center; gap: var(--space-4); height: 24px; min-width: 24px; padding: 0 var(--space-4); border-radius: var(--radius-full); background: var(--scrim-ink); color: var(--on-scrim); font-size: var(--fs-caption); line-height: var(--lh-caption); pointer-events: none; }
 .card .c-kind svg { width: 1em; height: 1em; fill: currentColor; display: block; }
 .card .c-kind b { font-weight: 600; }
+/* HOP-47: a product's price, bottom left on the picture (the media mark sits bottom right); on a text card, a line */
+.card .c-media .c-price { position: absolute; left: 8px; bottom: 8px; display: flex; align-items: center; height: 24px; padding: 0 var(--space-8); border-radius: var(--radius-full); background: var(--scrim-ink); color: var(--on-scrim); font-size: var(--fs-caption); line-height: var(--lh-caption); font-weight: 600; font-variant-numeric: tabular-nums; pointer-events: none; }
+.card .c-text .c-price { display: block; margin-top: var(--space-4); color: var(--mid); font-size: var(--fs-caption); line-height: var(--lh-caption); font-weight: 600; font-variant-numeric: tabular-nums; }
 .card .pin-mark { position: absolute; top: 8px; right: 8px; width: 1em; height: 1em; fill: var(--soft); }
 
 /* note page: your note first, then what Hopper fetched from the page */

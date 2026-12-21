@@ -1124,7 +1124,8 @@ function cardOnly(n) {
         cardList(n.list))
     : ((shownTitle || n.excerpt) ? el("div", { class: "c-text" },
         shownTitle ? el("p", { class: "c-title" }, shownTitle) : null,
-        n.excerpt ? el("div", { class: "c-excerpt" }, n.excerpt) : null) : null);
+        n.excerpt ? el("div", { class: "c-excerpt" }, n.excerpt) : null,
+        n.image ? null : priceMark(n.price)) : null);
   // Type, site, projects and date live in the hover overlay (desktop only), to fit more on the board.
   // On image cards it covers just the picture, so the caption stays readable.
   const hover = el("div", { class: "hover" },
@@ -1133,7 +1134,7 @@ function cardOnly(n) {
     el("span", {}, fmtDate(n.created_at)));
   const media = n.image ? el("div", { class: "c-media" },
     el("img", { src: n.image, alt: "", onerror: (e) => { e.target.closest(".card")?.classList.remove("has-media"); e.target.parentNode.replaceWith(hover); } }),
-    feedClip(n), mediaMark(n.media), hover) : null;
+    feedClip(n), mediaMark(n.media), priceMark(n.price), hover) : null;
   const c = el("div", { class: `card ${n.format || ""} ${colourClass(n.color)}${media ? " has-media" : ""}`, "data-id": n.id, onclick: (e) => openNote(n.id, true, e.currentTarget),
     onpointerdown: () => loadAhead(n.id) },
     n.pinned ? (() => { const s = icon("pinned"); s.classList.add("pin-mark"); return s; })() : null,
@@ -1181,6 +1182,19 @@ function feedClips() {
 // HOP-44: one small icon in the corner of a card's picture saying what the note holds (video, audio, PDF, a set of
 // pictures with its count, or a link). hopper-api picks the one by priority.
 const MEDIA_LABEL = { video: "Video", audio: "Audio", pdf: "PDF", set: "Pictures", link: "Link" };
+// HOP-47: a product page's price, as read when Hopper fetched the page ("from" when the page gives a range).
+function priceText(p) {
+  if (!p?.amount) return null;
+  let t;
+  try { t = p.currency ? new Intl.NumberFormat("en-GB", { style: "currency", currency: p.currency, maximumFractionDigits: p.amount % 1 ? 2 : 0 }).format(p.amount) : null; } catch (_) { t = null; }
+  t = t ?? (p.amount % 1 ? p.amount.toFixed(2) : String(p.amount));
+  return p.from ? `from ${t}` : t;
+}
+function priceMark(p) {
+  const t = priceText(p);
+  return t ? el("span", { class: "c-price", title: p.read_at ? `Price on ${fmtDate(p.read_at)}` : "Price" }, t) : null;
+}
+
 function mediaMark(m) {
   if (!m || !MEDIA_LABEL[m.kind]) return null;
   const label = m.kind === "set" ? `${m.count} pictures` : MEDIA_LABEL[m.kind];
@@ -2681,7 +2695,7 @@ function fromPage(n, onStage = false) {
     el("div", { class: "divider" }, "From the page"),
     media,
     el("a", { class: "p-link", href: l.url, title: l.url, target: "_blank", rel: "noopener noreferrer" }, l.page_title || shortUrl(l.url), " ↗"),
-    el("span", { class: "p-host" }, host),
+    el("span", { class: "p-host" }, host, priceText(l.price) ? ` · ${priceText(l.price)}${l.price.read_at ? ` on ${fmtDate(l.price.read_at)}` : ""}` : null),
     pageTextBlock(desc),
     unreadPage(n, l, desc),
     summaryOnce(l),
