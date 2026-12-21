@@ -221,3 +221,59 @@ export function differences(bench: { type?: any; motion?: any; tokens?: any }, m
   }
   return out;
 }
+
+// HOP-68: a page's words and outline, with plain counts on its voice. The counts are free; the written voice read
+// (HOP-108, hopper-design) is made from this same summary.
+export function pageText(c: any, full: boolean) {
+  const blocks: any[] = c.blocks ?? [];
+  const prose = blocks.filter((b) => ["p", "li", "quote", "caption", "h1", "h2", "h3"].includes(b.role)).map((b) => String(b.text)).join(" ");
+  const sentences = prose.split(/(?<=[.!?])\s+/).map((x) => x.trim()).filter((x) => /[\p{L}]/u.test(x));
+  const wordList = prose.match(/[\p{L}][\p{L}'’-]*/gu) ?? [];
+  const syll = (w: string) => Math.max(1, (w.toLowerCase().replace(/(?:[^laeiouy]es|ed|[^laeiouy]e)$/, "").replace(/^y/, "").match(/[aeiouy]{1,2}/g) ?? []).length);
+  const syllables = wordList.reduce((n, w) => n + syll(w), 0);
+  const count = (re: RegExp) => (prose.match(re) ?? []).length;
+  const buttons = blocks.filter((b) => b.role === "button").map((b) => String(b.text));
+  const verbs = new Map<string, number>();
+  for (const t of [...buttons, ...(c.ctas?.primary ?? []), ...(c.ctas?.secondary ?? [])]) {
+    const v = String(t).split(/\s+/)[0]?.replace(/[^\p{L}'’-]/gu, "").toLowerCase();
+    if (v) verbs.set(v, (verbs.get(v) ?? 0) + 1);
+  }
+  const grade = sentences.length && wordList.length
+    ? Math.round((0.39 * (wordList.length / sentences.length) + 11.8 * (syllables / wordList.length) - 15.59) * 10) / 10 : null;
+  const voice = {
+    words: wordList.length, sentences: sentences.length,
+    words_per_sentence: sentences.length ? Math.round((wordList.length / sentences.length) * 10) / 10 : null,
+    reading_grade: grade, // Flesch-Kincaid: about the US school grade that reads it comfortably
+    person: { we: count(/\b(we|our|us|we're|we've)\b/gi), you: count(/\b(you|your|you're|yours)\b/gi), i: count(/\b(I|my|me|I'm|I've)\b/g) },
+    questions: count(/\?/g), exclamations: count(/!/g),
+    button_verbs: [...verbs.entries()].sort((p, q) => q[1] - p[1]).slice(0, 10).map(([v, k]) => k > 1 ? `${v} (${k})` : v),
+  };
+  const outline = {
+    nav: (c.navs ?? []).map((v: any) => `${v.where}: ${v.labels.join(" | ")}`),
+    sections: (c.sections ?? []).map((x: any) => `${x.kind}${x.heading ? `: ${x.heading}` : ""} (${x.words} words)`),
+    ctas_first_screen: c.ctas, footer_groups: (c.footer_groups ?? []).map((g: any) => `${g.name}: ${g.links.join(", ")}`),
+    links: c.links, lang: c.lang || undefined,
+  };
+  if (full) return { outline, voice, blocks: blocks.map((b) => ({ role: b.role, text: b.text, top: b.top })) };
+  return { outline, voice, headings_and_buttons: blocks.filter((b) => /^h[1-3]$|^button$/.test(b.role)).slice(0, 40).map((b) => `${b.role}: ${b.text}`) };
+}
+
+// HOP-108: what the voice read sees of a page: its counts, outline, headings and buttons, and the first stretch of its
+// running text (up to about 6,000 characters), in page order. Text only: no pictures, so the call stays cheap.
+export function voiceInput(c: any) {
+  const t = pageText(c, false);
+  const blocks: any[] = c.blocks ?? [];
+  const sample: string[] = [];
+  let size = 0;
+  for (const b of blocks) {
+    if (!["h1", "h2", "h3", "p", "li", "quote", "button", "label", "helper", "caption"].includes(b.role)) continue;
+    const line = `${b.role}: ${String(b.text).replace(/\s+/g, " ").trim().slice(0, 600)}`;
+    if (size + line.length > 6000) break;
+    sample.push(line);
+    size += line.length + 1;
+  }
+  return {
+    counts: t.voice, nav: t.outline.nav, sections: t.outline.sections, ctas_first_screen: t.outline.ctas_first_screen,
+    lang: t.outline.lang, text: sample.join("\n"), words_sent: sample.join(" ").split(/\s+/).filter(Boolean).length,
+  };
+}
