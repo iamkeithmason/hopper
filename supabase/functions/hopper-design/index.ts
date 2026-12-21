@@ -634,7 +634,7 @@ async function saveSet(noteId: string, out: any, model: string) {
 // Through notes_for_ai, so a locked note's words never reach the model.
 const VOICE_MODEL = "claude-haiku-5-5";
 const VOICE_VERSION = 1;
-const VOICE_FROM = "2026-12-21";
+const VOICE_FROM = "2026-12-21"; // older pages only through ids, or once the monthly recapture (HOP-78) has measured them again
 const TOO_FEW = "too few words to read";
 const VOICE_TOOL = {
   name: "record_voice_read", strict: true,
@@ -666,7 +666,7 @@ async function pendingVoice(ids: string[] | null, limit: number) {
       and l.type_scale->'at_1440'->'copy'->>'v' is not null
       and (l.type_scale->'at_1440'->'voice_read' is null
            or coalesce((l.type_scale->'at_1440'->'voice_read'->>'v')::int, 0) < ${VOICE_VERSION})
-      and (${ids}::uuid[] is not null or l.captured_on >= ${VOICE_FROM}::date)
+      and (${ids}::uuid[] is not null or l.captured_on >= ${VOICE_FROM}::date or l.type_scale ? 'recaptured_at')
     order by n.created_at desc, l.url limit ${limit}`;
 }
 

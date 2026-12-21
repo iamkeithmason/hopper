@@ -255,6 +255,30 @@ create table hopper.thumb_failures (
   failed_at timestamptz not null default now()
 );
 
+-- HOP-78 (20261221 monthly recapture): each captured page measured again once a month by hopper-recapture.
+create table hopper.page_recaptures (
+  link_id uuid not null references hopper.note_links(id) on delete cascade,
+  cycle date not null,
+  note_id uuid not null references hopper.notes(id) on delete cascade,
+  url text not null,
+  outcome text not null default 'measuring'
+    constraint page_recaptures_outcome_check check (outcome in ('measuring', 'changed', 'same', 'first', 'failed', 'recent')),
+  changes jsonb,
+  problems jsonb,
+  before jsonb,
+  measured_at timestamptz not null default now(),
+  primary key (link_id, cycle)
+);
+create index page_recaptures_cycle_idx on hopper.page_recaptures (cycle, outcome);
+alter table hopper.page_recaptures enable row level security;
+
+create table hopper.recapture_runs (
+  cycle date primary key,
+  note_id uuid references hopper.notes(id) on delete set null,
+  written_at timestamptz
+);
+alter table hopper.recapture_runs enable row level security;
+
 create table hopper.people (
   id uuid not null default gen_random_uuid() primary key,
   name text not null unique,
@@ -496,6 +520,8 @@ create table hopper.artifact_notes (
 -- Pictures waiting for a grid thumbnail, thumbnails nothing points at, and the sweep (bodies in 20261211090000_hopper_thumbnails).
 -- function hopper.thumbs_waiting(p_limit int) returns table (attachment_id, storage_path, mime, bytes); function hopper.thumbs_orphaned(p_limit int) returns table (name);
 -- function hopper.thumb_sweep() returns bigint (off unless settings.auto_thumbs = 'on')
+-- The monthly recapture sweep (body in the hopper_monthly_recapture migration): function hopper.recapture_sweep() returns bigint
+-- (off unless settings.auto_recapture = 'on'; cron hopper-recapture-sweep every 3 minutes on the 1st and 2nd of the month).
 
 -- HOP-61 and book pages: locking a note drops its video summaries and what hopper-book wrote, as it drops the note's own summary and embedding.
 create or replace function hopper.clear_ai_on_lock() returns trigger
