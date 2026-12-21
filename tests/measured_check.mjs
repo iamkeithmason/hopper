@@ -1,7 +1,7 @@
 // Measured-page helpers in hopper-mcp (HOP-58, HOP-76, HOP-109): the partial sitemap from a note's captured pages, the
-// tokens summary, the voice read input (HOP-108), the motion brief and the differences compare_benchmark lists. Pure functions, no database.
+// tokens summary, the voice read input (HOP-108), the monthly recapture's change list (HOP-78), the motion brief and the differences compare_benchmark lists. Pure functions, no database.
 // Run: node --experimental-strip-types tests/measured_check.mjs
-import { differences, motionBrief, pageText, siteMap, tokensSummary, voiceInput } from "../supabase/functions/hopper-mcp/measured.ts";
+import { changesSince, copyChanges, differences, motionBrief, pageText, sameCopy, siteMap, thinMeasure, tokensSummary, voiceInput } from "../supabase/functions/hopper-mcp/measured.ts";
 
 let failed = 0;
 const check = (ok, what, got) => { console.log(`${ok ? "ok  " : "FAIL"} ${what}${ok ? "" : `: ${JSON.stringify(got, null, 1)}`}`); if (!ok) failed++; };
@@ -69,3 +69,34 @@ check(pageText(copy, false).headings_and_buttons[0] === "h1: We build calm tools
 
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);
+// HOP-78: the monthly recapture names only what changed, as "was …, now …".
+const typeA = { at_1440: { treatment_count: 9, body: { size_px: 16, line_height: 1.5 }, sizes_px: [14, 16, 48], families: ["Inter"] } };
+const typeB = { at_1440: { treatment_count: 9, body: { size_px: 17, line_height: 1.5 }, sizes_px: [14, 17, 48], families: ["Inter"] } };
+const ch = changesSince({ type: typeA, motion: { trigger: "load", entrance: { count: 2 } } }, { type: typeB, motion: { trigger: "load", entrance: { count: 5 } } });
+check(ch.includes("desktop body size: was 16 px, now 17 px") && ch.includes("entrance animations: was 2, now 5"), "recapture names changes as was/now", ch);
+check(!ch.some((x) => /families|line height|motion trigger|largest text:/.test(x)), "recapture leaves out what stayed the same", ch);
+check(changesSince({ type: typeA }, { type: typeA }).length === 0, "no change, nothing listed", null);
+
+const words = (n, w = "word") => Array.from({ length: n }, () => w).join(" ") + ".";
+const copyA = { navs: [{ where: "header", labels: ["Work", "About"] }], ctas: { primary: ["Get started"] },
+  sections: [{ kind: "hero", heading: "Hello" }, { kind: "list", heading: "Our work" }],
+  blocks: [{ role: "h1", text: "Design for  people" }, { role: "p", text: words(200) }] };
+const copyB = { navs: [{ where: "header", labels: ["Work", "Writing"] }], ctas: { primary: ["Get started"] },
+  sections: [{ kind: "hero", heading: "Hello" }, { kind: "list", heading: "Selected work" }],
+  blocks: [{ role: "h1", text: "Design for everyone" }, { role: "p", text: words(120) }] };
+const cc = copyChanges(copyA, copyB);
+check(cc.includes('headline: was "Design for people", now "Design for everyone"'), "copy: headline change, spaces tidied", cc);
+check(cc.some((x) => x.startsWith("words: was 203, now 123")), "copy: a big change in word count", cc);
+check(cc.includes('navigation adds "Writing"; drops "About"') && cc.includes('sections adds "Selected work"; drops "Our work"'), "copy: nav and sections added and dropped", cc);
+check(!cc.some((x) => x.startsWith("first-screen")), "copy: unchanged calls to action left out", cc);
+check(copyChanges(copyA, { ...copyA, blocks: [copyA.blocks[0], { role: "p", text: words(210) }] }).length === 0, "copy: a small change in length is left out", null);
+check(sameCopy(copyA, { ...copyA, blocks: [{ role: "h1", text: "Design for people" }, copyA.blocks[1]] }) && !sameCopy(copyA, copyB), "same copy ignores spacing only", null);
+
+const full = { at_1440: { treatment_count: 12, copy: { blocks: [{ role: "p", text: words(300) }] } } };
+check(thinMeasure(full, { at_1440: { treatment_count: 0 } }) === "no text was measured", "thin: nothing measured", null);
+check(/only 2 text treatments/.test(thinMeasure(full, { at_1440: { treatment_count: 2, copy: full.at_1440.copy } }) ?? ""), "thin: far fewer treatments", null);
+check(/only 21 words/.test(thinMeasure(full, { at_1440: { treatment_count: 11, copy: { blocks: [{ role: "p", text: words(20) }] } } }) ?? ""), "thin: far fewer words (a consent wall)", null);
+check(thinMeasure(full, { at_1440: { treatment_count: 11, copy: { blocks: [{ role: "p", text: words(280) }] } } }) === null, "thin: a whole page passes", null);
+check(thinMeasure(null, { at_1440: { treatment_count: 4 } }) === null, "thin: a first measurement passes", null);
+
+

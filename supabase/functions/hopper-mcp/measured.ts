@@ -172,13 +172,26 @@ export function siteMap(pages: any[]) {
   };
 }
 
+type Measured = { type?: any; motion?: any; tokens?: any };
+
 // HOP-58: the differences worth naming between a benchmark page and another page, from their measurements.
-export function differences(bench: { type?: any; motion?: any; tokens?: any }, mine: { type?: any; motion?: any; tokens?: any }) {
-  const out: string[] = [];
+export function differences(bench: Measured, mine: Measured) {
+  return pairs(bench, mine).map(([what, b, m]) =>
+    JSON.stringify(b) !== JSON.stringify(m) ? `${what}: benchmark ${b}, yours ${m}` : `${what}: the same (${b})`);
+}
+
+// HOP-78: what changed on one page between two measurements of it (last month's and this month's), naming only the
+// changes, as "was …, now …".
+export function changesSince(before: Measured, after: Measured) {
+  return pairs(before, after).filter(([, b, m]) => JSON.stringify(b) !== JSON.stringify(m)).map(([what, b, m]) => `${what}: was ${b}, now ${m}`);
+}
+
+// The measured facts both comparisons read, as [what, first page's value, second page's value]; a fact one side lacks is left out.
+function pairs(bench: Measured, mine: Measured) {
+  const out: [string, unknown, unknown][] = [];
   const say = (what: string, b: unknown, m: unknown) => {
     if (b == null || m == null || b === "" || m === "") return;
-    if (JSON.stringify(b) !== JSON.stringify(m)) out.push(`${what}: benchmark ${b}, yours ${m}`);
-    else out.push(`${what}: the same (${b})`);
+    out.push([what, b, m]);
   };
   for (const w of ["at_1440", "at_390"] as const) {
     const b = bench.type?.[w], m = mine.type?.[w];
@@ -276,4 +289,56 @@ export function voiceInput(c: any) {
     counts: t.voice, nav: t.outline.nav, sections: t.outline.sections, ctas_first_screen: t.outline.ctas_first_screen,
     lang: t.outline.lang, text: sample.join("\n"), words_sent: sample.join(" ").split(/\s+/).filter(Boolean).length,
   };
+}
+
+// HOP-78: what changed in a page's words between two readings of its copy: the main headline, the amount of text,
+// the navigation, the first screen's calls to action, the section headings and the reading grade. Small wording
+// shifts in running text are left out; they show only through the word count.
+export function copyChanges(before: any, after: any) {
+  if (!before?.blocks || !after?.blocks) return [] as string[];
+  const out: string[] = [];
+  const clip = (t: string) => { const x = String(t).replace(/\s+/g, " ").trim(); return x.length > 90 ? `${x.slice(0, 89)}…` : x; };
+  const h1 = (c: any) => (c.blocks as any[]).find((b) => b.role === "h1")?.text ?? null;
+  const hb = h1(before), ha = h1(after);
+  if (hb && ha && clip(hb) !== clip(ha)) out.push(`headline: was "${clip(hb)}", now "${clip(ha)}"`);
+  else if (!hb && ha) out.push(`headline added: "${clip(ha)}"`);
+  else if (hb && !ha) out.push(`headline gone: was "${clip(hb)}"`);
+  const vb = pageText(before, false).voice, va = pageText(after, false).voice;
+  if (Math.abs(va.words - vb.words) >= Math.max(30, vb.words * 0.1)) out.push(`words: was ${vb.words}, now ${va.words}`);
+  if (vb.reading_grade != null && va.reading_grade != null && Math.abs(va.reading_grade - vb.reading_grade) >= 1.5)
+    out.push(`reading grade: was ${vb.reading_grade}, now ${va.reading_grade}`);
+  const listChange = (what: string, b: string[], a: string[]) => {
+    const fold = (x: string) => clip(x).toLowerCase();
+    const B = new Set(b.map(fold)), A = new Set(a.map(fold));
+    const added = [...new Set(a.map(clip))].filter((x) => !B.has(x.toLowerCase()));
+    const gone = [...new Set(b.map(clip))].filter((x) => !A.has(x.toLowerCase()));
+    const part = (n: string, xs: string[]) => xs.length ? `${n} ${xs.slice(0, 6).map((x) => `"${x}"`).join(", ")}${xs.length > 6 ? ` and ${xs.length - 6} more` : ""}` : "";
+    const said = [part("adds", added), part("drops", gone)].filter(Boolean).join("; ");
+    if (said) out.push(`${what} ${said}`);
+  };
+  const navs = (c: any) => (c.navs ?? []).flatMap((v: any) => v.labels ?? []).map(String);
+  listChange("navigation", navs(before), navs(after));
+  const ctas = (c: any) => [...(c.ctas?.primary ?? []), ...(c.ctas?.secondary ?? [])].map(String);
+  listChange("first-screen calls to action", ctas(before), ctas(after));
+  const heads = (c: any) => (c.sections ?? []).map((x: any) => x.heading).filter(Boolean).map(String);
+  listChange("sections", heads(before), heads(after));
+  return out;
+}
+
+// HOP-78: the same words in the same order, so a voice read made from the old copy still holds for the new one.
+export function sameCopy(before: any, after: any) {
+  const words = (c: any) => (c?.blocks ?? []).map((b: any) => `${b.role}:${String(b.text).replace(/\s+/g, " ").trim()}`).join("\n");
+  return !!before?.blocks && !!after?.blocks && words(before) === words(after);
+}
+
+// HOP-78: a re-measure that came back much thinner than the page's last one (a consent wall, a bot check, a page
+// that failed to load) is not trusted to replace it. Returns why, or null when the new measurement looks whole.
+export function thinMeasure(before: any, after: any) {
+  const b = before?.at_1440, a = after?.at_1440;
+  if (!a?.treatment_count) return "no text was measured";
+  if (!b) return null;
+  if (b.treatment_count >= 6 && a.treatment_count < b.treatment_count * 0.3) return `only ${a.treatment_count} text treatments, was ${b.treatment_count}`;
+  const wb = b.copy?.blocks ? pageText(b.copy, false).voice.words : 0, wa = a.copy?.blocks ? pageText(a.copy, false).voice.words : 0;
+  if (wb >= 100 && wa < wb * 0.3) return `only ${wa} words, was ${wb}`;
+  return null;
 }
