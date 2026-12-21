@@ -560,6 +560,15 @@ function pageCopy() {
     return s.visibility !== "hidden" && s.display !== "none" && parseFloat(s.opacity) > 0.05;
   };
   const clean = (x) => (x || "").replace(/\s+/g, " ").trim();
+  const host = location.hostname.replace(/^www\./, "");
+  // A link's path on this site ("/work/dialpad"), or null for other sites and in-page anchors.
+  const sitePath = (href) => {
+    try {
+      const u = new URL(href, location.href);
+      if (!/^https?:$/.test(u.protocol) || u.hostname.replace(/^www\./, "") !== host) return null;
+      return u.pathname.replace(/\/index\.html?$/, "/").replace(/(.)\/$/, "$1") || "/";
+    } catch (_) { return null; }
+  };
   const words = (el) => [el.innerText, el.getAttribute("aria-label"), el.value, el.title, el.querySelector?.("img[alt]")?.alt]
     .map(clean).find((x) => /[\p{L}\p{N}]/u.test(x))?.slice(0, 80) ?? "";
   const top = (el) => Math.round(el.getBoundingClientRect().top + scrollY);
@@ -606,7 +615,10 @@ function pageCopy() {
   const navs = [...document.querySelectorAll("nav, [role='navigation']")].filter(shown)
     .filter((n) => !n.parentElement?.closest("nav, [role='navigation']")).slice(0, 3)
     .map((n) => ({ where: n.closest("header, [role='banner']") ? "header" : n.closest("footer, [role='contentinfo']") ? "footer" : "page",
-      labels: [...n.querySelectorAll("a[href], button")].filter(shown).map(words).filter(Boolean).slice(0, 30) }))
+      labels: [...n.querySelectorAll("a[href], button")].filter(shown).map(words).filter(Boolean).slice(0, 30),
+      // HOP-109: where each of the nav's links goes on this site, for the partial sitemap.
+      links: [...n.querySelectorAll("a[href]")].filter(shown).map((a) => ({ label: words(a), path: sitePath(a.href) }))
+        .filter((l) => l.label && l.path).slice(0, 30) }))
     .filter((n) => n.labels.length);
 
   // Sections: header, then the main wrapper's own blocks (or the body's), then the footer, each with a block type.
@@ -668,7 +680,6 @@ function pageCopy() {
     }
   }
 
-  const host = location.hostname.replace(/^www\./, "");
   let outbound = 0, internal = 0;
   for (const a of document.querySelectorAll("a[href]")) {
     try {
@@ -677,8 +688,197 @@ function pageCopy() {
       if (u.hostname.replace(/^www\./, "") === host) internal++; else outbound++;
     } catch (_) { /* not a link */ }
   }
-  return { v: 1, blocks, navs, sections, ctas: { primary: [...new Set(ctas.primary)].slice(0, 8), secondary: [...new Set(ctas.secondary)].slice(0, 8) },
+  // HOP-109: the site's own pages this page links to, each once with its first label.
+  const paths = new Map();
+  for (const a of document.querySelectorAll("a[href]")) {
+    if (paths.size >= 80) break;
+    const p = sitePath(a.href);
+    if (p && !paths.has(p)) paths.set(p, words(a) || null);
+  }
+  return { v: 2, blocks, navs, sections, site_links: [...paths].map(([path, label]) => ({ path, label: label ?? undefined })), ctas: { primary: [...new Set(ctas.primary)].slice(0, 8), secondary: [...new Set(ctas.secondary)].slice(0, 8) },
     footer_groups: groups, links: { internal, outbound }, title: document.title, lang: document.documentElement.lang || null };
+}
+
+// HOP-76: the page's design system as rendered at 1440, read from computed styles: the spacing it uses (margins,
+// paddings, gaps) with a likely base step, corner radii, shadows, colours by role, and an inventory of components
+// (buttons, inputs, cards, chips) with their radius, padding and type, and what changes on hover or focus where a
+// same-site stylesheet says. Counts and values only, no model.
+function pageTokens() {
+  const shown = (el) => {
+    const r = el.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) return false;
+    const s = getComputedStyle(el);
+    return s.visibility !== "hidden" && s.display !== "none" && parseFloat(s.opacity) > 0.05;
+  };
+  const tally = (m, k, n = 1) => { if (k != null && k !== "") m.set(k, (m.get(k) ?? 0) + n); };
+  const top = (m, k) => [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, k);
+  const px = (v) => Math.round(parseFloat(v) || 0);
+  const rgba = (c) => (c.match(/rgba?\(([^)]+)\)/)?.[1].split(/[ ,/]+/).filter(Boolean).map(Number)) ?? null;
+  const hex = (c) => {
+    const v = rgba(c);
+    if (!v || (v.length > 3 && v[3] < 0.1)) return null;
+    return "#" + v.slice(0, 3).map((x) => Math.round(x).toString(16).padStart(2, "0")).join("");
+  };
+  const radiusOf = (s) => {
+    const r = [s.borderTopLeftRadius, s.borderTopRightRadius, s.borderBottomRightRadius, s.borderBottomLeftRadius].map(px);
+    return r.every((x) => x === r[0]) ? r[0] : r.join(" ");
+  };
+  const pad = (s) => {
+    const p = [s.paddingTop, s.paddingRight, s.paddingBottom, s.paddingLeft].map(px);
+    return p[0] === p[2] && p[1] === p[3] ? (p[0] === p[1] ? `${p[0]}` : `${p[0]} ${p[1]}`) : p.join(" ");
+  };
+  const border = (s) => parseFloat(s.borderTopWidth) >= 1 && s.borderTopStyle !== "none" ? `${px(s.borderTopWidth)}px ${hex(s.borderTopColor) ?? "transparent"}` : null;
+  const shadow = (s) => s.boxShadow && s.boxShadow !== "none" ? s.boxShadow.slice(0, 120) : null;
+
+  const els = [...document.body.querySelectorAll("*")].filter((el) => !["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "svg", "path", "BR"].includes(el.tagName)).slice(0, 6000).filter(shown);
+  const spacing = new Map(), radii = new Map(), shadows = new Map(), text = new Map(), surfaces = new Map(), borders = new Map();
+  for (const el of els) {
+    const s = getComputedStyle(el);
+    for (const v of [s.marginTop, s.marginBottom, s.paddingTop, s.paddingRight, s.paddingBottom, s.paddingLeft, s.rowGap, s.columnGap]) {
+      const n = px(v);
+      if (n > 0 && n <= 200) tally(spacing, n);
+    }
+    const r = radiusOf(s);
+    if (r && r !== "0 0 0 0") tally(radii, String(r));
+    tally(shadows, shadow(s));
+    const b = border(s);
+    if (b) tally(borders, hex(s.borderTopColor));
+    const box = el.getBoundingClientRect();
+    const bg = hex(s.backgroundColor);
+    if (bg) tally(surfaces, bg, Math.round((box.width * box.height) / 1000));
+    const own = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent.trim()).join("").length;
+    if (own) tally(text, hex(s.color), own);
+  }
+
+  // A base step: the largest of 8, 6, 4 that divides most of the spacing used (by uses).
+  const used = [...spacing.entries()];
+  const total = used.reduce((a, [, n]) => a + n, 0) || 1;
+  const fits = (b) => used.filter(([v]) => v % b === 0).reduce((a, [, n]) => a + n, 0) / total;
+  const base = [8, 6, 4].find((b) => fits(b) >= 0.7) ?? null;
+
+  const pageBg = hex(getComputedStyle(document.body).backgroundColor) ?? hex(getComputedStyle(document.documentElement).backgroundColor) ?? "#ffffff";
+  const firstColour = (sel) => {
+    const m = new Map();
+    for (const el of document.querySelectorAll(sel)) if (shown(el)) tally(m, hex(getComputedStyle(el).color), 1);
+    return top(m, 1)[0]?.[0] ?? null;
+  };
+
+  // Hover and focus changes from same-site stylesheets (cross-site sheets can't be read, and say so by their absence).
+  const stateRules = [];
+  for (const sheet of document.styleSheets) {
+    let rules;
+    try { rules = sheet.cssRules; } catch (_) { continue; }
+    const walk = (list) => {
+      for (const r of list) {
+        if (stateRules.length > 400) return;
+        if (r.cssRules && !r.selectorText) walk(r.cssRules);
+        else if (r.selectorText && /:(hover|focus-visible|focus)\b/.test(r.selectorText)) stateRules.push(r);
+      }
+    };
+    walk(rules);
+  }
+  const statesFor = (el) => {
+    const out = {};
+    for (const r of stateRules) {
+      for (const sel of r.selectorText.split(",")) {
+        const state = sel.match(/:(hover|focus-visible|focus)\b/)?.[1];
+        const base = sel.replace(/:(hover|focus-visible|focus)\b/g, "").trim();
+        if (!state || !base) continue;
+        let hit = false;
+        try { hit = el.matches(base); } catch (_) { /* selector the browser can't match */ }
+        if (!hit) continue;
+        // Longhands back to their family: background-color, background-image ... read as "background".
+        const props = [...new Set([...r.style].filter((p) => !p.startsWith("--"))
+          .map((p) => /^(background|border|outline|padding|margin|font|transition|text-decoration)/.exec(p)?.[1] ?? p))].slice(0, 6);
+        if (props.length) out[state] = [...new Set([...(out[state] ?? []), ...props])].slice(0, 8);
+      }
+    }
+    return Object.keys(out).length ? out : undefined;
+  };
+
+  // Components: each distinct look once, with how many on the page share it.
+  const looks = (list, describe, k) => {
+    const m = new Map();
+    for (const el of list) {
+      const d = describe(el);
+      if (!d) continue;
+      const key = JSON.stringify({ ...d, text: undefined });
+      const had = m.get(key);
+      if (had) had.count++; else m.set(key, { ...d, count: 1, states: statesFor(el) });
+    }
+    return [...m.values()].sort((a, b) => b.count - a.count).slice(0, k);
+  };
+  const words = (el) => (el.innerText || el.getAttribute("aria-label") || el.value || "").replace(/\s+/g, " ").trim().slice(0, 40);
+  const typeOf = (s) => `${px(s.fontSize)}px ${s.fontWeight}`;
+  const isButtonLike = (el) => {
+    const s = getComputedStyle(el);
+    return el.matches("button, [role='button'], input[type='submit'], input[type='button']")
+      || (el.matches("a[href]") && (hex(s.backgroundColor) || border(s)) && parseFloat(s.paddingTop) >= 4);
+  };
+  const buttons = looks([...document.querySelectorAll("a[href], button, [role='button'], input[type='submit'], input[type='button']")]
+    .filter((el) => shown(el) && isButtonLike(el)), (el) => {
+    const s = getComputedStyle(el), b = el.getBoundingClientRect();
+    const fill = hex(s.backgroundColor);
+    return { kind: fill ? "filled" : border(s) ? "outlined" : "plain", fill: fill ?? undefined, text_colour: hex(s.color), border: border(s) ?? undefined,
+      radius: radiusOf(s), padding: pad(s), height: Math.round(b.height), type: typeOf(s), text: words(el) };
+  }, 6);
+  const inputs = looks([...document.querySelectorAll("input:not([type='hidden']):not([type='submit']):not([type='button']):not([type='checkbox']):not([type='radio']), textarea, select")]
+    .filter(shown), (el) => {
+    const s = getComputedStyle(el), b = el.getBoundingClientRect();
+    return { kind: el.tagName.toLowerCase(), fill: hex(s.backgroundColor) ?? undefined, border: border(s) ?? undefined, radius: radiusOf(s), padding: pad(s),
+      height: Math.round(b.height), type: typeOf(s) };
+  }, 4);
+  // Cards: three or more alike siblings that carry their own surface (fill, border or shadow).
+  const cardEls = [];
+  const seen = new Set();
+  for (const el of els) {
+    const p = el.parentElement;
+    if (!p || seen.has(p)) continue;
+    const kids = [...p.children].filter(shown);
+    const sig = (k) => k.tagName + "." + k.className;
+    const groups = new Map();
+    for (const k of kids) groups.set(sig(k), [...(groups.get(sig(k)) ?? []), k]);
+    for (const g of groups.values()) {
+      if (g.length < 3) continue;
+      const s = getComputedStyle(g[0]), b = g[0].getBoundingClientRect();
+      if (b.width < 120 || b.height < 80) continue;
+      if (hex(s.backgroundColor) || border(s) || shadow(s)) cardEls.push(...g);
+    }
+    seen.add(p);
+  }
+  const cards = looks(cardEls, (el) => {
+    const s = getComputedStyle(el), b = el.getBoundingClientRect();
+    return { fill: hex(s.backgroundColor) ?? undefined, border: border(s) ?? undefined, shadow: shadow(s) ?? undefined, radius: radiusOf(s), padding: pad(s),
+      width: Math.round(b.width) };
+  }, 4);
+  // Chips: small rounded labels (a pill or near it) that aren't the page's buttons.
+  const chips = looks(els.filter((el) => {
+    const b = el.getBoundingClientRect();
+    if (b.height < 16 || b.height > 40 || b.width > 260 || !words(el) || el.children.length > 2) return false;
+    const s = getComputedStyle(el);
+    return (hex(s.backgroundColor) || border(s)) && parseFloat(s.borderTopLeftRadius) >= b.height / 3 && !isButtonLike(el);
+  }), (el) => {
+    const s = getComputedStyle(el), b = el.getBoundingClientRect();
+    return { fill: hex(s.backgroundColor) ?? undefined, text_colour: hex(s.color), border: border(s) ?? undefined, radius: radiusOf(s), padding: pad(s),
+      height: Math.round(b.height), type: typeOf(s), text: words(el) };
+  }, 4);
+
+  const primary = buttons.find((b) => b.kind === "filled");
+  return {
+    v: 1,
+    spacing: { base_px: base, scale_px: top(spacing, 14).map(([v]) => Number(v)).sort((a, b) => a - b), uses: Object.fromEntries(top(spacing, 14)) },
+    radii: top(radii, 8).map(([v, n]) => ({ px: v, uses: n })),
+    shadows: top(shadows, 6).map(([v, n]) => ({ shadow: v, uses: n })),
+    colours: {
+      page: pageBg, text: top(text, 1)[0]?.[0] ?? null, headings: firstColour("h1, h2, h3"),
+      links: firstColour("main a[href]:not([class*='btn']), article a[href], p a[href]"), primary: primary?.fill ?? null,
+      border: top(borders, 1)[0]?.[0] ?? null,
+      surfaces: top(surfaces, 6).map(([c]) => c).filter((c) => c !== pageBg).slice(0, 4),
+      text_colours: top(text, 5).map(([c, n]) => ({ colour: c, chars: n })),
+    },
+    components: { buttons, inputs, cards, chips },
+    states_read: stateRules.length > 0,
+  };
 }
 
 async function readType(browser, url, viewport, ua) {
@@ -704,6 +904,8 @@ async function readType(browser, url, viewport, ua) {
     type.facts = await page.evaluate(pageFacts).catch((e) => ({ error: String(e?.message ?? e).slice(0, 120) }));
     // HOP-68: the page's words with their roles, and its outline, once (at desktop width).
     if (viewport.width >= 1000) type.copy = await page.evaluate(pageCopy).catch((e) => ({ error: String(e?.message ?? e).slice(0, 120) }));
+    // HOP-76: the design system in use, once (at desktop width).
+    if (viewport.width >= 1000) type.tokens = await page.evaluate(pageTokens).catch((e) => ({ error: String(e?.message ?? e).slice(0, 120) }));
     type.overlays = overlays;
     return type;
   } finally {

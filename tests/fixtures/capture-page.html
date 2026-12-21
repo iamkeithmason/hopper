@@ -4,11 +4,11 @@ section{padding:40px} .hero{height:700px;background:#eef} .a{height:500px;backgr
 footer{height:300px;background:#222;color:#ccc}
 #cc{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:10}#cc .box{position:fixed;bottom:20px;left:20px;right:20px;background:#fff;padding:20px}
 .low{color:#aaa} .btn{background:#06c;color:#fff;padding:12px 20px;text-decoration:none;display:inline-block}
-.tiny{font-size:11px}</style></head><body style="overflow:hidden">
-<header><a href="/" >Home</a> <a href="/x" class="btn">Sign up</a></header>
+.tiny{font-size:11px} .btn{border-radius:8px} .btn:hover{background:#048} .cards{display:flex;gap:24px} .card{width:200px;height:120px;background:#fff;border-radius:12px;padding:16px;box-shadow:0 2px 8px rgba(0,0,0,.2)} .chip{display:inline-block;background:#ddd;border-radius:999px;padding:4px 12px;font-size:12px}</style></head><body style="overflow:hidden">
+<header><nav><a href="/" >Home</a> <a href="/about/">About</a> <a href="/work/alpha">Alpha</a></nav> <a href="/x" class="btn">Sign up</a></header>
 <section class="hero"><h1>Big hero</h1><p class="low">Low contrast grey text here</p><a class="btn" href="/go">Get started</a> <button>Learn more</button> <a href="/t" class="tiny">tiny link</a></section>
 <section class="a"><h2>Section A</h2><h4>Skipped level</h4><p>Body text</p></section>
-<section class="b"><h2>Section B</h2></section>
+<section class="b"><h2>Section B</h2><div class="cards"><div class="card">One</div><div class="card">Two</div><div class="card">Three</div></div><span class="chip">Tag</span></section>
 <section class="c"><h2>Very tall C</h2></section>
 <section class="d"><h3>D</h3></section>
 <footer>Footer</footer>
