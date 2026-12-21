@@ -1,5 +1,6 @@
 """Article text check (HOP-113): a note whose link kept a whole article shows its opening with "Read the whole text",
 which opens every paragraph in place, and "Show less" folds it again; a short page text shows whole with no button.
+HOP-49: an article's own pictures load only when the whole text is opened, each after its paragraph.
 Runs the real app against a fake API in headless Chrome, like video_summary_check.py.
 Run:  python3 tests/article_text_check.py      (needs: pip install playwright, and Chrome or Chromium)
 """
@@ -15,7 +16,11 @@ def note(i, text):
             "format": "bookmark", "created_at": "2026-12-19T10:00:00Z", "tags": [], "images": [],
             "links": [{"url": "https://example.com/essay", "page_title": "An essay on type", "page_text": text}]}
 LONG, SHORT = note(1, ARTICLE), note(2, "A short description of the essay.")
-NOTES = {n["id"]: n for n in (LONG, SHORT)}
+PICS = note(3, ARTICLE)
+PICS["inline_images"] = [{"id": "a", "url": "/pic/top.svg", "width": 600, "height": 300, "alt": "Top", "after": -1},
+                         {"id": "b", "url": "/pic/two.svg", "width": 600, "height": 400, "alt": "Two", "after": 1},
+                         {"id": "c", "url": "/pic/end.svg", "width": 600, "height": 200, "alt": None, "after": 99}]
+NOTES = {n["id"]: n for n in (LONG, SHORT, PICS)}
 
 STUB = """
 const createClient = () => ({ auth: {
@@ -51,6 +56,12 @@ def main():
 
     class Quiet(http.server.SimpleHTTPRequestHandler):
         def log_message(self, *a): pass
+        def do_GET(self):
+            if not self.path.startswith("/pic/"):
+                return super().do_GET()
+            body = b"<svg xmlns='http://www.w3.org/2000/svg' width='600' height='300'><rect width='100%' height='100%' fill='#567'/></svg>"
+            self.send_response(200); self.send_header("Content-Type", "image/svg+xml"); self.send_header("Content-Length", str(len(body))); self.end_headers()
+            self.wfile.write(body)
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=tmp))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{srv.server_address[1]}/index.html"
@@ -89,6 +100,25 @@ def main():
             pg.goto(url); pg.wait_for_timeout(900)
             check(pg.locator(".from-page .p-desc").inner_text() == "A short description of the essay.", f"{w}: a short text shows whole")
             check(pg.locator(".from-page .p-act", has_text="Read the whole text").count() == 0, f"{w}: no button on a short text")
+            pg.close()
+
+            # HOP-49: pictures in the article, fetched only once the whole text is opened.
+            pg = b.new_page(viewport={"width": w, "height": h}, device_scale_factor=2 if os.environ.get("SHOTS") else 1)
+            asked = []; pg.on("request", lambda r: asked.append(r.url) if "/pic/" in r.url else None)
+            pg.add_init_script(f"history.replaceState(null, '', '/n/{PICS['id']}')")
+            pg.goto(url); pg.wait_for_timeout(900)
+            more = pg.locator(".from-page .p-act", has_text="Read the whole text")
+            check(more.count() == 1 and "3 pictures" in more.inner_text(), f"{w}: the button counts the pictures ({more.inner_text() if more.count() else ''})")
+            check(not asked and pg.locator(".from-page .p-fig").count() == 0, f"{w}: no picture loads before the text is opened ({len(asked)})")
+            more.click(); pg.wait_for_timeout(400)
+            order = pg.evaluate("""[...document.querySelectorAll('.from-page .p-desc, .from-page .p-fig img')].map((e) => e.tagName === 'IMG' ? 'img:' + e.getAttribute('src').split('/').pop() : 'p')""")
+            want = ["img:top.svg", "p", "p", "img:two.svg", "p", "p", "p", "img:end.svg"]
+            check(order == want, f"{w}: pictures sit after their paragraphs ({order})")
+            check(len(set(asked)) == 3, f"{w}: the three pictures load once opened ({len(set(asked))})")
+            check(pg.evaluate(wide) <= 0, f"{w}: the page doesn't widen with pictures")
+            if os.environ.get("SHOTS"):
+                pg.locator(".from-page .p-fig").nth(1).scroll_into_view_if_needed(); pg.wait_for_timeout(300)
+                pg.screenshot(path=os.path.join(os.environ["SHOTS"], f"inline-{w}.png"))
             pg.close()
         b.close()
 

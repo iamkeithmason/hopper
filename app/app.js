@@ -2617,19 +2617,27 @@ function videoSummary(l) {
 // HOP-113 (19 Dec 2026): a shared article keeps its whole text. The note shows its opening, as before, with a button
 // that opens the rest in place, one paragraph each, and a button to fold it again.
 const PAGE_TEXT_SHOWN = 600;
-function pageTextBlock(desc) {
+// HOP-49: an article's own pictures (n.inline_images, each after a paragraph) appear only in the whole text, so a
+// picture loads, and costs egress, only when Keith opens it (21 Dec 2026, his pick).
+function pageTextBlock(desc, pics = []) {
   if (!desc) return null;
   const full = String(desc).trim();
-  if (full.length <= PAGE_TEXT_SHOWN) return el("p", { class: "p-desc" }, full);
+  if (full.length <= PAGE_TEXT_SHOWN && !pics.length) return el("p", { class: "p-desc" }, full);
   const cut = full.slice(0, PAGE_TEXT_SHOWN);
-  const opening = `${cut.slice(0, Math.max(cut.lastIndexOf(" "), 40)).replace(/[\s.,;:–-]+$/, "")}…`;
+  const opening = full.length <= PAGE_TEXT_SHOWN ? full : `${cut.slice(0, Math.max(cut.lastIndexOf(" "), 40)).replace(/[\s.,;:–-]+$/, "")}…`;
   const words = full.split(/\s+/).length.toLocaleString("en-GB");
   const box = el("div", {});
-  const more = el("button", { type: "button", class: "p-act" }, `Read the whole text, ${words} words`);
+  const more = el("button", { type: "button", class: "p-act" },
+    `Read the whole text, ${words} words${pics.length ? `, ${pics.length} ${pics.length === 1 ? "picture" : "pictures"}` : ""}`);
   const less = el("button", { type: "button", class: "p-act" }, "Show less");
   const fold = () => box.replaceChildren(...[el("p", { class: "p-desc" }, opening), more].filter(Boolean));
-  more.addEventListener("click", () => box.replaceChildren(
-    ...[...full.split(/\n\s*\n/).map((t) => el("p", { class: "p-desc" }, t)), less].filter(Boolean)));
+  const fig = (p) => p.url ? el("figure", { class: "p-fig" },
+    el("img", { src: p.url, alt: p.alt || "", loading: "lazy", ...(p.width && p.height ? { width: p.width, height: p.height } : {}) })) : null;
+  more.addEventListener("click", () => {
+    const paras = full.split(/\n\s*\n/);
+    const at = (i) => pics.filter((p) => Math.min(p.after ?? -1, paras.length - 1) === i).map(fig);
+    box.replaceChildren(...[...at(-1), ...paras.flatMap((t, i) => [el("p", { class: "p-desc" }, t), ...at(i)]), less].filter(Boolean));
+  });
   less.addEventListener("click", fold);
   fold();
   return box;
@@ -2696,7 +2704,7 @@ function fromPage(n, onStage = false) {
     media,
     el("a", { class: "p-link", href: l.url, title: l.url, target: "_blank", rel: "noopener noreferrer" }, l.page_title || shortUrl(l.url), " ↗"),
     el("span", { class: "p-host" }, host, priceText(l.price) ? ` · ${priceText(l.price)}${l.price.read_at ? ` on ${fmtDate(l.price.read_at)}` : ""}` : null),
-    pageTextBlock(desc),
+    pageTextBlock(desc, l.page_text ? n.inline_images || [] : []),
     unreadPage(n, l, desc),
     summaryOnce(l),
     ...n.links.slice(1).flatMap((x) => [el("a", { class: "p-link", href: x.url, title: x.url, target: "_blank", rel: "noopener noreferrer" }, x.page_title || shortUrl(x.url), " ↗"),
