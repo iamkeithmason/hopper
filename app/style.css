@@ -652,6 +652,14 @@ body.file-over main { outline: 2px dashed var(--mid); outline-offset: -6px; } /*
   main { display: flex; flex-direction: column-reverse; justify-content: flex-start; min-height: 100dvh; }
   .feed { align-items: flex-end; }
   .feed > .col { display: flex; flex-direction: column-reverse; }
+  /* HOP-114: a note with no picture spans both columns, like a line in Keep, with larger text (app.js place()). A blank
+     holds its place in the second column. */
+  .feed > .col > .card.wide { width: calc(200% + var(--gutter)); flex: none; z-index: 1; }
+  .feed > .col > .wide-hold { flex: none; margin-bottom: var(--gutter); }
+  .feed > .col > .wide-level { flex: none; }
+  .feed .card.wide .c-title { font-size: var(--fs-reading); line-height: var(--lh-reading); }
+  .feed .card.wide .c-excerpt { font-size: var(--fs-body); line-height: var(--lh-body); -webkit-line-clamp: 8; }
+  .feed .card.wide .c-list ul { font-size: var(--fs-body); line-height: var(--lh-body); }
   #pinned-wrap > .section-label:last-child { display: none; }
   #status:empty { display: none; } /* an empty status line would otherwise hold the feed off the bar */
 }
