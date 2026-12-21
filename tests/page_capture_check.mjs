@@ -57,6 +57,21 @@ try {
   check(d.copy?.sections?.length >= 2 && d.copy.ctas?.primary?.length + d.copy.ctas?.secondary?.length >= 1, "outline: sections and first-screen calls to action", d.copy && { sections: d.copy.sections, ctas: d.copy.ctas });
   check(!d.copy?.blocks?.some((b) => /accept all|reject all/i.test(b.text)), "the declined banner's buttons are not page text", d.copy?.blocks?.filter((b) => /accept|reject/i.test(b.text)));
   check(!p?.copy, "no page text read again at 390", p?.copy && "present");
+  // HOP-109: the nav's links with their paths, and the site's own pages the page links to.
+  const nav = d.copy?.navs?.find((n) => n.where === "header");
+  check(nav?.links?.some((l) => l.label === "About" && l.path === "/about") && nav.links.some((l) => l.path === "/work/alpha"), "nav links keep their paths", nav);
+  check(d.copy?.site_links?.some((l) => l.path === "/go") && !d.copy.site_links.some((l) => /^http/.test(l.path)), "site links listed by path", d.copy?.site_links);
+  // HOP-76: the design system in use, at 1440 only.
+  const t = d.tokens;
+  check(t?.spacing?.scale_px?.includes(24) && t.spacing.base_px === 4, "spacing scale and base step", t?.spacing);
+  check(t?.radii?.some((r) => r.px === "12") && t.radii.some((r) => r.px === "8"), "corner radii", t?.radii);
+  check(t?.shadows?.some((x) => /8px/.test(x.shadow)), "shadows", t?.shadows);
+  check(t?.colours?.primary === "#0066cc" && t.colours.page, "colour roles: page and primary", t?.colours);
+  const btn = t?.components?.buttons?.find((b) => b.fill === "#0066cc");
+  check(btn?.radius === 8 && btn.states?.hover?.includes("background"), "a button look with its radius and hover change", t?.components?.buttons);
+  check(t?.components?.cards?.[0]?.radius === 12 && t.components.cards[0].count === 3, "cards found as alike siblings", t?.components?.cards);
+  check(t?.components?.chips?.some((c) => c.text === "Tag"), "a chip", t?.components?.chips);
+  check(!p?.tokens, "no tokens read again at 390", p?.tokens && "present");
 } finally {
   await browser.close();
   srv.close();

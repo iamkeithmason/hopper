@@ -1,0 +1,213 @@
+// Pure helpers over what the capture browser measured (app/api/_measure.js), shared by get_reference and
+// compare_benchmark. No database, no network: tests/measured_check.mjs runs them under Node.
+
+// HOP-83: a page's measured type in brief, at each width: families, body, the size scale and its ratios to the body,
+// one treatment per role (the most used), and icon sizes. Treatments read "size/line-height weight tracking family".
+export function typeSummary(t: any) {
+  const at = (v: any) => {
+    if (!v?.treatment_count) return "nothing measured";
+    const roles = new Map<string, { uses: number; x: any }>();
+    for (const x of v.treatments ?? []) {
+      for (const r of x.roles ?? []) {
+        const had = roles.get(r.role);
+        if (!had || r.uses > had.uses) roles.set(r.role, { uses: r.uses, x });
+      }
+    }
+    const fmt = (x: any) => [`${x.size_px}/${x.line_height}`, x.weight, x.tracking_em ? `${x.tracking_em}em` : null, x.family]
+      .filter((y) => y != null && y !== "").join(" ");
+    const byUse = [...roles.entries()].sort((p, q) => q[1].uses - p[1].uses).slice(0, 10);
+    return {
+      families: (v.families ?? []).join(", "), body: v.body ? `${v.body.size_px}/${v.body.line_height} ${v.body.family}` : undefined,
+      scale_px: (v.sizes_px ?? []).join(" "), ratios_to_body: (v.scale_ratios ?? []).join(" "), treatments: v.treatment_count,
+      roles: Object.fromEntries(byUse.map(([r, y]) => [r, fmt(y.x)])),
+      icons: [...new Set((v.icons ?? []).map((i: any) => i.size))].slice(0, 6).join(", ") || undefined,
+      // #77: page facts, one short value each (type_scale v2 and later).
+      contrast: v.contrast_summary ? (v.contrast_summary.text_elements_below_aa
+        ? `${v.contrast_summary.text_elements_below_aa} text uses below WCAG AA; worst ${v.contrast_summary.worst?.map((w: any) => `${w.ratio}:1 "${w.sample}"`).join(", ")}`
+        : "all measured text meets WCAG AA") + (v.contrast_summary.over_image ? `; ${v.contrast_summary.over_image} over images, not measured` : "") : undefined,
+      headings: v.facts?.headings ? `${v.facts.headings.count} headings, ${v.facts.headings.h1} h1, first ${v.facts.headings.first ?? "none"}` +
+        (v.facts.headings.order_breaks?.length ? `; skips ${v.facts.headings.order_breaks.map((b: any) => `${b.from} to ${b.to}`).join(", ")}` : "; no skipped levels") : undefined,
+      ctas_first_screen: v.facts?.ctas_above_fold ? v.facts.ctas_above_fold.list.filter((c: any) => !c.in_header).map((c: any) => c.text).join(" | ") || "none outside the header" : undefined,
+      tap_targets: v.facts?.tap_targets ? `${v.facts.tap_targets.under_44} of ${v.facts.tap_targets.checked} under 44 px, ${v.facts.tap_targets.under_24} under 24 px` : undefined,
+      banner: v.overlays && v.overlays.action !== "none" ? (v.overlays.clicked ? `declined ("${v.overlays.clicked}")` : "hidden") : undefined,
+    };
+  };
+  return { at_1440: at(t?.at_1440), at_390: at(t?.at_390) };
+}
+
+// HOP-76: a page's design tokens in brief: the spacing scale and its base step, radii, shadows, colour roles, and
+// one line per component look. full gives everything measured.
+export function tokensSummary(t: any, full = false) {
+  if (!t || t.error) return t?.error ? { error: t.error } : null;
+  if (full) return t;
+  const look = (c: any) => [c.kind, c.fill && `fill ${c.fill}`, c.text_colour && `text ${c.text_colour}`, c.border && `border ${c.border}`,
+    c.shadow && "shadow", `radius ${c.radius}`, `padding ${c.padding}`, c.height && `${c.height}px tall`, c.type,
+    c.states ? `changes on ${Object.keys(c.states).join(" and ")}` : null, c.text && `"${c.text}"`, c.count > 1 ? `x${c.count}` : null]
+    .filter(Boolean).join(", ");
+  const comp = t.components ?? {};
+  return {
+    spacing: `${t.spacing?.base_px ? `base ${t.spacing.base_px} px; ` : "no single base step; "}${(t.spacing?.scale_px ?? []).join(" ")}`,
+    radii: (t.radii ?? []).slice(0, 5).map((r: any) => `${r.px} px (${r.uses})`).join(", ") || "none",
+    shadows: (t.shadows ?? []).slice(0, 3).map((s: any) => s.shadow),
+    colours: Object.fromEntries(Object.entries(t.colours ?? {}).filter(([k, v]) => k !== "text_colours" && v != null && !(Array.isArray(v) && !v.length))),
+    buttons: (comp.buttons ?? []).slice(0, 3).map(look), inputs: (comp.inputs ?? []).slice(0, 2).map(look),
+    cards: (comp.cards ?? []).slice(0, 2).map(look), chips: (comp.chips ?? []).slice(0, 2).map(look),
+    states_read: t.states_read ? undefined : "no hover or focus rules could be read (the stylesheets are on another site)",
+  };
+}
+
+// HOP-58: a page's measured motion in brief, without the 60 raw animations.
+export function motionBrief(m: any) {
+  if (!m) return null;
+  if (m.error) return { error: m.error };
+  const phase = (p: any) => !p?.count ? "none" : [`${p.count} animations`, p.duration_ms && `median ${p.duration_ms.median} ms (${p.duration_ms.min} to ${p.duration_ms.max})`,
+    p.delay_ms?.max ? `delays up to ${p.delay_ms.max} ms` : null, p.easings?.length && `easing ${p.easings.map((e: any) => e.easing).join(", ")}`,
+    p.travel_px && `travel ${p.travel_px.median_y || p.travel_px.median_x} px`, p.fades ? `${p.fades} fades` : null,
+    p.staggers?.length ? `staggers ${p.staggers.map((s: any) => `${s.items} items every ${s.step_ms} ms`).join(", ")}` : null,
+    p.looping ? `${p.looping} looping` : null].filter(Boolean).join("; ");
+  return {
+    moves: !!m.moves, trigger: m.trigger, libraries: m.libraries?.length ? m.libraries : undefined,
+    entrance: phase(m.entrance), scroll_reveals: phase(m.scroll_reveals),
+    reduced_motion: m.reduced_motion ? (m.reduced_motion.honoured == null ? "nothing to reduce" : m.reduced_motion.honoured ? "honoured" : `not honoured: ${m.reduced_motion.still_moving?.join(", ") || "still moving"}`) : undefined,
+  };
+}
+
+// A page path on its site: "/work/dialpad" (no trailing slash, "/" for the home page).
+export function pathOf(url: string) {
+  try { return new URL(url).pathname.replace(/\/index\.html?$/, "/").replace(/(.)\/$/, "$1") || "/"; } catch (_) { return null; }
+}
+const slug = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "");
+
+// HOP-109: a partial sitemap from a note's captured pages of one site. Paths come from each page's nav links and the
+// site's own links (page text v2, from 21 Dec 2026); for pages read earlier, nav labels are matched to the held pages'
+// addresses by their last part. Lists the pages Hopper holds, the nav, and the pages linked to but not held.
+// pages: [{ url, copy }] where copy is type_scale.at_1440.copy.
+export function siteMap(pages: any[]) {
+  const held = pages.map((p) => ({ url: p.url, path: pathOf(p.url), copy: p.copy })).filter((p) => p.path);
+  if (held.length < 2) return null;
+  let host = "";
+  try { host = new URL(held[0].url).hostname.replace(/^www\./, ""); } catch (_) { /* keep empty */ }
+  const nodes = new Map<string, { label?: string; held: boolean; nav: boolean; from: Set<string> }>();
+  const node = (path: string) => {
+    if (!nodes.has(path)) nodes.set(path, { held: false, nav: false, from: new Set() });
+    return nodes.get(path)!;
+  };
+  for (const h of held) node(h.path!).held = true;
+  let fromLinks = false;
+  const navOrder: string[] = [];
+  for (const h of held) {
+    const c = h.copy ?? {};
+    for (const nav of c.navs ?? []) {
+      if (nav.where === "footer") continue;
+      if (nav.links?.length) {
+        fromLinks = true;
+        for (const l of nav.links) {
+          const n = node(l.path);
+          n.nav = true;
+          n.label ??= l.label;
+          if (l.path !== h.path) n.from.add(h.path!);
+          if (!navOrder.includes(l.path)) navOrder.push(l.path);
+        }
+      } else {
+        // Before 21 Dec 2026 a nav kept labels only: match a label to a held page whose address ends in it.
+        for (const label of nav.labels ?? []) {
+          const match = held.find((x) => slug(String(x.path).split("/").pop() || "home") === slug(label)
+            || (x.path === "/" && /^(home|index)$/i.test(label)));
+          if (!match) continue;
+          const n = node(match.path!);
+          n.nav = true;
+          n.label ??= label;
+          if (!navOrder.includes(match.path!)) navOrder.push(match.path!);
+        }
+      }
+    }
+    for (const l of c.site_links ?? []) {
+      fromLinks = true;
+      if (l.path === h.path) continue;
+      const n = node(l.path);
+      n.label ??= l.label;
+      n.from.add(h.path!);
+    }
+  }
+  // Each held page's parents ("/work" above "/work/dialpad") stand in the tree even when nothing links to them.
+  for (const h of held) {
+    const parts = h.path!.split("/").filter(Boolean);
+    for (let i = 1; i < parts.length; i++) node("/" + parts.slice(0, i).join("/"));
+    node("/");
+  }
+  // Keep the tree readable: held pages, the nav and their parents first, then the most-linked other pages.
+  const keep = new Set<string>([...nodes].filter(([, n]) => n.held || n.nav).map(([p]) => p));
+  const rest = [...nodes].filter(([p]) => !keep.has(p) && !/\.(pdf|jpe?g|png|gif|zip|xml)$/i.test(p))
+    .sort((a, b) => b[1].from.size - a[1].from.size || a[0].localeCompare(b[0]));
+  for (const [p] of rest.slice(0, Math.max(0, 40 - keep.size))) keep.add(p);
+  for (const p of [...keep]) {
+    const parts = p.split("/").filter(Boolean);
+    for (let i = 0; i < parts.length; i++) keep.add(i ? "/" + parts.slice(0, i).join("/") : "/");
+  }
+  const sorted = [...keep].sort((a, b) => (a === "/" ? -1 : b === "/" ? 1 : a.localeCompare(b)));
+  const tree = sorted.map((p) => {
+    const n = nodes.get(p) ?? { held: false, nav: false, from: new Set<string>() };
+    const depth = p === "/" ? 0 : p.split("/").filter(Boolean).length;
+    const marks = [n.held ? "held" : null, n.nav ? "in nav" : null, !n.held && n.from.size ? `linked from ${n.from.size} held page${n.from.size > 1 ? "s" : ""}` : null]
+      .filter(Boolean).join(", ");
+    return `${"  ".repeat(depth)}${p}${n.label ? ` "${n.label}"` : ""}${marks ? ` (${marks})` : ""}`;
+  });
+  const notHeld = navOrder.filter((p) => !nodes.get(p)?.held);
+  return {
+    site: host, pages_held: held.length, built_from: fromLinks ? "links" : "nav labels and addresses",
+    nav: navOrder.map((p) => nodes.get(p)?.label ?? p).join(" | ") || undefined,
+    nav_pages_not_held: notHeld.length ? notHeld : undefined,
+    other_pages_linked: [...nodes].filter(([p, n]) => !n.held && !n.nav && n.from.size && p !== "/").length,
+    tree, more: rest.length > 40 ? `${rest.length - 40} more linked pages left out` : undefined,
+  };
+}
+
+// HOP-58: the differences worth naming between a benchmark page and another page, from their measurements.
+export function differences(bench: { type?: any; motion?: any; tokens?: any }, mine: { type?: any; motion?: any; tokens?: any }) {
+  const out: string[] = [];
+  const say = (what: string, b: unknown, m: unknown) => {
+    if (b == null || m == null || b === "" || m === "") return;
+    if (JSON.stringify(b) !== JSON.stringify(m)) out.push(`${what}: benchmark ${b}, yours ${m}`);
+    else out.push(`${what}: the same (${b})`);
+  };
+  for (const w of ["at_1440", "at_390"] as const) {
+    const b = bench.type?.[w], m = mine.type?.[w];
+    if (!b?.treatment_count || !m?.treatment_count) continue;
+    const label = w === "at_1440" ? "desktop" : "phone";
+    say(`${label} body size`, b.body?.size_px && `${b.body.size_px} px`, m.body?.size_px && `${m.body.size_px} px`);
+    say(`${label} body line height`, b.body?.line_height, m.body?.line_height);
+    const big = (v: any) => (v.sizes_px?.length ? Math.max(...v.sizes_px) : null);
+    say(`${label} largest text`, big(b) && `${big(b)} px`, big(m) && `${big(m)} px`);
+    const ratio = (v: any) => (big(v) && v.body?.size_px ? Math.round((big(v)! / v.body.size_px) * 10) / 10 : null);
+    say(`${label} largest to body`, ratio(b) && `${ratio(b)}x`, ratio(m) && `${ratio(m)}x`);
+    say(`${label} sizes in use`, b.sizes_px?.length, m.sizes_px?.length);
+    if (w === "at_1440") say("families", (b.families ?? []).join(", "), (m.families ?? []).join(", "));
+    if (w === "at_1440") say("text below WCAG AA", b.contrast_summary?.text_elements_below_aa, m.contrast_summary?.text_elements_below_aa);
+    if (w === "at_390") say("phone tap targets under 44 px", b.facts?.tap_targets?.under_44, m.facts?.tap_targets?.under_44);
+  }
+  const bm = bench.motion, mm = mine.motion;
+  if (bm && mm && !bm.error && !mm.error) {
+    say("motion trigger", bm.trigger, mm.trigger);
+    say("entrance animations", bm.entrance?.count ?? 0, mm.entrance?.count ?? 0);
+    say("entrance median duration", bm.entrance?.duration_ms?.median != null ? `${bm.entrance.duration_ms.median} ms` : null,
+      mm.entrance?.duration_ms?.median != null ? `${mm.entrance.duration_ms.median} ms` : null);
+    say("main entrance easing", bm.entrance?.easings?.[0]?.easing, mm.entrance?.easings?.[0]?.easing);
+    say("scroll reveals", bm.scroll_reveals?.count ?? 0, mm.scroll_reveals?.count ?? 0);
+    say("reduced motion honoured", bm.reduced_motion?.honoured, mm.reduced_motion?.honoured);
+  }
+  const bt = bench.tokens, mt = mine.tokens;
+  if (bt && mt && !bt.error && !mt.error) {
+    say("spacing base step", bt.spacing?.base_px != null ? `${bt.spacing.base_px} px` : "none", mt.spacing?.base_px != null ? `${mt.spacing.base_px} px` : "none");
+    say("most used radius", bt.radii?.[0]?.px != null ? `${bt.radii[0].px} px` : "none", mt.radii?.[0]?.px != null ? `${mt.radii[0].px} px` : "none");
+    say("shadows in use", bt.shadows?.length ?? 0, mt.shadows?.length ?? 0);
+    const btn = (t: any) => t.components?.buttons?.find((b: any) => b.kind === "filled");
+    const bb = btn(bt), mb = btn(mt);
+    if (bb && mb) {
+      say("main button radius", `${bb.radius} px`, `${mb.radius} px`);
+      say("main button height", `${bb.height} px`, `${mb.height} px`);
+      say("main button padding", bb.padding, mb.padding);
+    }
+    say("primary colour", bt.colours?.primary, mt.colours?.primary);
+  }
+  return out;
+}
