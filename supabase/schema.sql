@@ -99,6 +99,7 @@ create table hopper.notes (
   borrow_inferred boolean not null default false,
   book_read jsonb,                        -- book pages: { status, book, candidates, rejected, page } (hopper-book, Keith's answers)
   book_list jsonb,                        -- book lists: { v, status ('listed'|'not-list'), books: [{ as_written, title, author, year, confidence, note, openlibrary_key, cover_id, isbn, work_id }], model, read_at }
+  client_draft_key text,                  -- HOP-117: the app draft that made the note, so a re-sent draft is not saved twice
   constraint notes_pkey primary key (id),
   constraint notes_keep_file_key unique (keep_file),
   constraint notes_confidence_check check (confidence in ('high','medium','low')),
@@ -407,6 +408,7 @@ create index notes_format_idx on hopper.notes (format);
 create index notes_locked_idx on hopper.notes (is_locked);
 create index notes_medium_idx on hopper.notes (medium);
 create index notes_borrow_idx on hopper.notes using gin (borrow);
+create unique index notes_client_draft_key_idx on hopper.notes (client_draft_key) where client_draft_key is not null; -- HOP-117
 create index works_person_idx on hopper.works (person_id);
 
 -- Views

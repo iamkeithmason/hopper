@@ -17,7 +17,7 @@ const createClient = () => ({ auth: {
   getSession: async () => ({ data: { session: { access_token: "test" } } }),
   onAuthStateChange: (cb) => setTimeout(() => cb("SIGNED_IN"), 0),
   signInWithOtp: async () => ({}) } });
-window.CALLS = [];
+window.CALLS = []; window.SAVED = {};
 window.T = () => ({ openNote, closeDetail }); // module functions, for the check
 window.fetch = async (url, o) => {
   const b = JSON.parse(o.body); CALLS.push(b); let r = {};
@@ -28,7 +28,11 @@ window.fetch = async (url, o) => {
   else if (b.action === "capture") {
     if (window.FAIL_CAPTURE) return new Response(JSON.stringify({ error: "offline" }), { status: 500 });
     await new Promise((res) => setTimeout(res, 100));
-    r = { saved: { id: "n" + CALLS.length }, filed: [] };
+    // HOP-117: like hopper-api, a draft key already saved returns that note instead of a new one.
+    if (b.draft_key && SAVED[b.draft_key]) r = { saved: SAVED[b.draft_key], filed: [], repeat: true };
+    else { r = { saved: { id: "n" + CALLS.length }, filed: [] }; if (b.draft_key) SAVED[b.draft_key] = r.saved; }
+    // The save went through but the reply never reached the phone.
+    if (window.LOSE_REPLY) { window.LOSE_REPLY = false; throw new TypeError("Failed to fetch"); }
   }
   else if (b.action === "update") r = { note: { edited_at: "2026-12-20T16:00:00Z" } };
   else if (b.action === "note") r = { note: { id: b.id, title: "Shopping", body: "Eggs", format: "text", created_at: "2026-12-20T10:00:00Z", tags: [], images: [], links: [] }, related: [] };
@@ -110,6 +114,18 @@ def main():
             check(len(drafts(pg)) == 0, f"{w}: and nothing is left waiting")
             pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))"); pg.evaluate("dispatchEvent(new Event('online'))"); pg.wait_for_timeout(800)
             check(len(caps(pg)) == 2, f"{w}: nothing is saved twice")
+
+            # HOP-117: the save reaches Hopper but the reply is lost, so the note waits and is sent again: one note.
+            pg.evaluate("window.LOSE_REPLY = true")
+            before = len(caps(pg))
+            new_note(pg); pg.fill("#c-note", "Silmarillion word counts"); pg.click("#capture-save"); pg.wait_for_timeout(800)
+            check(len(drafts(pg)) == 1, f"{w}: a lost reply leaves the note waiting on the phone")
+            pg.evaluate("dispatchEvent(new Event('online'))"); pg.wait_for_timeout(1500)
+            sent = [c for c in caps(pg)[before:] if c.get("text") == "Silmarillion word counts"]
+            keys = {c.get("draft_key") for c in sent}
+            check(len(sent) == 2 and len(keys) == 1 and None not in keys, f"{w}: it is sent again with the same draft key ({len(sent)} sends, keys {keys})")
+            check(pg.evaluate("Object.keys(SAVED).filter((k) => k === %r).length" % next(iter(keys))) == 1 and len(drafts(pg)) == 0,
+                  f"{w}: Hopper keeps one note, and nothing is left waiting")
 
             # A server error (not lost signal) still brings the sheet back, as before.
             pg.evaluate("window.FAIL_CAPTURE = true")
