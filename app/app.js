@@ -1218,18 +1218,55 @@ function layout(box, cards = []) {
   box.replaceChildren(...Array.from({ length: n }, () => el("div", { class: "col" })));
   place(box, cards);
 }
+// HOP-114 (Keith, 19 Dec 2026): on a phone a note with no picture spans both columns, like a line in Keep, with larger
+// text; picture notes stay two-up. A wide card goes in where it falls in time, so a note just written sits by the bar.
+// It needs the two columns level: when they aren't (by more than WIDE_LEVEL px), up to WIDE_PULL of the next picture
+// notes in the batch move ahead of it into the shorter column, each only if it brings the columns closer to level,
+// and a blank makes up what is left. The wide card sits
+// in the first column at both columns' width, and a blank of its height holds its place in the second (kept in step
+// as it changes size).
+const WIDE_LEVEL = 48, WIDE_PULL = 3, WIDE_AHEAD = 8;
+const wideBoard = (box) => flipped() && box.children.length === 2;
+const wideCard = (c) => !c.classList.contains("has-media") && !c.classList.contains("locked");
+const holdWatch = new ResizeObserver((es) => {
+  for (const e of es) { const hold = e.target._hold; if (hold?.isConnected) hold.style.height = `${e.target.offsetHeight}px`; }
+});
 function place(box, cards) {
   if (!box.children.length) layout(box);
   const cols = [...box.children];
   const h = cols.map((c) => c.offsetHeight);
   const gap = parseFloat(getComputedStyle(box).columnGap) || 12; // cards sit a gutter apart, as the columns do
-  for (const c of cards) {
+  const wide = wideBoard(box);
+  const blank = (col, px, cls) => { const b = el("div", { class: cls, "aria-hidden": "true" }); b.style.height = `${px}px`; col.append(b); return b; };
+  const narrow = (c) => {
     const i = h.indexOf(Math.min(...h));
-    c.dataset.seq = box.seq++;
     cols[i].append(c);
     // sizeImages has usually reserved each image's space already; one it couldn't size counts as square.
     const img = c.querySelector(".c-media img");
     h[i] += c.offsetHeight + (img && !img.style.aspectRatio && !img.complete ? c.offsetWidth : 0) + gap;
+  };
+  const queue = [...cards];
+  queue.forEach((c) => { c.classList.remove("wide"); c.dataset.seq = box.seq++; });
+  while (queue.length) {
+    const c = queue.shift();
+    if (!(wide && wideCard(c))) { narrow(c); continue; }
+    // Even the columns out with the next few picture notes, then level what is left with a blank.
+    // A picture moves ahead only if it leaves the columns closer to level than they were.
+    for (let k = 0; k < WIDE_PULL && Math.max(...h) - Math.min(...h) > WIDE_LEVEL; k++) {
+      const j = queue.slice(0, WIDE_AHEAD).findIndex((x) => !wideCard(x));
+      if (j < 0) break;
+      const before = [...h], diff = Math.max(...h) - Math.min(...h), x = queue[j];
+      narrow(x);
+      if (Math.max(...h) - Math.min(...h) >= diff) { x.remove(); h.splice(0, h.length, ...before); break; }
+      queue.splice(j, 1);
+    }
+    const top = Math.max(...h);
+    h.forEach((y, i) => { if (top - y > 0) blank(cols[i], top - y, "wide-level"); });
+    c.classList.add("wide");
+    cols[0].append(c);
+    c._hold = blank(cols[1], c.offsetHeight, "wide-hold");
+    holdWatch.observe(c);
+    h[0] = h[1] = top + c.offsetHeight + gap;
   }
 }
 // Wait briefly for each image's size (its header arrives long before the image) and reserve the space with
