@@ -26,8 +26,8 @@ const v1 = siteMap([
   { url: "https://www.tedgoas.com/bio", copy: { v: 1, navs: [{ where: "header", labels: ["Home", "Work", "Bio"] }] } },
   { url: "https://www.tedgoas.com/work/dialpad/", copy: { v: 1, navs: [] } },
 ]);
-check(v1?.built_from === "nav labels and addresses" && v1.nav === "Home | Bio", "older pages: labels matched to held addresses", v1);
-check(v1?.tree?.some((l) => /^  \/work$/.test(l)) && v1.tree.some((l) => /\/work\/dialpad \(held\)/.test(l)), "older pages: parents from addresses", v1?.tree);
+check(v1?.built_from === "nav labels and addresses" && v1.nav === "Home | Work | Bio", "older pages: labels matched to held addresses and their parents", v1);
+check(v1?.tree?.some((l) => /^  \/work "Work" \(in nav\)$/.test(l)) && v1.tree.some((l) => /\/work\/dialpad \(held\)/.test(l)), "older pages: parents from addresses", v1?.tree);
 check(siteMap([{ url: "https://ex.com/", copy: { v: 2 } }]) === null, "no sitemap for one page", null);
 
 const tokens = { v: 1, spacing: { base_px: 8, scale_px: [8, 16, 24], uses: {} }, radii: [{ px: "12", uses: 3 }], shadows: [{ shadow: "rgba(0, 0, 0, 0.2) 0px 2px 8px 0px", uses: 3 }],
@@ -46,6 +46,9 @@ const mb = motionBrief(motion);
 check(/6 animations; median 600 ms \(400 to 900\); delays up to 300 ms; easing ease-out; travel 24 px; 6 fades; staggers 4 items every 80 ms/.test(mb.entrance)
   && mb.scroll_reveals === "none" && mb.reduced_motion === "not honoured: h1", "motion brief", mb);
 
+const spring = "linear(" + Array.from({ length: 50 }, (_, i) => `${i / 49} ${i * 2}%`).join(", ") + ")";
+const sb = motionBrief({ ...motion, entrance: { ...motion.entrance, easings: [{ easing: spring, uses: 3 }] } });
+check(/easing linear\(\) curve of 50 stops/.test(sb.entrance) && sb.entrance.length < 300, "a long linear() easing is shortened", sb.entrance);
 const type = (body, big) => ({ at_1440: { treatment_count: 5, body: { size_px: body, line_height: 1.5 }, sizes_px: [big, body], families: ["Inter"], contrast_summary: { text_elements_below_aa: 0 } } });
 const diff = differences({ type: type(18, 72), motion, tokens }, { type: type(16, 48), motion: { ...motion, entrance: { ...motion.entrance, duration_ms: { median: 300 } } },
   tokens: { ...tokens, components: { buttons: [{ ...tokens.components.buttons[0], radius: 4 }] } } });

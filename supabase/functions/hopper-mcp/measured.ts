@@ -56,12 +56,18 @@ export function tokensSummary(t: any, full = false) {
   };
 }
 
+// An easing short enough to read: a long linear() curve (Framer springs run to 50 stops) becomes its stop count.
+export const easingName = (e: unknown) => {
+  const x = String(e ?? "");
+  return x.length > 60 && x.startsWith("linear(") ? `linear() curve of ${x.split(",").length} stops (a spring or bounce)` : x;
+};
+
 // HOP-58: a page's measured motion in brief, without the 60 raw animations.
 export function motionBrief(m: any) {
   if (!m) return null;
   if (m.error) return { error: m.error };
   const phase = (p: any) => !p?.count ? "none" : [`${p.count} animations`, p.duration_ms && `median ${p.duration_ms.median} ms (${p.duration_ms.min} to ${p.duration_ms.max})`,
-    p.delay_ms?.max ? `delays up to ${p.delay_ms.max} ms` : null, p.easings?.length && `easing ${p.easings.map((e: any) => e.easing).join(", ")}`,
+    p.delay_ms?.max ? `delays up to ${p.delay_ms.max} ms` : null, p.easings?.length && `easing ${p.easings.map((e: any) => easingName(e.easing)).join(", ")}`,
     p.travel_px && `travel ${p.travel_px.median_y || p.travel_px.median_x} px`, p.fades ? `${p.fades} fades` : null,
     p.staggers?.length ? `staggers ${p.staggers.map((s: any) => `${s.items} items every ${s.step_ms} ms`).join(", ")}` : null,
     p.looping ? `${p.looping} looping` : null].filter(Boolean).join("; ");
@@ -111,13 +117,17 @@ export function siteMap(pages: any[]) {
       } else {
         // Before 21 Dec 2026 a nav kept labels only: match a label to a held page whose address ends in it.
         for (const label of nav.labels ?? []) {
-          const match = held.find((x) => slug(String(x.path).split("/").pop() || "home") === slug(label)
-            || (x.path === "/" && /^(home|index)$/i.test(label)));
+          // Held pages and their parents ("Work" is /work above /work/dialpad).
+          const paths = [...new Set(held.flatMap((x) => {
+            const parts = x.path!.split("/").filter(Boolean);
+            return parts.map((_, i) => "/" + parts.slice(0, i + 1).join("/")).concat("/");
+          }))];
+          const match = paths.find((x) => slug(x.split("/").pop() || "home") === slug(label) || (x === "/" && /^(home|index)$/i.test(label)));
           if (!match) continue;
-          const n = node(match.path!);
+          const n = node(match);
           n.nav = true;
           n.label ??= label;
-          if (!navOrder.includes(match.path!)) navOrder.push(match.path!);
+          if (!navOrder.includes(match)) navOrder.push(match);
         }
       }
     }
@@ -191,7 +201,7 @@ export function differences(bench: { type?: any; motion?: any; tokens?: any }, m
     say("entrance animations", bm.entrance?.count ?? 0, mm.entrance?.count ?? 0);
     say("entrance median duration", bm.entrance?.duration_ms?.median != null ? `${bm.entrance.duration_ms.median} ms` : null,
       mm.entrance?.duration_ms?.median != null ? `${mm.entrance.duration_ms.median} ms` : null);
-    say("main entrance easing", bm.entrance?.easings?.[0]?.easing, mm.entrance?.easings?.[0]?.easing);
+    say("main entrance easing", bm.entrance?.easings?.[0]?.easing && easingName(bm.entrance.easings[0].easing), mm.entrance?.easings?.[0]?.easing && easingName(mm.entrance.easings[0].easing));
     say("scroll reveals", bm.scroll_reveals?.count ?? 0, mm.scroll_reveals?.count ?? 0);
     say("reduced motion honoured", bm.reduced_motion?.honoured, mm.reduced_motion?.honoured);
   }
