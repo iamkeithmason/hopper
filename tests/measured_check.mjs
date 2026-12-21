@@ -1,7 +1,7 @@
 // Measured-page helpers in hopper-mcp (HOP-58, HOP-76, HOP-109): the partial sitemap from a note's captured pages, the
-// tokens summary, the motion brief and the differences compare_benchmark lists. Pure functions, no database.
+// tokens summary, the voice read input (HOP-108), the motion brief and the differences compare_benchmark lists. Pure functions, no database.
 // Run: node --experimental-strip-types tests/measured_check.mjs
-import { differences, motionBrief, siteMap, tokensSummary } from "../supabase/functions/hopper-mcp/measured.ts";
+import { differences, motionBrief, pageText, siteMap, tokensSummary, voiceInput } from "../supabase/functions/hopper-mcp/measured.ts";
 
 let failed = 0;
 const check = (ok, what, got) => { console.log(`${ok ? "ok  " : "FAIL"} ${what}${ok ? "" : `: ${JSON.stringify(got, null, 1)}`}`); if (!ok) failed++; };
@@ -55,6 +55,17 @@ const diff = differences({ type: type(18, 72), motion, tokens }, { type: type(16
 check(diff.includes("desktop body size: benchmark 18 px, yours 16 px") && diff.includes("desktop largest to body: benchmark 4x, yours 3x"), "type differences", diff);
 check(diff.includes("families: the same (Inter)") && diff.includes("entrance median duration: benchmark 600 ms, yours 300 ms"), "same values said as the same; motion differences", diff);
 check(diff.includes("main button radius: benchmark 8 px, yours 4 px"), "token differences", diff);
+
+// HOP-108: the voice read sees counts, outline and the running text, capped, in page order.
+const copy = { v: 2, lang: "en", ctas: { primary: ["Start free"], secondary: [] }, navs: [{ where: "header", labels: ["Work", "About"] }],
+  sections: [{ kind: "hero", heading: "We build calm tools", words: 12 }],
+  blocks: [{ role: "h1", text: "We build calm tools" }, { role: "p", text: "You get   your evenings back. We promise!" },
+           { role: "button", text: "Start free" }, { role: "nav a", text: "Work" }, ...Array.from({ length: 40 }, () => ({ role: "p", text: "x".repeat(400) }))] };
+const vi = voiceInput(copy);
+check(vi.text.startsWith("h1: We build calm tools\np: You get your evenings back. We promise!\nbutton: Start free"), "voice input keeps page order and tidies spaces", vi.text.slice(0, 120));
+check(!vi.text.includes("nav a") && vi.text.length <= 6000, "voice input leaves out nav links and stays under 6,000 characters", vi.text.length);
+check(vi.counts.person.we === 2 && vi.counts.person.you === 2 && vi.counts.exclamations === 1 && vi.counts.button_verbs[0] === "start (2)", "voice counts come along", vi.counts);
+check(pageText(copy, false).headings_and_buttons[0] === "h1: We build calm tools", "pageText still gives headings and buttons", null);
 
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);
