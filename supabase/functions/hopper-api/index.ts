@@ -1048,7 +1048,7 @@ const pageOf = async (id: string) => (await sql`select l.url,
     exists (select 1 from hopper.attachments a where a.note_id = l.note_id and a.image_role = 'first-screen-1440') as captured
   from hopper.note_links l where l.note_id = ${id} and l.url ~* '^https?://' order by l.captured_on is null, l.url limit 1`)[0];
 // Decides the tier for a note and, for a full one, starts it after the reply. Returns what was decided.
-async function route(id: string, asked: boolean | null = null) {
+async function chooseCapture(id: string, asked: boolean | null = null) {
   const [n] = await sql`select is_locked, deleted_at, medium, medium_inferred, borrow, borrow_inferred, why_saved from hopper.notes where id = ${id}`;
   if (!n || n.is_locked || n.deleted_at) return null;
   const page = await pageOf(id);
@@ -2656,7 +2656,7 @@ Deno.serve(async (req: Request) => {
           try { await embedAndFile(n.id, c === 0); } catch (_) { /* best-effort */ }
         }
         // HOP-69: a reason added or changed after the save (a share's note) can call for the full capture.
-        if (has("why_saved") && (u.why_saved ?? "") !== (n.why_saved ?? "")) background(route(n.id));
+        if (has("why_saved") && (u.why_saved ?? "") !== (n.why_saved ?? "")) background(chooseCapture(n.id));
         if (has("format") && b.format !== n.format) {
           await sql`insert into hopper.corrections (note_id, facet, action, old_value, new_value) values (${n.id}, 'format', 'change', ${n.format}::text, ${b.format ?? null}::text)`;
         }
@@ -2982,7 +2982,7 @@ Deno.serve(async (req: Request) => {
         }
         // HOP-69: the full capture runs only when the note calls for it. Best-effort, after the save.
         let capture: any = null;
-        if (!wantShot && !lock) { try { capture = await route(n.id, b.screenshot === false ? false : null); } catch (e) { console.error("route", String(e).slice(0, 200)); } }
+        if (!wantShot && !lock) { try { capture = await chooseCapture(n.id, b.screenshot === false ? false : null); } catch (e) { console.error("route", String(e).slice(0, 200)); } }
         // Claude tagging runs in the background once filing is done (HOP-5); it does nothing while auto_tag is off.
         try { await sql`select hopper.tag_new(${n.id}::uuid)`; } catch (_) { /* the sweep picks it up */ }
         const [{ c: stored }] = await sql`select count(*)::int as c from hopper.attachments where note_id = ${n.id}`;

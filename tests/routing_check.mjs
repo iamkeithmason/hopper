@@ -1,6 +1,7 @@
 // Light or full capture (HOP-69, supabase/functions/hopper-api/routing.ts) and the page outline (readable.ts). Pure, no network.
 // Run: node --experimental-strip-types tests/routing_check.mjs
 import { borrowFrom, decide } from "../supabase/functions/hopper-api/routing.ts";
+import { readFileSync } from "node:fs";
 import { outlineOf } from "../supabase/functions/hopper-api/readable.ts";
 
 let failed = 0;
@@ -30,4 +31,8 @@ same(tier({ asked: false, borrow: ["layout"] }), "light", "asking for light hold
 same(tier({ asked: true, url: null }), "light", "without a web address there is nothing to photograph");
 same(outlineOf(`<nav><h2>Menu</h2></nav><h1>Big <em>idea</em></h1><h2>One &amp; two</h2><h2>One &amp; two</h2><h4>Small</h4><h3>Deep</h3><footer><h2>Links</h2></footer>`),
   [{ level: 1, text: "Big idea" }, { level: 2, text: "One & two" }, { level: 3, text: "Deep" }], "the outline keeps h1 to h3 in order, without menus, footers or repeats");
+// The API's save code has many locals; one named like the function that chooses the capture would hide it (22 Dec 2026: "route").
+const api = readFileSync(new URL("../supabase/functions/hopper-api/index.ts", import.meta.url), "utf8");
+same([/async function chooseCapture\(/.test(api), /(?:const|let|var) chooseCapture\b/.test(api), (api.match(/[^n] chooseCapture\(n\.id|\(chooseCapture\(n\.id/g) ?? []).length], [true, false, 2],
+  "the save and the edit both reach the function that chooses the capture");
 console.log(failed ? `\n${failed} failed` : "\nall passed"); process.exit(failed ? 1 : 0);
