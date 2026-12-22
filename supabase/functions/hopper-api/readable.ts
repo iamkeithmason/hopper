@@ -40,6 +40,20 @@ function inlinePic(tag: string, after: number): InlinePic | null {
   const alt = attr("alt");
   return { src: decode(src), alt: alt ? decode(entity(alt)).slice(0, 300) || null : null, after };
 }
+// HOP-69: the page's outline, its headings in order with their levels (h1 to h3), for the light capture. Site furniture
+// (navigation, footer, asides, forms) is left out; a page with none simply has no outline.
+export type Heading = { level: number; text: string };
+export function outlineOf(html: string): Heading[] {
+  const clean = html.replace(/<!--[\s\S]*?-->/g, " ").replace(/<(script|style|noscript|svg|template|nav|footer|aside|form|iframe)\b[\s\S]*?<\/\1>/gi, " ");
+  const out: Heading[] = [];
+  for (const m of clean.matchAll(/<h([1-3])\b[^>]*>([\s\S]*?)<\/h\1>/gi)) {
+    const text = decode(entity(m[2].replace(/<[^>]+>/g, " "))).slice(0, 160);
+    if (text.length >= 2 && text !== out[out.length - 1]?.text) out.push({ level: Number(m[1]), text });
+    if (out.length >= 60) break;
+  }
+  return out;
+}
+
 export function readableParts(html: string): { text?: string; images: InlinePic[] } {
   const clean = html.replace(/<!--[\s\S]*?-->/g, " ")
     .replace(/<(script|style|noscript|svg|template|nav|header|footer|aside|form|button|select|iframe)\b[\s\S]*?<\/\1>/gi, " ");

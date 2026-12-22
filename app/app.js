@@ -1794,6 +1794,7 @@ function setEditorChrome(n) {
   // A locked note keeps the ⋯ menu so it can go to the Bin without being unlocked; its link stays hidden.
   for (const id of ["d-more", "d-more2"]) $(id).hidden = !n || !!n.deleted_at;
   $("d-open-link").hidden = !!n?.locked;
+  $("d-capture").hidden = true;
   $("d-lock").hidden = !n || !!n.deleted_at || (n.locked && !(n.can_unlock ?? n.user_locked));
   if (!n) return;
   $("d-pin").replaceChildren(icon(n.pinned ? "pinned" : "pin"));
@@ -1806,6 +1807,8 @@ function setEditorChrome(n) {
   const sel = $("d-format"); sel.replaceChildren(...FORMATS.map((f) => el("option", { value: f, selected: f === (n.format || "note") }, f[0].toUpperCase() + f.slice(1))));
   $("d-meta").textContent = n.edited_at ? `Edited ${fmtDate(n.edited_at)}` : `Saved ${fmtDate(n.created_at)}`;
   $("d-open-link").hidden = !n.links?.length;
+  // HOP-69: a page saved lightly can have its screenshots and measurements taken later.
+  $("d-capture").hidden = locked || !/^https?:/i.test(n.links?.[0]?.url || "") || !!n.images?.some((i) => i.role === "first-screen-1440");
 }
 
 // HOP-42: a tag chip is a way in. Tapping it closes the note and shows everything else with that tag: a project
@@ -3576,6 +3579,16 @@ $("d-more").addEventListener("click", () => { $("d-colours").hidden = true; $("d
 $("d-more2").addEventListener("click", () => $("d-more").click());
 $("d-back").addEventListener("click", () => $("detail-close").click());
 $("d-open-link").addEventListener("click", () => { const u = state.note?.links?.[0]?.url; if (u) window.open(u, "_blank", "noopener"); $("d-menu").hidden = true; });
+$("d-capture").addEventListener("click", async () => {
+  const n = state.note; $("d-menu").hidden = true;
+  if (!n) return;
+  toast("Capturing the page. It takes about a minute.");
+  try {
+    await api({ action: "upgrade", id: n.id });
+    toast("Page captured");
+    if (state.note?.id === n.id) { await flushSave(); if (state.note?.id === n.id) openNote(n.id, false); }
+  } catch (e) { toast(e.message); }
+});
 $("d-copy-link").addEventListener("click", async () => {
   $("d-menu").hidden = true;
   try { await navigator.clipboard.writeText(`${location.origin}/n/${state.note.id}`); toast("Link copied"); } catch { toast("Couldn't copy the link"); }

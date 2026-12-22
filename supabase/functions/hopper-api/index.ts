@@ -4,7 +4,8 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { decodeBase64 } from "jsr:@std/encoding@1/base64";
 import { readPrice, type Price } from "./price.ts";
 import { choices, type Facts, FILTER_KINDS, passes, siteOf, validFilter } from "./filters.ts";
-import { decode, INLINE_MAX, INLINE_MIN_PX, PAGE_TEXT_MAX, readableParts, type InlinePic } from "./readable.ts";
+import { decode, INLINE_MAX, INLINE_MIN_PX, outlineOf, PAGE_TEXT_MAX, readableParts, type Heading, type InlinePic } from "./readable.ts";
+import { AUTO_FULL_PER_DAY, BORROWS, decide, MEDIA } from "./routing.ts";
 // Most pictures Keith can put on one note from the app: a gallery of dropped screenshots (raised from 4, 9 Dec 2026).
 const NOTE_IMAGES = 12;
 
@@ -23,6 +24,9 @@ const NOTE_IMAGES = 12;
 // "capture" also takes image_urls (fetched and kept by Hopper), screenshot (first screen and whole page of the url,
 // from the screenshot function on the Vercel app) and, from the invoke token only, source: "assistant".
 // "screenshot" { id, url?, views? } adds page screenshots to an existing note (its link, or another page as a new link), or retakes them.
+// HOP-69: "capture" decides by itself whether a saved page gets the full capture (routing.ts), after the reply, and again
+// when the reason for saving changes ("update"); notes.capture_log says which ran and why. screenshot true or false
+// settles it. "upgrade" { id, borrow? } runs the full capture on any saved page later, and waits for the screenshots.
 // "prune_shots" (invoke token only) removes screenshot files no attachment points at.
 // "hash_images" (invoke token only) fills content_sha256 for images stored before byte dedupe, 25 a call.
 // "capture" also takes transcript (and transcript_language) for a video url, read off the page by the extension (HOP-61);
@@ -393,7 +397,7 @@ async function keepPictures(noteId: string, srcs: string[], referer: string) {
   return added;
 }
 
-type PageMeta = { url: string; title?: string; text?: string; body?: string; image?: string; ok: boolean; kind?: string; provider?: string; media_id?: string; picture?: Picture; status?: number; price?: Price; inline?: InlinePic[] };
+type PageMeta = { url: string; title?: string; text?: string; body?: string; image?: string; ok: boolean; kind?: string; provider?: string; media_id?: string; picture?: Picture; status?: number; price?: Price; inline?: InlinePic[]; outline?: Heading[] };
 
 // HOP-50: tracking parameters say nothing about the page, and some sites refuse odd query strings, so they are
 // dropped before fetching (the saved address keeps them). A page that refuses Hopper is asked once more as a browser.
@@ -466,6 +470,7 @@ async function pageMeta(url: string): Promise<PageMeta> {
     }
     out.image = meta("og:image") ?? meta("twitter:image");
     out.price = readPrice(html) ?? undefined; // HOP-47
+    const outline = outlineOf(html); if (outline.length) out.outline = outline; // HOP-69
     const parts = readableParts(html);
     out.body = parts.text;
     if (parts.text && parts.images.length) out.inline = parts.images;
@@ -912,6 +917,7 @@ async function linkify(id: string, anySite = false): Promise<{ ok: boolean; link
       media_id = coalesce(${m.media_id ?? null}::text, media_id),
       -- HOP-47: the price on a product page, with the day it was read. A refetch with no price keeps the last one.
       price = coalesce(${m.price ? sql.json({ ...m.price, read_at: new Date().toISOString() }) : null}::jsonb, price),
+      outline = coalesce(${m.outline ? sql.json(m.outline) : null}::jsonb, outline),
       fetched_at = now(), fetch_status = ${m.ok ? "ok" : BLOCKED.includes(m.status ?? 0) ? "blocked" : "error"}
     where id = ${link.id}`;
   await sql`update hopper.notes set
@@ -1010,6 +1016,59 @@ async function keepInline(noteId: string, pics: InlinePic[], pageUrl: string) {
     }
   }
   return kept;
+}
+
+// HOP-69: the full capture of a note's page: screenshots, then type, motion and tiles measured. The log says how far it
+// got. A page that won't open (a wall, a sign-in) keeps its light capture and nothing of the wall. The tagger can lock a
+// note while the browser works, so the note is looked at again before anything is kept.
+type CaptureLog = { tier: "light" | "full"; why: string; state?: "running" | "done" | "failed"; error?: string; by?: "hopper" | "asked" };
+const logCapture = (id: string, log: CaptureLog) => sql`update hopper.notes set capture_log = ${sql.json({ ...log, at: new Date().toISOString() })} where id = ${id}`;
+async function fullCapture(id: string, url: string, why: string, by: "hopper" | "asked") {
+  // One at a time: a second ask while one runs (or died under ten minutes ago) steps aside.
+  const [mine] = await sql`update hopper.notes set capture_log = ${sql.json({ tier: "full", why, by, state: "running", at: new Date().toISOString() })}
+    where id = ${id} and not is_locked and deleted_at is null
+      and not (coalesce(capture_log->>'state', '') = 'running' and (capture_log->>'at')::timestamptz > now() - interval '10 minutes') returning id`;
+  if (!mine) return { error: "already being captured" };
+  // A retake that fails leaves the earlier screenshots, so the page still counts as captured in full.
+  const had = Boolean((await pageOf(id))?.captured);
+  const fail = async (error: string) => { await logCapture(id, { tier: had ? "full" : "light", why, by, state: "failed", error }); return { error }; };
+  try {
+    const shot = await takeShot(url);
+    if ("error" in shot) return await fail(shot.error);
+    if ((shot.status ?? 200) >= 400 || WALL.test(shot.title ?? "")) return await fail("the page wouldn't open without signing in");
+    const [n] = await sql`select is_locked, deleted_at from hopper.notes where id = ${id}`;
+    if (!n || n.is_locked || n.deleted_at) return { error: "not available" };
+    const kept = await keepShots(id, shot, url);
+    if (!kept) return await fail("the screenshots couldn't be kept");
+    background(measurePage(id, url).finally(() => logCapture(id, { tier: "full", why, by, state: "done" })));
+    return { kept, clipped: shot.clipped, full_height: shot.full_height };
+  } catch (e) { return await fail(String(e).slice(0, 160)); }
+}
+const pageOf = async (id: string) => (await sql`select l.url,
+    exists (select 1 from hopper.attachments a where a.note_id = l.note_id and a.image_role = 'first-screen-1440') as captured
+  from hopper.note_links l where l.note_id = ${id} and l.url ~* '^https?://' order by l.captured_on is null, l.url limit 1`)[0];
+// Decides the tier for a note and, for a full one, starts it after the reply. Returns what was decided.
+async function route(id: string, asked: boolean | null = null) {
+  const [n] = await sql`select is_locked, deleted_at, medium, medium_inferred, borrow, borrow_inferred, why_saved from hopper.notes where id = ${id}`;
+  if (!n || n.is_locked || n.deleted_at) return null;
+  const page = await pageOf(id);
+  if (!page || page.captured) return null;
+  const d = decide({ ...n, url: page.url, asked });
+  if (d.inferred || (n.borrow_inferred && !d.borrow.length)) {
+    await sql`update hopper.notes set borrow = ${d.borrow}::text[], borrow_inferred = ${d.inferred}
+              where id = ${id} and (borrow_inferred or borrow = '{}')`;
+  }
+  if (d.tier === "full") {
+    const [{ c }] = await sql`select count(*)::int as c from hopper.notes where capture_log->>'by' = 'hopper'
+                                and capture_log->>'state' is not null and (capture_log->>'at')::timestamptz > now() - interval '1 day'`;
+    if (c < AUTO_FULL_PER_DAY) {
+      background(fullCapture(id, page.url, d.why, "hopper"));
+      return { tier: "full", why: d.why, state: "running" };
+    }
+    d.tier = "light"; d.why = `${AUTO_FULL_PER_DAY} full captures already ran today`;
+  }
+  await logCapture(id, { tier: "light", why: d.why });
+  return { tier: "light", why: d.why };
 }
 
 // Work that carries on after the reply (EdgeRuntime.waitUntil), so a slow rescue never holds up a save.
@@ -2488,6 +2547,7 @@ Deno.serve(async (req: Request) => {
             body: n.body, summary: n.summary, format: n.format,
             list_items: n.list_items, why_saved: n.why_saved, created_at: n.created_at, source: n.source,
             pinned: n.pinned, archived: n.archived, color: n.keep_color, edited_at: n.edited_at, ...bin,
+            capture: n.capture_log ?? null, // HOP-69: which capture ran, and why
             aesthetics: n.aesthetics ?? [],
             // HOP-31: the read of the note's images as a set, when there is one.
             set_read: n.set_read?.summary ? {
@@ -2562,7 +2622,7 @@ Deno.serve(async (req: Request) => {
       case "update": {
         // Title, body, why-saved line, format, colour, pin and archive. Locked and binned notes can't be edited here.
         // why_saved is how a share gets its note after it has been saved (shares save on arrival; the note is optional).
-        const [n] = await sql`select id, is_locked, format, source, deleted_at, list_items from hopper.notes where id = ${b.id}`;
+        const [n] = await sql`select id, is_locked, format, source, deleted_at, list_items, why_saved from hopper.notes where id = ${b.id}`;
         if (!n) return json({ error: "not found" }, 404);
         if (n.deleted_at) return IN_BIN();
         if (n.is_locked) return json({ error: "locked" }, 403);
@@ -2595,6 +2655,8 @@ Deno.serve(async (req: Request) => {
           const [{ c }] = await sql`select count(*)::int as c from hopper.note_projects where note_id = ${n.id}`;
           try { await embedAndFile(n.id, c === 0); } catch (_) { /* best-effort */ }
         }
+        // HOP-69: a reason added or changed after the save (a share's note) can call for the full capture.
+        if (has("why_saved") && (u.why_saved ?? "") !== (n.why_saved ?? "")) background(route(n.id));
         if (has("format") && b.format !== n.format) {
           await sql`insert into hopper.corrections (note_id, facet, action, old_value, new_value) values (${n.id}, 'format', 'change', ${n.format}::text, ${b.format ?? null}::text)`;
         }
@@ -2840,12 +2902,18 @@ Deno.serve(async (req: Request) => {
         if (!n) { const again = await sameDraft(); if (again) return again; return json({ error: "couldn't save" }, 500); }
         // Keith's Book page switch: the medium is stated, so the tagger's guess never replaces it.
         if (b.book_page === true) await sql`update hopper.notes set medium = 'book-page', medium_inferred = false where id = ${n.id}`;
+        // HOP-69: what hopper-mcp says the note is and is for, set first so the capture is chosen by it.
+        const medium = service && MEDIA.includes(b.medium) ? String(b.medium) : null;
+        const borrow = service && Array.isArray(b.borrow) ? BORROWS.filter((x) => b.borrow.includes(x)) : [];
+        if (medium) await sql`update hopper.notes set medium = ${medium}, medium_inferred = false where id = ${n.id}`;
+        if (borrow.length) await sql`update hopper.notes set borrow = ${borrow}::text[], borrow_inferred = false where id = ${n.id}`;
         // Screenshots first, so the first screen is the note's picture on the board.
         let shotResult: any = null;
         if (wantShot) {
           const shot = await takeShot(url!);
           shotResult = "error" in shot ? shot : { kept: await keepShots(n.id, shot, url!), clipped: shot.clipped, full_height: shot.full_height };
           if (!("error" in shot) && !lock) background(measurePage(n.id, url!));
+          await logCapture(n.id, "error" in shot ? { tier: "light", why: "asked for", by: "asked", state: "failed", error: shot.error } : { tier: "full", why: "asked for", by: "asked", state: "done" });
         }
         if (url) await sql`insert into hopper.note_links (note_id, url, page_title) values (${n.id}, ${url}, ${title}) on conflict (note_id, url) do nothing`;
         for (const [i, im] of images.entries()) {
@@ -2912,11 +2980,14 @@ Deno.serve(async (req: Request) => {
         } else {
           try { filed = await embedAndFile(n.id, true); } catch (_) { /* filing is best-effort; the note is saved either way */ }
         }
+        // HOP-69: the full capture runs only when the note calls for it. Best-effort, after the save.
+        let capture: any = null;
+        if (!wantShot && !lock) { try { capture = await route(n.id, b.screenshot === false ? false : null); } catch (e) { console.error("route", String(e).slice(0, 200)); } }
         // Claude tagging runs in the background once filing is done (HOP-5); it does nothing while auto_tag is off.
         try { await sql`select hopper.tag_new(${n.id}::uuid)`; } catch (_) { /* the sweep picks it up */ }
         const [{ c: stored }] = await sql`select count(*)::int as c from hopper.attachments where note_id = ${n.id}`;
         const [{ t }] = await sql`select title as t from hopper.notes where id = ${n.id}`;
-        return json({ saved: { ...n, title: t }, filed, images: stored, image_urls_kept: fetched, screenshot: shotResult,
+        return json({ saved: { ...n, title: t }, filed, images: stored, image_urls_kept: fetched, screenshot: shotResult, capture,
                       transcript: transcriptKept || undefined });
       }
       case "book": {
@@ -3068,6 +3139,18 @@ Deno.serve(async (req: Request) => {
         // A desktop retake measures the page again, after the reply (HOP-55, 56, 57).
         if (roles.includes("first-screen-1440")) background(measurePage(n.id, url));
         return json({ ok: true, kept, clipped: shot.clipped, full_height: shot.full_height });
+      }
+      case "upgrade": {
+        // HOP-69: the full capture for a page saved lightly. { borrow } records what Keith wants from it, as stated.
+        const [n] = await sql`select id, is_locked, deleted_at from hopper.notes where id = ${b.id}`;
+        if (!n || n.is_locked) return json({ error: "not available" }, 404);
+        if (n.deleted_at) return IN_BIN();
+        const page = await pageOf(n.id);
+        if (!page) return json({ error: "this note has no web address" }, 400);
+        const borrow = Array.isArray(b.borrow) ? BORROWS.filter((x) => b.borrow.includes(x)) : [];
+        if (borrow.length) await sql`update hopper.notes set borrow = ${borrow}::text[], borrow_inferred = false where id = ${n.id}`;
+        const got = await fullCapture(n.id, page.url, borrow.length ? `asked for, to learn ${borrow.join(", ")}` : "asked for", "asked");
+        return "error" in got ? json(got, 502) : json({ ok: true, url: page.url, ...got });
       }
       case "prune_shots": {
         // Server-side only: remove screenshot files that no attachment points at any more (left by retakes under the
