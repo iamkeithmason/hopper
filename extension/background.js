@@ -60,15 +60,19 @@ async function screenshot(windowId, tabId) {
   return toJpeg(await (await fetch(dataUrl)).blob());
 }
 
+// One clock per tab: the last save's own tidy-up mustn't wipe what this one has to say.
+const flashes = new Map();
 async function flash(tabId, ok, message) {
   if (tabId == null) return;
+  clearTimeout(flashes.get(tabId));
   await chrome.action.setBadgeBackgroundColor({ tabId, color: ok ? "#3f7d4e" : "#b3412e" });
   await chrome.action.setBadgeText({ tabId, text: ok ? "✓" : "!" });
   await chrome.action.setTitle({ tabId, title: ok ? "Saved to Hopper" : `Not saved: ${message}` });
-  setTimeout(() => {
+  flashes.set(tabId, setTimeout(() => {
+    flashes.delete(tabId);
     chrome.action.setBadgeText({ tabId, text: "" }).catch(() => {});
     chrome.action.setTitle({ tabId, title: "Save to Hopper (Alt+Shift+H)" }).catch(() => {});
-  }, ok ? 2500 : 8000);
+  }, ok ? 2500 : 8000));
 }
 
 // HOP-61: on a YouTube video, read the transcript off the page itself (the description's "Show transcript" panel), as

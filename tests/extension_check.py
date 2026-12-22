@@ -51,7 +51,11 @@ def main():
         pg.mouse.move(300, 200); pg.wait_for_timeout(400) # brings up the hover Save button
         shown = Image.open(io.BytesIO(pg.screenshot())).convert("RGB").getpixel((15, 22))
         check(max(shown) < 60, f"the hover button is up before the shot ({shown})")
-        sw.evaluate(press); pg.wait_for_timeout(2500)
+        sw.evaluate(press)
+        for _ in range(50):
+            if sent: break
+            pg.wait_for_timeout(100)
+        pg.wait_for_timeout(300)
         check(len(sent) == 1, f"one capture is sent ({len(sent)})")
         if sent:
             c = sent[0]; im = Image.open(io.BytesIO(base64.b64decode(c["images"][0]["data"]))).convert("RGB")
@@ -61,9 +65,15 @@ def main():
             check(abs(im.getpixel((im.width // 2, im.height - 40))[1] - 120) < 12, "showing the part scrolled into view")
             px = im.getpixel((round(15 * im.width / 1200), round(22 * im.height / 800)))
             check(abs(px[1] - 120) < 25, f"without Hopper's own button ({px})")
-        pg.goto("chrome://version"); pg.bring_to_front(); sw.evaluate(press); pg.wait_for_timeout(1000)
-        t = sw.evaluate("async () => { const [t] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }); return chrome.action.getTitle({ tabId: t.id }); }")
+        pg.goto("chrome://version"); pg.bring_to_front(); sw.evaluate(press)
+        for _ in range(25): # the note about it comes and goes, so it is looked for rather than timed
+            t = sw.evaluate("async () => { const [t] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }); return chrome.action.getTitle({ tabId: t.id }); }")
+            if "Not saved" in t: break
+            pg.wait_for_timeout(200)
         check(len(sent) == 1 and "Not saved" in t, f"a browser page sends nothing and says so ({t})")
+        pg.wait_for_timeout(2600) # past the point where the save before it tidies up its own tick
+        t = sw.evaluate("async () => { const [t] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }); return chrome.action.getTitle({ tabId: t.id }); }")
+        check("Not saved" in t, "and the save before it doesn't wipe that message")
         ctx.close()
     srv.shutdown(); shutil.rmtree(profile, ignore_errors=True)
     print("\nall passed" if not failures else f"\n{len(failures)} failed")
