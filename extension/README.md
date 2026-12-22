@@ -14,6 +14,7 @@ Save to Hopper from Chrome or Brave on the desktop. Manifest V3, no build step, 
 
 - **Toolbar button** or <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd>: the page, with an optional "why I saved it" note (it helps the design read), any selected text as a quote, a Lock tick box, and **With screenshot** to add a picture of what's on screen.
 - **Right-click**: save the page, an image, a link, selected text as a quote, or a screenshot of the view.
+- **Screenshot** (HOP-45): <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> on any page saves a picture of what's on screen, with the page's address, in one go. The same is on the right-click menu, on the page or on the Hopper icon. It is the visible part only, taken in your own browser, so pages you're signed in to work. Change the keys at `chrome://extensions/shortcuts`.
 - **Hover over a large image**: a Save button appears in its corner (switch it off in Options).
 
 On a YouTube video, any of these also reads the video's transcript off the page (it opens the description's "Show transcript" panel for a moment) and sends it with the save. Hopper keeps it and writes a short summary of what the video says, which shows on the note and helps search (HOP-61). Videos without captions save as before.

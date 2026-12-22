@@ -53,7 +53,9 @@ async function imageFromUrl(src) {
   return toJpeg(await r.blob());
 }
 
-async function screenshot(windowId) {
+async function screenshot(windowId, tabId) {
+  // The hover Save button is Hopper's, not the page's, so it steps out of the picture. Pages without it just don't answer.
+  if (tabId != null) await chrome.tabs.sendMessage(tabId, { type: "hideButton" }).catch(() => {});
   const dataUrl = await chrome.tabs.captureVisibleTab(windowId, { format: "png" });
   return toJpeg(await (await fetch(dataUrl)).blob());
 }
@@ -137,9 +139,29 @@ async function saveImage({ src, pageUrl, title, note }) {
   }
 }
 
+// HOP-45: the page as it looks now, saved as a picture with its address: the visible part only. Taken in this browser, so
+// pages behind a sign-in work. The right-click item and Alt+Shift+S both land here; the picture is taken before anything
+// else, so it shows what was on screen when asked.
+async function saveScreenshot(tab) {
+  if (!/^https?:/.test(tab?.url || "")) throw new Error("Only web pages can be saved.");
+  const images = [await screenshot(tab.windowId, tab.id)];
+  return call({ action: "capture", title: tab.title || undefined, url: tab.url, images, transcript: (await youtubeTranscript(tab.id, tab.url)) || undefined,
+    page_text: (await pageText(tab.id, tab.url)) || undefined });
+}
+
+chrome.commands.onCommand.addListener(async (command, tab) => {
+  if (command !== "screenshot") return;
+  if (tab?.id == null) [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  try {
+    await chrome.action.setBadgeText({ tabId: tab.id, text: "…" });
+    await saveScreenshot(tab);
+    await flash(tab.id, true);
+  } catch (e) { await flash(tab?.id, false, e.message); }
+});
+
 const MENUS = [
   { id: "page", title: "Save page to Hopper", contexts: ["page"] },
-  { id: "shot", title: "Save screenshot of this view", contexts: ["page", "image"] },
+  { id: "shot", title: "Save screenshot of this view (Alt+Shift+S)", contexts: ["page", "image", "selection", "link", "video", "action"] },
   { id: "image", title: "Save image to Hopper", contexts: ["image"] },
   { id: "selection", title: "Save quote to Hopper", contexts: ["selection"] },
   { id: "link", title: "Save link to Hopper", contexts: ["link"] },
@@ -157,11 +179,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   try {
     if (info.menuItemId === "page") await call({ action: "capture", title, url: pageUrl, transcript: (await youtubeTranscript(tab?.id, pageUrl)) || undefined,
       page_text: (await pageText(tab?.id, pageUrl)) || undefined });
-    else if (info.menuItemId === "shot") {
-      const images = [await screenshot(tab.windowId)];
-      await call({ action: "capture", title, url: pageUrl, images, transcript: (await youtubeTranscript(tab?.id, pageUrl)) || undefined,
-        page_text: (await pageText(tab?.id, pageUrl)) || undefined });
-    }
+    else if (info.menuItemId === "shot") await saveScreenshot(tab);
     else if (info.menuItemId === "image") await saveImage({ src: info.srcUrl, pageUrl, title });
     else if (info.menuItemId === "selection") await call({ action: "capture", title, url: pageUrl, text: info.selectionText });
     else if (info.menuItemId === "link") await call({ action: "capture", url: info.linkUrl, note: `Found on ${title || pageUrl}` });
@@ -176,7 +194,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   (async () => {
     if (msg.type === "ping") return call({ action: "ping" });
     if (msg.type === "savePage") {
-      const images = msg.screenshot ? [await screenshot(msg.windowId)] : undefined;
+      const images = msg.screenshot ? [await screenshot(msg.windowId, msg.tabId)] : undefined;
       const transcript = await youtubeTranscript(msg.tabId, msg.url);
       const page_text = await pageText(msg.tabId, msg.url);
       return call({ action: "capture", title: msg.title, url: msg.url, text: msg.text || undefined, note: msg.note || undefined, lock: !!msg.lock, images,
