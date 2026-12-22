@@ -6,6 +6,7 @@ the sheet on the saved note (Save note, no Image button); saving sends the why-s
 as a lock call, with no second capture. A link already in Hopper says when it was saved and opens that note. A failed save opens the sheet with the share on it, so nothing is lost.
 HOP-112: a share the server joins onto the note before it says "Added to <title>"; Undo unjoins it and saves the
 share on its own (join: false).
+HOP-51: in the installed app on a phone, the window closes itself after a saved share.
 Runs the real app against a fake API in headless Chrome, like capture_check.py.
 Run:  python3 tests/share_check.py         (needs: pip install playwright, and Chrome or Chromium)
 """
@@ -165,6 +166,25 @@ def main():
             check(pg.text_content("#capture-save") == "Done", f"{w}: Done on that sheet makes the note")
             check(not errors, f"{w}: no page errors on a failed save {errors[:1]}")
             pg.close()
+
+        # HOP-51: in the installed app on a phone a saved share closes the window, unless the screen is touched first,
+        # the save failed, or the window has history (Chrome wouldn't close it).
+        installed = """window.CLOSED = 0; window.close = () => { window.CLOSED++; };
+          { const mm = window.matchMedia.bind(window); window.matchMedia = (q) => /standalone/.test(q) ? { matches: true, addEventListener() {} } : mm(q); }
+          Object.defineProperty(history, "length", { get: () => window.HIST || 1 });"""
+        def arrive(extra="", touch=False, w=390):
+            pg = b.new_page(viewport={"width": w, "height": 844}); pg.add_init_script(installed + extra + share)
+            pg.goto(url); pg.wait_for_selector("#toast:not([hidden]) .toast-act, #capture:not([hidden])"); pg.wait_for_timeout(300)
+            early = pg.evaluate("CLOSED")
+            if touch: pg.mouse.click(200, 300)
+            pg.wait_for_timeout(2700)
+            n = pg.evaluate("CLOSED"); pg.close(); return early, n
+        check(arrive() == (0, 1), "installed: a saved share shows its toast, then closes Hopper once")
+        check(arrive("window.ALREADY = true;") == (0, 1), "installed: so does a link already saved")
+        check(arrive(touch=True)[1] == 0, "installed: touching the screen keeps Hopper open")
+        check(arrive("window.FAIL_CAPTURE = true;")[1] == 0, "installed: a failed save stays on its sheet")
+        check(arrive("window.HIST = 3;")[1] == 0, "installed: a Hopper that was already open stays open")
+        check(arrive(w=1440)[1] == 0, "installed: on a computer nothing closes")
         b.close()
 
     srv.shutdown(); shutil.rmtree(tmp)

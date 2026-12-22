@@ -55,6 +55,7 @@
 -- note_works_reading_from_pages trigger (pages saved in the last 60 days mark their book Reading), backfill.
 -- 20261216161538_hopper_artifacts (HOP-80): hopper.artifacts and hopper.artifact_notes (below), written by hopper-mcp's
 -- attach_artifact.
+-- 20261222083822_hopper_capture_tiers (HOP-69): notes.capture_log, note_links.outline, notes_for_ai carries capture_log.
 --
 -- Extensions used (in schema extensions): vector, pg_net, pg_cron.
 -- Grants: every table and view here has access revoked from public, anon and authenticated.
@@ -100,6 +101,7 @@ create table hopper.notes (
   book_read jsonb,                        -- book pages: { status, book, candidates, rejected, page } (hopper-book, Keith's answers)
   book_list jsonb,                        -- book lists: { v, status ('listed'|'not-list'), books: [{ as_written, title, author, year, confidence, note, openlibrary_key, cover_id, isbn, work_id }], model, read_at }
   client_draft_key text,                  -- HOP-117: the app draft that made the note, so a re-sent draft is not saved twice
+  capture_log jsonb,                      -- HOP-69: { tier ('light'|'full'), why, by, state, error, at }: which capture the page got
   constraint notes_pkey primary key (id),
   constraint notes_keep_file_key unique (keep_file),
   constraint notes_confidence_check check (confidence in ('high','medium','low')),
@@ -172,6 +174,7 @@ create table hopper.note_links (
   motion jsonb,                           -- HOP-55/56: measured motion (durations, easing, delays, travel, stagger, trigger, reduced motion, library)
   type_scale jsonb,                       -- HOP-57: text treatments and icon sizes at 1440 and 390, with the roles each is used for
   price jsonb,                            -- HOP-47: { amount, currency, from, source, read_at } read off a product page when fetched
+  outline jsonb,                          -- HOP-69: the page's headings in order, [{ level, text }]
   constraint note_links_pkey primary key (id),
   constraint note_links_note_id_url_key unique (note_id, url),
   constraint note_links_fetch_status_check check (fetch_status in ('ok','browser','dead','blocked','private','timeout','error','skipped')),
@@ -457,7 +460,7 @@ create or replace view hopper.note_cards as
 create or replace view hopper.notes_for_ai as
  select id, source, title, body, list_items, created_at, edited_at, archived, pinned,
    keep_labels, format, period, summary, confidence, cull_candidate, tagged_at, reviewed,
-   aesthetics, why_saved, anti_reference, set_read, medium, borrow, medium_inferred, borrow_inferred
+   aesthetics, why_saved, anti_reference, set_read, medium, borrow, medium_inferred, borrow_inferred, capture_log
  from hopper.notes
  where is_locked = false and deleted_at is null;
 

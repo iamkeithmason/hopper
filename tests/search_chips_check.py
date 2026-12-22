@@ -78,7 +78,7 @@ def main():
     with sync_playwright() as p:
         exe = chrome()
         b = p.chromium.launch(**({"executable_path": exe} if exe else {}))
-        chips_in = lambda pg, sel: pg.eval_on_selector_all(sel + " .qchip:not(.sugg)", "(cs) => cs.map((c) => c.textContent)")
+        chips_in = lambda pg, sel: pg.eval_on_selector_all(sel + " .qchip:not(.sugg):not(.filter)", "(cs) => cs.map((c) => c.textContent)")
 
         # ---- computer ----
         pg = b.new_page(viewport={"width": 1440, "height": 900}, device_scale_factor=2 if SHOTS else 1)

@@ -22,6 +22,15 @@
 
   let target = null, hideTimer = null;
 
+  // A screenshot is about to be taken: hide the button, and answer once the page has been drawn without it.
+  chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
+    if (msg.type !== "hideButton") return;
+    if (host.style.display === "none") { reply(true); return; }
+    host.style.display = "none"; target = null;
+    requestAnimationFrame(() => requestAnimationFrame(() => reply(true)));
+    return true;
+  });
+
   function place() {
     if (!target) return;
     const r = target.getBoundingClientRect();
