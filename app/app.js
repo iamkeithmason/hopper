@@ -2930,6 +2930,8 @@ function moveLoupe(e) {
       "-": () => zoomCentre(1 / 1.5), "0": () => zoomFit(true), f: () => $("s-focus").click(),
       z: () => !e.repeat && setLoupe(true),
       Escape: () => zoomed() ? zoomFit(true) : $("detail").classList.contains("focus") ? $("s-focus").click() : null }[e.key];
+    // One picture, or Shift held: the arrows move between notes instead (swipeNotes).
+    if (e.key.startsWith("Arrow") && (e.shiftKey || gal.imgs.length < 2)) return;
     if (k) { e.preventDefault(); k(); }
   });
   addEventListener("keyup", (e) => { if (e.key === "z" && gal.loupe) setLoupe(false); });
@@ -3005,7 +3007,35 @@ function noteLoad(id) {
   return was && Date.now() - was.at < 5000 ? was.p : api({ action: "note", id });
 }
 
-async function openNote(id, push = true, from = null) {
+// HOP-46: the notes either side of the open one, in the list it was opened from: the board behind it (pinned first,
+// then the feed in time order, whatever column a card fell in), or the related notes it was tapped among.
+let openId = null, noteTurn = 0, amongRelated = null;
+const inOrder = (box) => [...box.querySelectorAll(".card[data-id]")].sort((a, b) => (a.dataset.seq || 0) - (b.dataset.seq || 0)).map((c) => c.dataset.id);
+function neighbours() {
+  const ids = amongRelated?.includes(openId) ? amongRelated
+    : [...new Set([...($("pinned-wrap").hidden ? [] : inOrder($("pinned"))), ...inOrder($("feed"))])];
+  const i = ids.indexOf(openId);
+  if (i < 0) return {};
+  if (ids !== amongRelated && i > ids.length - 6) loadMore(); // close to the end: bring the next batch in time
+  return { prev: ids[i - 1], next: ids[i + 1] };
+}
+// Moves the open note on to its neighbour. The address follows, but Back still closes the note rather than walking
+// back through every note swiped past, and the board behind keeps the note's card in view.
+async function stepNote(id) {
+  await flushSave();
+  if (Object.keys(pending).length && navigator.onLine) return false; // not saved, and the note says so: stay on it
+  history.replaceState(history.state?.note ? { ...history.state, note: id } : history.state, "", `/n/${id}`);
+  const c = document.querySelector(`#pinned .card[data-id="${id}"], #feed .card[data-id="${id}"]`);
+  const r = c?.getBoundingClientRect();
+  if (r && (r.bottom < 0 || r.top > innerHeight)) c.scrollIntoView({ block: "center", behavior: "instant" });
+  openNote(id, false, c, true);
+  return true;
+}
+
+async function openNote(id, push = true, from = null, stepping = false) {
+  const turn = ++noteTurn; // only the latest note asked for may fill the view
+  openId = id;
+  if (from && !stepping) { const list = from.closest(".related, .dr-board"); amongRelated = list ? inOrder(list) : null; }
   if (push) { history.pushState({ note: id }, "", `/n/${id}`); track("note_open", { note_id: id }); } // HOP-63: a tap on a card
   // A card inside the note view (Related) opens in place; only a card on the board expands.
   // The tapped card still says what the loading view should look like (a spread or one column).
@@ -3028,6 +3058,7 @@ async function openNote(id, push = true, from = null) {
   const settled = from && canMorph() ? morph(false, cardParts(from), sheetParts, show).finished.catch(() => {}) : (show(), null);
   try {
     const [{ note: n, related }] = await Promise.all([noteLoad(id), settled]);
+    if (turn !== noteTurn) return;
     state.note = n; state.tagEdit = false; n.title0 = n.title || "";
     setEditorChrome(n);
     const binBar = n.deleted_at ? binBanner(n) : null;
@@ -3085,11 +3116,12 @@ async function openNote(id, push = true, from = null) {
     if (spread) galleryOpen(n, related);
     requestAnimationFrame(() => { autosize(title); autosize(bodyBox); });
     $("d-body").scrollTop = 0; $("d-sheet").classList.remove("risen");
-  } catch (e) { body.replaceChildren(el("p", { class: "muted" }, e.message)); }
+  } catch (e) { if (turn === noteTurn) body.replaceChildren(el("p", { class: "muted" }, e.message)); }
 }
 
 async function closeDetail() {
-  const id = state.note?.id;
+  noteTurn++;
+  const id = state.note?.id ?? openId;
   await flushSave();
   const hide = () => {
     $("detail").hidden = true; document.body.style.overflow = ""; state.note = null; feedClips();
@@ -3125,7 +3157,7 @@ $("detail").addEventListener("click", (e) => { if (e.target.id === "detail") $("
 // follows your finger; let go past a short distance, or flick, and it closes. Otherwise it springs back.
 (function pullToDismiss() {
   const sheet = $("d-sheet"), body = $("d-body"), overlay = $("detail");
-  let y0 = null, dy = 0, t0 = 0, pulling = false;
+  let y0 = null, x0 = 0, dy = 0, t0 = 0, pulling = false;
   // Under reduced motion the sheet still follows the finger (that is the finger's own movement), but it settles or
   // leaves at once instead of gliding.
   const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -3137,13 +3169,15 @@ $("detail").addEventListener("click", (e) => { if (e.target.id === "detail") $("
   sheet.addEventListener("touchstart", (e) => {
     y0 = null;
     if (e.touches.length !== 1 || body.scrollTop > 0 || e.target.closest(".pop, .pg-whole, img.zoomed")) return;
-    y0 = e.touches[0].clientY; dy = 0; t0 = Date.now(); pulling = false;
+    y0 = e.touches[0].clientY; x0 = e.touches[0].clientX; dy = 0; t0 = Date.now(); pulling = false;
   }, { passive: true });
   sheet.addEventListener("touchmove", (e) => {
     if (y0 == null) return;
     if (e.touches.length > 1 && !pulling) { y0 = null; return; } // a second finger: a pinch, not a pull
     dy = e.touches[0].clientY - y0;
     if (!pulling) {
+      const dx = Math.abs(e.touches[0].clientX - x0);
+      if (dx > 10 && dx > Math.abs(dy) * 1.5) { y0 = null; return; } // sideways: a swipe to the next note (HOP-46)
       if (dy < 0 || body.scrollTop > 0) { y0 = null; return; } // scrolling up into the note: leave it alone
       // From the very first downward move, take the gesture away from the browser so the note
       // never scrolls (or bounces) underneath while the sheet is moving.
@@ -3173,6 +3207,82 @@ $("detail").addEventListener("click", (e) => { if (e.target.id === "detail") $("
   };
   sheet.addEventListener("touchend", end);
   sheet.addEventListener("touchcancel", end);
+})();
+
+// Swipe sideways to the next or previous note (HOP-46, touch screens): the note follows the finger, and past a third of
+// the width, or on a flick, it leaves and its neighbour comes in from the other side. Left goes on to the next (older)
+// note, right back to the one before; at either end it only gives a little. It starts away from the screen's edges,
+// which are Android's back gesture, and never on something that uses the sideways drag itself.
+(function swipeNotes() {
+  const sheet = $("d-sheet"), body = $("d-body"), EDGE = 40;
+  const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let g = null, moving = false;
+  const slides = (t) => { // inside something that scrolls sideways
+    for (let e = t; e && e !== body; e = e.parentElement)
+      if (e.scrollWidth > e.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(e).overflowX)) return true;
+    return false;
+  };
+  const glide = (x, dur, ease) => new Promise((done) => {
+    if (still()) { body.style.transition = "none"; body.style.transform = x ? `translateX(${x}px)` : ""; return done(); }
+    body.style.transition = `transform var(${dur}) var(${ease})`; body.style.transform = `translateX(${x}px)`;
+    setTimeout(done, 1000 * parseFloat(getComputedStyle(body).transitionDuration));
+  });
+  const settle = () => { body.style.transition = ""; body.style.transform = ""; sheet.classList.remove("swiping"); };
+  sheet.addEventListener("touchstart", (e) => {
+    if (g?.sideways) { g = null; glide(0, "--dur-exit", "--ease-sheet").then(settle); return; } // a second finger: let go
+    g = null;
+    const t = e.touches[0], el0 = e.target;
+    if (moving || e.touches.length !== 1 || !el0.closest("#d-body") || !$("d-stage").hidden) return;
+    if (t.clientX < EDGE || t.clientX > innerWidth - EDGE) return;
+    if (el0.closest("video, iframe, img.zoomed, input, select, .pg-whole") || slides(el0)) return;
+    if (el0 === document.activeElement && el0.matches("textarea")) return; // writing: the drag may be moving the cursor
+    g = { x: t.clientX, y: t.clientY, dx: 0, t: Date.now(), sideways: false };
+  }, { passive: true });
+  sheet.addEventListener("touchmove", (e) => {
+    if (!g) return;
+    if (e.touches.length > 1 && !g.sideways) { g = null; return; }
+    const dx = e.touches[0].clientX - g.x, dy = e.touches[0].clientY - g.y;
+    if (!g.sideways) {
+      if (sheet.classList.contains("pulling") || Math.abs(dy) > 10 && Math.abs(dy) >= Math.abs(dx)) { g = null; return; }
+      if (Math.abs(dx) <= 10 || Math.abs(dx) <= Math.abs(dy) * 1.5) return;
+      Object.assign(g, neighbours(), { sideways: true });
+      if (dx < 0 ? g.next : g.prev) loadAhead(dx < 0 ? g.next : g.prev);
+      document.activeElement?.blur?.();
+      body.style.transition = "none"; sheet.classList.add("swiping");
+    }
+    if (e.cancelable) e.preventDefault();
+    g.dx = dx;
+    body.style.transform = `translateX(${(dx < 0 ? g.next : g.prev) ? dx : dx * 0.2}px)`;
+  }, { passive: false });
+  const end = async (e) => {
+    const was = g; g = null;
+    if (!was?.sideways) return;
+    const to = was.dx < 0 ? was.next : was.prev, way = was.dx < 0 ? -1 : 1, far = Math.abs(was.dx);
+    const flick = far / Math.max(1, Date.now() - was.t) > 0.5 && far > 40;
+    if (e.type === "touchcancel" || !to || !(far > innerWidth / 3 || flick)) { await glide(0, "--dur-exit", "--ease-sheet"); if (!g?.sideways) settle(); return; }
+    moving = true;
+    await glide(way * innerWidth, "--dur-state", "--ease-out");
+    // The note may have been closed while it slid away (Back pressed): leave it closed.
+    if (!$("detail").hidden && await stepNote(to)) {
+      body.style.transition = "none"; body.style.transform = `translateX(${-way * innerWidth}px)`;
+      body.getBoundingClientRect(); // the new note starts from the far side
+    }
+    await glide(0, "--dur-enter", "--ease-sheet");
+    settle(); moving = false;
+  };
+  sheet.addEventListener("touchend", end);
+  sheet.addEventListener("touchcancel", end);
+  // Computer: the arrow keys do the same. In the gallery they step through a note's pictures when it has several, and
+  // Shift with an arrow always moves between notes.
+  addEventListener("keydown", (e) => {
+    if ((e.key !== "ArrowLeft" && e.key !== "ArrowRight") || e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
+    if ($("detail").hidden || !$("viewer").hidden || e.target.closest?.("input, textarea, select, [contenteditable]")) return;
+    if ([...document.querySelectorAll(".overlay:not([hidden])")].some((o) => o.id !== "detail")) return;
+    if (!e.shiftKey && !$("d-stage").hidden && gal.imgs.length > 1) return;
+    e.preventDefault();
+    const to = neighbours()[e.key === "ArrowRight" ? "next" : "prev"];
+    if (to) stepNote(to);
+  });
 })();
 
 // Pinch to zoom an image in the note view (Keith's pick: it stays zoomed). Two fingers zoom it, from 1x to 4x,
@@ -3438,7 +3548,7 @@ function readShare() {
   let url = p.get("url") || "", text = p.get("text") || "", title = p.get("title") || "";
   // Android usually puts the link in "text"; pull it out.
   if (!url) { const m = text.match(/https?:\/\/\S+/); if (m) { url = m[0]; text = text.replace(m[0], "").trim(); } }
-  state.share = { url, text, title, images: Number(p.get("images") || 0) };
+  state.share = { url, text, title, images: Number(p.get("images") || 0), arrived: true };
   history.replaceState({}, "", "/");
 }
 
@@ -3486,10 +3596,21 @@ async function saveShare(s) {
     else if (r.joined) toast(`Added to ${r.joined.title || "the note before"}`, { label: "Undo", onclick: () => unjoinShare(r.joined, payload) });
     else toast(savedMessage(r), { label: "Add note", onclick: () => openCapture(s, r.saved) });
     if (!state.q && !state.archived) resetFeed();
+    if (s.arrived) backToSharer(r.already || r.joined ? 2600 : 1600);
   } catch (err) {
     openCapture(s);
     toast(`Not saved yet: ${err.message}`);
   }
+}
+// HOP-51: once a share is saved, the installed app closes itself, so Keith lands back where he shared from. The toast
+// stays long enough to read, and touching the screen (Add note, or anything else) keeps Hopper open. Chrome only lets
+// a window close itself when it has no history, so a Hopper that was already open stays as it was, toast and all.
+function backToSharer(ms) {
+  if (!matchMedia("(display-mode: standalone)").matches || !flipped()) return;
+  const events = ["pointerdown", "keydown"];
+  const stop = () => { clearTimeout(timer); for (const ev of events) removeEventListener(ev, stop, true); };
+  const timer = setTimeout(() => { stop(); if (history.length <= 1) window.close(); }, ms);
+  for (const ev of events) addEventListener(ev, stop, true);
 }
 async function unjoinShare(j, payload) {
   toast("Undoing…", null, 0);

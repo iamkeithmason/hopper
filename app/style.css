@@ -318,7 +318,9 @@ main { padding: var(--space-6) var(--gutter) var(--space-40); }
 .quiet-input { border-bottom: 1px solid var(--faint); margin: var(--space-6) 0 var(--space-10); font-size: var(--fs-body); line-height: var(--lh-body); }
 
 .detail { position: relative; display: flex; flex-direction: column; padding: 0; overflow: hidden; will-change: transform; }
-.detail.pulling .d-body { overflow: hidden; }
+.detail.pulling .d-body, .detail.swiping .d-body { overflow: hidden; }
+/* HOP-46: sideways drags go to the swipe between notes; scrolling and pinching stay the browser's. */
+.d-body { touch-action: pan-y pinch-zoom; }
 .editor-bar, .editor-foot { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-8) var(--space-10); flex: none; }
 .editor-foot { border-top: 1px solid var(--line); padding-bottom: calc(env(safe-area-inset-bottom) + var(--space-8)); }
 .d-body { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 0 var(--space-20) var(--space-24); }
@@ -706,7 +708,7 @@ body.file-over main { outline: 2px dashed var(--mid); outline-offset: -6px; } /*
 
 /* Pinch to zoom an image in a note: it stays zoomed, clipped to its own box; drag to look around, double-tap to fit
    (app.js pinchZoom). */
-#d-body img { touch-action: pan-x pan-y; transform-origin: 0 0; }
+#d-body img { touch-action: pan-y; transform-origin: 0 0; }
 #d-body img.zoomed { will-change: transform; }
 
 /* A note's picture full screen (7 Dec 2026): above the note, on the stage's dark ground, the picture as large as the
