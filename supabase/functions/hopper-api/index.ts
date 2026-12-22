@@ -3,6 +3,7 @@ import postgres from "npm:postgres@3.4.4";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { decodeBase64 } from "jsr:@std/encoding@1/base64";
 import { readPrice, type Price } from "./price.ts";
+import { choices, type Facts, FILTER_KINDS, passes, siteOf, validFilter } from "./filters.ts";
 import { decode, INLINE_MAX, INLINE_MIN_PX, PAGE_TEXT_MAX, readableParts, type InlinePic } from "./readable.ts";
 // Most pictures Keith can put on one note from the app: a gallery of dropped screenshots (raised from 4, 9 Dec 2026).
 const NOTE_IMAGES = 12;
@@ -662,7 +663,7 @@ async function plainSearch(q: string) {
 // ---------- Narrowing a search step by step (HOP-92, 16 Dec 2026) ----------
 // A chip is one step: { t: "word", v } searched by meaning; { t: "time", from, to } when it was saved (from inclusive,
 // to exclusive); { t: "kind", v: board key }; { t: "colour", v: colour words, hex }; { t: "project", v: id };
-// { t: "not", v } leaves out notes with that word. The app sends what Keith typed as { raw } and gets back what Hopper
+// { t: "not", v } leaves out notes with that word; { t: "site" | "route" | "holds", v } are the feed's filters (HOP-65). The app sends what Keith typed as { raw } and gets back what Hopper
 // read it as, so "last month", "app screens", "navy", "-chairs" or a project's name each become their own kind of chip.
 type Chip = { t: string; v?: string; label: string; from?: string; to?: string; hex?: string };
 const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
@@ -717,6 +718,12 @@ async function readChip(raw: string): Promise<Chip | null> {
   const time = timeChip(r);
   if (time) return time;
   const low = r.toLowerCase();
+  // A web address's site ("pinterest.com") is a site filter, when a note links there.
+  const host = low.match(/^(?:https?:\/\/)?((?:[a-z0-9-]+\.)+[a-z]{2,})\/?$/)?.[1];
+  if (host) {
+    const site = siteOf(host);
+    if ([...(await noteFacts()).values()].some((f) => passes(f, { t: "site", v: site.v }))) return { t: "site", ...site };
+  }
   const board = BOARDS.find((b) => b.name.toLowerCase() === low || b.words.includes(low));
   if (board) return { t: "kind", v: board.key, label: board.name };
   const col = colourInQuery(r);
@@ -726,7 +733,22 @@ async function readChip(raw: string): Promise<Chip | null> {
   return { t: "word", v: r, label: r };
 }
 // The chips a search came with: ones Hopper has read already pass through (checked), typed ones ({ raw }) are read.
-const CHIP_KINDS = new Set(["word", "time", "kind", "colour", "project", "not"]);
+const CHIP_KINDS = new Set(["word", "time", "kind", "colour", "project", "not", ...FILTER_KINDS]);
+const isFilter = (c: Chip) => (FILTER_KINDS as string[]).includes(c.t);
+// What the filters read of each live, unlocked note (HOP-65): how it arrived, its links' hosts and kind, its pictures.
+async function noteFacts(ids: string[] | null = null): Promise<Map<string, Facts>> {
+  const rows = await sql`
+    select n.id, n.capture_route as route,
+      (select array_agg(distinct lower(substring(l.url from '^https?://([^/?#:]+)'))) from hopper.note_links l where l.note_id = n.id) as hosts,
+      (select l.kind from hopper.note_links l where l.note_id = n.id
+         order by case l.kind when 'video' then 0 when 'audio' then 1 when 'pdf' then 2 else 3 end limit 1) as link_kind,
+      (select count(*)::int from hopper.attachments a where a.note_id = n.id and a.storage_path is not null
+         and (a.image_role is null or a.image_role = 'figure')) as pictures,
+      exists (select 1 from hopper.attachments a where a.note_id = n.id and a.video_path is not null) as clip
+    from hopper.notes n where not n.is_locked and n.deleted_at is null
+      ${ids ? sql`and n.id = any(${sql.array(ids)}::uuid[])` : sql``}`;
+  return new Map(rows.map((r: any) => [r.id, r as Facts]));
+}
 async function parseChipsAsync(list: any): Promise<Chip[]> {
   const out: Chip[] = [];
   for (const c of Array.isArray(list) ? list.slice(0, 12) : []) {
@@ -735,13 +757,15 @@ async function parseChipsAsync(list: any): Promise<Chip[]> {
     if (c.t === "time" && !(/^\d{4}-\d\d-\d\d$/.test(c.from) && /^\d{4}-\d\d-\d\d$/.test(c.to))) continue;
     if (c.t === "kind" && !BOARDS.some((b) => b.key === c.v)) continue;
     if (c.t !== "time" && typeof c.v !== "string") continue;
+    if (isFilter(c) && !validFilter(c)) continue;
     out.push({ t: c.t, v: c.v, label: c.label.slice(0, 80), from: c.from, to: c.to, hex: c.hex });
   }
   return out;
 }
 // With no words to search by, a chip search starts from what its first kind or colour chip holds (the whole board, or
 // every picture in the colour, most of it first), else from every note, newest first, in the time and projects asked for.
-async function chipBase(chips: Chip[]): Promise<{ rows: any[]; colour?: any; board?: any }> {
+// whole: every note, not the newest 400, for filters (their results come in pages).
+async function chipBase(chips: Chip[], whole = false): Promise<{ rows: any[]; colour?: any; board?: any }> {
   const live = (ids: string[]) => sql`select n.* from hopper.note_cards n
     where n.id = any(${sql.array(ids)}::uuid[]) and not n.is_locked and n.deleted_at is null`;
   const kind = chips.find((c) => c.t === "kind"), col = chips.find((c) => c.t === "colour");
@@ -765,13 +789,18 @@ async function chipBase(chips: Chip[]): Promise<{ rows: any[]; colour?: any; boa
     ${from ? sql`and n.created_at >= ${from}::date and n.created_at < ${to}::date` : sql``}
     ${projects.length ? sql`and n.id in (select note_id from hopper.note_projects where confirmed group by note_id
         having count(distinct project_id) filter (where project_id = any(${sql.array(projects)}::uuid[])) = ${projects.length})` : sql``}
-    order by n.created_at desc limit 400`;
+    order by n.created_at desc limit ${whole ? 5000 : 400}`;
   return { rows };
 }
 // Keeps the notes that pass every chip other than words (which the search itself used).
 async function narrowBy(found: any[], chips: Chip[]) {
   let out = found;
   const ids = () => out.map((r: any) => r.id);
+  const filters = chips.filter(isFilter);
+  if (filters.length && out.length) {
+    const facts = await noteFacts(ids());
+    out = out.filter((r: any) => filters.every((c) => passes(facts.get(r.id), c)));
+  }
   for (const c of chips) {
     if (!out.length) break;
     if (c.t === "time") out = out.filter((r: any) => { const d = iso(new Date(r.created_at)); return d >= c.from! && d < c.to!; });
@@ -2371,15 +2400,31 @@ Deno.serve(async (req: Request) => {
         const words = [...chips.filter((c) => c.t === "word").map((c) => c.v), q].filter(Boolean).join(" ");
         let found: any[], colour: any = null, named: any = null, boardIds: string[] = [], board: any = null;
         if (words) ({ found, colour, named, boardIds } = await plainSearch(words));
-        else { const base = await chipBase(chips); found = base.rows; colour = base.colour ?? null; if (base.board) { board = base.board; boardIds = []; } }
+        else { const base = await chipBase(chips, chips.some(isFilter)); found = base.rows; colour = base.colour ?? null; if (base.board) { board = base.board; boardIds = []; } }
         found = await narrowBy(found, chips);
+        // HOP-65: a filter can leave hundreds of notes, so the app takes the results in pages ({ limit, offset }).
+        const limit = Number(b.limit) > 0 ? Math.min(Number(b.limit), 100) : null, offset = limit ? Math.max(0, Number(b.offset) || 0) : 0;
+        const page = limit ? found.slice(offset, offset + limit) : found;
+        const next = limit && offset + limit < found.length ? offset + limit : null;
+        if (offset) return json({ notes: await cards(page), next, total: found.length });
         const narrow = await narrowSuggestions(found, chips);
         // HOP-63: Keith searched in the app. Only the query's length is kept, never its words.
         const device = b.device === "phone" || b.device === "desktop" ? b.device : null;
         await sql`insert into hopper.ui_events (event, actor, device, query_len, result_ids)
                   values ('search', 'keith', ${device}, ${words.length}, ${sql.array(found.map((r: any) => r.id))}::uuid[])`.catch(() => {});
-        return json({ notes: await cards(found), colour, chips, narrow, total: found.length,
+        return json({ notes: await cards(page), next, colour, chips, narrow, total: found.length,
           board: named ? { key: named.board.key, name: named.board.name, notes: boardIds.length, narrowed: Boolean(named.rest) } : board });
+      }
+      case "filters": {
+        // HOP-65: the filter sheet's choices for the notes a search or project holds, each with its count, and how many
+        // notes pass what's picked. No words are kept.
+        const chips = await parseChipsAsync(b.chips);
+        const words = chips.filter((c) => c.t === "word").map((c) => c.v).join(" ");
+        const rest = chips.filter((c) => !isFilter(c)), picked = chips.filter(isFilter);
+        const plain = !rest.length;
+        const found = plain ? null : await narrowBy(words ? (await plainSearch(words)).found : (await chipBase(rest, true)).rows, rest);
+        const facts = [...(await noteFacts(found ? found.map((r: any) => r.id) : null)).values()];
+        return json({ ...choices(facts, picked), chips, total: facts.filter((f) => picked.every((c) => passes(f, c))).length });
       }
       case "note": {
         const [n] = await sql`select * from hopper.notes where id = ${b.id}`;

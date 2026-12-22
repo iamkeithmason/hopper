@@ -1356,7 +1356,7 @@ function resetFeed() {
   renderSortHead();
   if (state.books) { $("feed").gen = ($("feed").gen || 0) + 1; layout($("feed")); $("status").textContent = ""; $("pinned-wrap").hidden = true; window.scrollTo({ top: 0, behavior: "instant" }); showEmpty(null); loadBooks(); return; }
   if (state.boards) { window.scrollTo({ top: flipped() ? document.scrollingElement.scrollHeight : 0, behavior: "instant" }); return; }
-  state.oldest = null; state.binOffset = 0; state.done = false; layout($("feed")); $("status").textContent = ""; showEmpty(null);
+  state.oldest = null; state.binOffset = 0; state.searchNext = 0; state.done = false; layout($("feed")); $("status").textContent = ""; showEmpty(null);
   // On the flipped phone feed the newest notes are at the bottom, so a fresh board starts there.
   window.scrollTo({ top: flipped() ? document.scrollingElement.scrollHeight : 0, behavior: "instant" });
   loadPinned();
@@ -1405,7 +1405,13 @@ async function loadMore() {
       if (await placeSized($("feed"), notes.map(card), gen)) state.done = true;
     } else if (state.q) {
       // Step-by-step search (HOP-92): the chips so far, and what's still being typed.
-      const { notes, board = null, colour = null, chips = null, narrow = [], total = notes?.length ?? 0 } = await api({ action: "search", q: state.typed, chips: state.chips, device: device() });
+      // A filter can leave hundreds of notes, so its results load in pages as you scroll (HOP-65).
+      const paged = state.chips.some(isFilterChip), from = paged ? state.searchNext || 0 : 0;
+      const { notes, board = null, colour = null, chips = null, narrow = [], total = notes?.length ?? 0, next = null } = await api({ action: "search", q: state.typed, chips: state.chips, device: device(),
+        ...(paged ? { limit: 60, offset: from } : {}) });
+      if (from) {
+        if (await placeSized($("feed"), notes.map(card), gen)) { state.searchNext = next; state.done = !next; }
+      } else {
       if ($("feed").gen === gen && chips) { state.chips = chips; state.narrow = narrow; syncQ(); }
       if (await placeSized($("feed"), notes.map(card), gen)) {
         // A search that names a smart board ("app screenshots") brings the whole board first, and says so.
@@ -1418,15 +1424,16 @@ async function loadMore() {
         const stepped = state.chips.length > 0 && !one;
         if (!notes.length) showEmpty(emptyState({ icon: "magnifying-glass", small: true, title: `Nothing close to “${state.q}”`,
           text: stepped ? "Take a step away: tap × on a chip to widen the search." : "Search goes by meaning: try fewer or plainer words." }));
-        $("status").replaceChildren(...[...(notes.length && !stepped ? dots : []), !notes.length ? null
+        holdBottom(() => $("status").replaceChildren(...[...(notes.length && !stepped ? dots : []), !notes.length ? null
           : stepped ? `${plural(total, "note")} for ${chipWords()}`
           : one === "kind" && board ? `${plural(total, "note")} in ${board.name}. `
           : one === "colour" && colour ? `${plural(colour.notes, "note")} with ${colour.name} in their pictures, most ${colour.name} first.`
           : colour ? colourStatus(colour)
           : board && !board.narrowed ? `All ${plural(board.notes, "note")} in ${board.name} first, then other close matches. `
           : board ? `Closest matches for “${state.q}”, ${board.name} first among equals. ` : `Closest matches for “${state.q}”`,
-          notes.length && !colour ? open : null].filter(Boolean));
-        state.done = true;
+          notes.length && !colour ? open : null].filter(Boolean)));
+        state.searchNext = next; state.done = !next;
+      }
       }
     } else {
       const stacked = state.stacked && !state.archived && !state.kind;
@@ -1515,12 +1522,88 @@ function dropChip(i) {
   syncQ();
   if (state.q) resetFeed(); else { renderBar(); resetFeed(); }
 }
+// ---------- Filter notes (HOP-65, 22 Dec 2026; Keith wanted all three) ----------
+// By the site a link is from, how the note arrived, and what it holds. The sheet offers each with its count among the
+// notes on screen's project, board or search; one of each can be picked, and each pick becomes a chip on the search.
+const FILTERS = [["site", "Site"], ["route", "How it arrived"], ["holds", "What it holds"]];
+const isFilterChip = (c) => FILTERS.some(([t]) => t === c.t);
+const HOLDS_ICON = { video: "m-video", audio: "m-audio", pdf: "m-pdf", set: "m-set", link: "m-link", picture: "image", note: "edit" };
+const flt = { base: [], picks: [], had: "", data: null, find: "", turn: 0 };
+const pickKey = () => flt.picks.map((c) => `${c.t}:${c.v}`).sort().join();
+function openFilter() {
+  const typed = $("q").value.trim() || state.typed;
+  const p = !state.q && !state.boards && projectById(state.project), k = !state.q && state.kind && state.kinds.find((x) => x.key === state.kind);
+  flt.base = [...state.chips.filter((c) => !isFilterChip(c)), typed ? { raw: typed } : null,
+    p ? { t: "project", v: p.id, label: p.name } : null, k ? { t: "kind", v: k.key, label: k.name } : null].filter(Boolean);
+  flt.picks = state.chips.filter(isFilterChip); flt.had = pickKey(); flt.data = null; flt.find = "";
+  $("fl-head").textContent = flt.base.length ? `Filter ${flt.base.map(chipText).join(" · ")}` : "Filter all notes";
+  $("fl-groups").replaceChildren(el("p", { class: "muted" }, "Counting…"));
+  $("fl-go").textContent = "Show notes"; $("fl-go").disabled = true; $("fl-clear").hidden = !flt.picks.length;
+  $("filter-sheet").hidden = false;
+  countFilter();
+}
+async function countFilter() {
+  const turn = ++flt.turn;
+  try {
+    const r = await api({ action: "filters", chips: [...flt.base, ...flt.picks] });
+    if (turn !== flt.turn) return;
+    flt.data = r; renderFilter();
+  } catch (e) { if (turn === flt.turn) $("fl-groups").replaceChildren(el("p", { class: "muted" }, `Couldn't count the notes: ${e.message}`)); }
+}
+function pickFilter(c) {
+  const on = flt.picks.some((x) => x.t === c.t && x.v === c.v);
+  flt.picks = [...flt.picks.filter((x) => x.t !== c.t), ...(on ? [] : [{ t: c.t, v: c.v, label: c.label }])];
+  $("fl-go").disabled = true;
+  renderFilter(); countFilter();
+}
+const SITES_SHOWN = 8;
+function filterChips(t) {
+  const all = flt.data[t] || [], f = flt.find.toLowerCase(), picked = flt.picks.find((c) => c.t === t);
+  let show = all;
+  if (t === "site") {
+    show = f ? all.filter((c) => c.label.toLowerCase().includes(f)).slice(0, 20) : all.slice(0, SITES_SHOWN);
+    const mine = picked && all.find((c) => c.v === picked.v);
+    if (mine && !show.includes(mine)) show = [mine, ...show];
+  }
+  return show.length ? show.map((c) => el("button", { type: "button", class: `qchip sugg ${c.t}`, "aria-pressed": String(picked?.v === c.v), onclick: () => pickFilter(c) },
+    ...[chipMark(c), el("span", {}, c.label), el("span", { class: "qc-n" }, c.count.toLocaleString("en-GB"))].filter(Boolean)))
+    : [el("p", { class: "muted" }, f && t === "site" ? "No site matches that." : "Nothing here to filter by.")];
+}
+function renderFilter() {
+  const total = flt.data.total, sites = flt.data.site || [];
+  const find = sites.length > SITES_SHOWN ? el("input", { type: "search", class: "quiet-input", id: "fl-find", placeholder: `Find one of ${sites.length} sites…`, autocomplete: "off", "aria-label": "Find a site" }) : null;
+  const groups = FILTERS.map(([t, label]) => el("section", { class: "fl-group", "data-group": t }, el("h3", {}, label), t === "site" ? find : null, el("div", { class: "fl-chips" }, ...filterChips(t))));
+  const typing = document.activeElement?.id === "fl-find";
+  $("fl-groups").replaceChildren(...groups);
+  if (find) {
+    find.value = flt.find;
+    find.addEventListener("input", () => { flt.find = find.value.trim(); find.parentElement.querySelector(".fl-chips").replaceChildren(...filterChips("site")); });
+    if (typing) find.focus();
+  }
+  $("fl-go").textContent = total ? `Show ${plural(total, "note")}` : "No notes match"; $("fl-go").disabled = !total;
+  $("fl-clear").hidden = !flt.picks.length;
+}
+$("filter-btn").addEventListener("click", openFilter);
+$("fl-clear").addEventListener("click", () => { flt.picks = []; $("fl-go").disabled = true; renderFilter(); countFilter(); });
+$("fl-form").addEventListener("submit", (e) => {
+  e.preventDefault(); closeOverlay("filter-sheet");
+  if (pickKey() === flt.had) return; // nothing changed: stay where you were
+  const chips = [...flt.base, ...flt.picks];
+  setView(null); state.project = null; state.kind = null; state.topic = null; state.topics = []; renderPills(); $("subpills").hidden = true;
+  clearTimeout(searchTimer);
+  startSearch(""); state.chips = chips; syncQ(); resetFeed();
+});
+$("filter-sheet").addEventListener("click", (e) => { if (e.target.id === "filter-sheet") closeOverlay("filter-sheet"); });
+addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("filter-sheet").hidden) { e.preventDefault(); closeOverlay("filter-sheet"); } });
+
 // A chip's mark: a colour's swatch, a project's ink, a clock for a time, a folder for a kind.
 function chipMark(c) {
   if (c.t === "colour") return el("span", { class: "colour-dot", style: `background:${c.hex}`, "aria-hidden": "true" });
   if (c.t === "project") { const p = projectById(c.v); return p ? projIcon(p) : icon("folder"); }
   if (c.t === "time") return icon("clock");
   if (c.t === "kind") return icon("folder");
+  if (c.t === "site") return icon("m-link");
+  if (c.t === "holds") return icon(HOLDS_ICON[c.v]);
   return null;
 }
 function chipEl(c, i) {
@@ -1544,8 +1627,9 @@ function renderNarrow() {
   $("narrow").replaceChildren(...(sugg.length ? [el("span", { class: "qn-lab" }, "Narrow"), ...sugg] : []));
   $("narrow").hidden = !sugg.length;
   const row = $("lb-narrow");
-  row.replaceChildren(...state.chips.map(chipEl), ...(state.q ? state.narrow.map(suggestEl) : [])); // its own copies: a node lives in one place
-  row.hidden = !state.q || !(state.chips.length || sugg.length);
+  const filter = state.q ? el("button", { type: "button", class: "qchip filter", onclick: openFilter }, icon("filter"), el("span", {}, "Filter")) : null;
+  row.replaceChildren(...state.chips.map(chipEl), ...(filter ? [filter] : []), ...(state.q ? state.narrow.map(suggestEl) : [])); // its own copies: a node lives in one place
+  row.hidden = !state.q;
   row.scrollLeft = 0;
 }
 
@@ -4063,6 +4147,7 @@ function renderNav() {
     ["Archived", "archive", () => { closeNav(); openView("archived"); }, state.archived],
   ].filter(([l]) => match(l));
   if (views.length) kids.push(group("Views"), ...views.map(([l, i, fn, on]) => row(l, i, on, fn)));
+  if (match("Filter notes")) kids.push(row("Filter notes…", "filter", state.chips.some(isFilterChip), () => { closeNav(); openFilter(); }));
   // Picking a view from Archived, the Bin or an open stack goes back to the feed in that view.
   if (!fl) kids.push(group("Feed"), el("div", { class: "ns-seg" }, stackSwitch((on) => {
     closeNav();
