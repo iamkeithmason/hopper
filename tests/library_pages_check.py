@@ -100,6 +100,8 @@ def run(view):
         check(abs(box[0][0] - box[1][0]) < 1 and abs(box[3][0] - box[1][0]) < 1, f"the page fills its frame ({box[0][0]:.0f}, {box[1][0]:.0f}, {box[3][0]:.0f})")
         check(box[2][1] <= h - (100 if phone else 0), f"the timeline and controls are on the first screen ({box[2][1]:.0f} of {h})")
         check("How to borrow it" in pg.inner_text(".pg-facts") and pg.locator(".pg-line button").count() == 7, "the page shows what to borrow, and a timeline of its sections")
+        pair = pg.evaluate("() => [...document.querySelectorAll('.pg-lead .lib-acts > *')].map((b) => { const c = getComputedStyle(b); return [Math.round(b.getBoundingClientRect().height), c.borderTopLeftRadius, c.fontSize, c.fontWeight]; })")
+        check(len(pair) == 2 and pair[0] == pair[1], f"Open note and Visit the site are one shape and size ({pair})")
         pg.locator(".pg-line button").nth(3).click(); pg.wait_for_timeout(150)
         check(pg.inner_text(".pg-now").startswith("Made-up pricing") and abs(top() - 2100 * k) < 3, "the timeline jumps")
         pg.locator(".pg-line button").last.click(); pg.wait_for_timeout(150)

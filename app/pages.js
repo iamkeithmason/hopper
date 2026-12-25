@@ -80,7 +80,7 @@ export function createPages({ $, el, icon, api, plural, fmtDate, openNote, close
     return [el("div", { class: "lib-dock" }, back("All sites", { shelf: "pages", by: "site" })),
       el("div", { class: "lib-lead pg-lead" }, el("div", {}, el("h2", {}, p.name), p.summary ? el("p", { class: "muted" }, p.summary) : null),
         el("div", { class: "lib-acts" }, el("button", { type: "button", class: "primary", onclick: () => openNote(p.note) }, "Open note"),
-          el("a", { class: "chip-btn", href: p.url, target: "_blank", rel: "noreferrer" }, "Visit the site"))),
+          el("a", { class: "second", href: p.url, target: "_blank", rel: "noreferrer" }, "Visit the site"))),
       p.unusable ? el("p", { class: "pg-warn" }, "A pop-up covers most of this capture. Capture the page again to see its design.") : null,
       el("div", { class: "pg-one" }, frame, facts),
       secs.length ? el("section", { class: "lib-group pg-under" }, el("h3", {}, "Sections", el("span", { class: "lib-m" }, String(secs.length))), el("div", { class: "pg-cols", "data-run": "" }, secs.map((s) => tile(s, true)))) : null];
@@ -177,8 +177,8 @@ export function createPages({ $, el, icon, api, plural, fmtDate, openNote, close
     $("ss-pic").replaceChildren(cut(s.p, s.top, s.bottom));
     $("ss-acts").replaceChildren(
       el("button", { type: "button", class: "primary", onclick: () => { hide(); if (here) jumpHere(s.i); else go({ shelf: "pages", site: s.p.id, at: s.i }, true); } }, "See it in the page"),
-      ...(place().kind === s.kind ? [] : [el("button", { type: "button", class: "chip-btn", onclick: () => { hide(); go({ shelf: "pages", kind: s.kind }, true); } }, `All ${lower(KINDS[s.kind][0])}`)]),
-      el("button", { type: "button", class: "chip-btn", onclick: () => { hide(); openNote(s.p.note); } }, "Open note"));
+      ...(place().kind === s.kind ? [] : [el("button", { type: "button", class: "second", onclick: () => { hide(); go({ shelf: "pages", kind: s.kind }, true); } }, `All ${lower(KINDS[s.kind][0])}`)]),
+      el("button", { type: "button", class: "second", onclick: () => { hide(); openNote(s.p.note); } }, "Open note"));
     box.hidden = false; box.querySelector(".sheet").scrollTop = 0;
     if (!inside) $("ss-close").focus();
     fullOf(s.p).then((d) => { if (open?.id !== id) return; [...$("ss-pic").querySelectorAll("img")].forEach((img, i) => { if (d.parts[i]) img.src = d.parts[i]; }); }).catch(() => {});

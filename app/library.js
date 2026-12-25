@@ -319,7 +319,7 @@ export function createLibrary({ $, el, icon, api, toast, plural, copyHex, fmtDat
     const copyCss = async () => { try { await navigator.clipboard.writeText(css()); toast("Copied the palette as CSS"); } catch { toast("Copying is blocked here"); } };
     const head = el("div", { class: "lib-head" }, el("h2", { id: "ls-title" }, s.title), s.summary && s.summary !== s.title ? el("p", { class: "muted" }, s.summary) : null,
       el("div", { class: "lib-acts" }, el("button", { type: "button", class: "primary", onclick: () => { hide(); openNote(s.note); } }, "Open note"),
-        colours.length ? el("button", { type: "button", class: "chip-btn", onclick: copyCss }, "Copy colours as CSS") : null));
+        colours.length ? el("button", { type: "button", class: "second", onclick: copyCss }, "Copy colours as CSS") : null));
     const t = save?.type, fams = (t?.families || []).map((f) => `${f.confidence === "high" ? "Looks like" : "May be"} ${f.name}.`).join(" ");
     const typeSect = s.styles.length ? sect("The type", el("p", {}, s.styles.map((x) => STYLES[x][0]).join(", "), "."), fams ? el("p", {}, fams) : null, t?.order ? el("p", { class: "muted" }, t.order) : null, t?.notes ? el("p", { class: "muted" }, t.notes) : null) : null;
     // The borrowing notes come numbered in one run: each on its own line.

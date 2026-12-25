@@ -93,7 +93,12 @@ textarea { resize: vertical; }
 .muted { color: var(--soft); } .center { text-align: center; }
 /* An icon inside text takes the text's size and colour, sitting on its baseline like a letter. */
 .t-icon { width: 1em; height: 1em; fill: currentColor; vertical-align: -0.125em; margin-right: var(--space-4); }
-.primary { background: var(--ink); color: var(--bg); border-radius: var(--radius-md); padding: var(--space-10) var(--space-16); font-weight: 600; }
+/* Buttons in a row of actions, in order of weight: .primary (filled, one to a row), .second (the same shape, outlined),
+   then a plain text button. The round .chip-btn is for a control on its own, never beside a .primary (Keith, 25 Dec 2026). */
+.primary, .second { border-radius: var(--radius-md); padding: var(--space-10) var(--space-16); font-weight: 600; }
+.primary { background: var(--ink); color: var(--bg); }
+.second { background: var(--card); color: var(--ink); box-shadow: var(--ring); }
+a.second { display: inline-block; text-decoration: none; }
 
 /* sign in */
 .signin-box { max-width: 340px; margin: 18vh auto 0; padding: 0 var(--space-20); text-align: center; }
@@ -168,10 +173,10 @@ header#top.hide { transform: translateY(-100%); }
      switches darken their text. */
   #new-btn:hover { scale: 1.06; }
   .wm-home:hover { opacity: .75; }
-  .chip-btn:hover { background: var(--chip); }
+  .chip-btn:hover, .second:hover { background: var(--chip); }
   .seg button:not(.on):not([aria-pressed="true"]):hover { color: var(--ink); }
 }
-@media (prefers-reduced-motion: no-preference) { .wm-home { transition: opacity var(--dur-state) var(--ease-out); } .chip-btn, .seg button { transition: scale var(--dur-press) var(--ease-out), background-color var(--dur-state) var(--ease-out), color var(--dur-state) var(--ease-out); } }
+@media (prefers-reduced-motion: no-preference) { .wm-home { transition: opacity var(--dur-state) var(--ease-out); } .chip-btn, .second, .seg button { transition: scale var(--dur-press) var(--ease-out), background-color var(--dur-state) var(--ease-out), color var(--dur-state) var(--ease-out); } }
 .pills { display: flex; gap: var(--space-16); overflow-x: auto; scrollbar-width: none; padding: var(--space-10) var(--space-4) var(--space-4); white-space: nowrap; }
 .pills::-webkit-scrollbar { display: none; }
 .pills button { padding: var(--space-4) 0; color: var(--mid); font-weight: 500; border-bottom: 2px solid transparent; }
@@ -1342,7 +1347,7 @@ body.sorting-drag .toast { visibility: hidden; }
 #home.in-library #feed, #home.in-library #more, #home.in-library #sort-head, #home.in-library #sort-empty, #home.in-library #empty { display: none; }
 .library { padding-bottom: var(--space-40); }
 .library button, .library-sheet button { text-align: left; }
-.library .seg button, .library .bk-pill, .library-sheet .bk-pill, .library .chip-btn, .library-sheet .primary, .library-sheet .chip-btn { text-align: center; }
+.library .seg button, .library .bk-pill, .library-sheet .bk-pill, .library .chip-btn, .library-sheet .primary, .library-sheet .second { text-align: center; }
 .lib-top { border-bottom: 1px solid var(--line); margin: var(--space-8) 0 var(--space-20); align-items: center; }
 .lib-shelves { display: flex; gap: var(--space-24); }
 .lib-shelves button { padding: var(--space-8) 0 var(--space-10); border-bottom: 2px solid transparent; font-family: var(--font-display); font-variation-settings: "opsz" 72; font-weight: 600; font-size: var(--fs-display); line-height: var(--lh-display); color: var(--soft); }
@@ -1408,7 +1413,6 @@ body.sorting-drag .toast { visibility: hidden; }
 .lib-head h2 { margin: 0; font-family: var(--font-display); font-variation-settings: "opsz" 72; font-weight: 600; font-size: var(--fs-display); line-height: var(--lh-display); overflow-wrap: anywhere; }
 .lib-head p { margin: var(--space-8) 0 0; }
 .lib-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); margin-top: var(--space-16); }
-.lib-acts .chip-btn { margin-left: 0; }
 .lib-head + .lib-shot { margin-top: var(--space-20); }
 .lib-sect { margin-top: var(--space-20); padding-top: var(--space-14); border-top: 1px solid var(--line); }
 .lib-col > .lib-sect:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
@@ -1491,7 +1495,6 @@ body.sorting-drag .toast { visibility: hidden; }
 .pg-lead h2 { overflow-wrap: anywhere; }
 .pg-lead p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .pg-lead .lib-acts { flex: none; margin: 0; }
-.pg-lead a.chip-btn { text-decoration: none; }
 .pg-warn { margin: 0 0 var(--space-16); }
 .pg-one { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: var(--space-32); align-items: start; }
 .pg-frame { border-radius: var(--radius-card); overflow: hidden; box-shadow: var(--ring); background: var(--card); }
