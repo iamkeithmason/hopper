@@ -5,6 +5,7 @@ import { decodeBase64 } from "jsr:@std/encoding@1/base64";
 import { readPrice, type Price } from "./price.ts";
 import { choices, type Facts, FILTER_KINDS, passes, siteOf, validFilter } from "./filters.ts";
 import { decode, INLINE_MAX, INLINE_MIN_PX, outlineOf, PAGE_TEXT_MAX, readableParts, type Heading, type InlinePic } from "./readable.ts";
+import { PICTURE_KINDS, type SaveRow, shelve } from "./library.ts";
 import { AUTO_FULL_PER_DAY, BORROWS, decide, MEDIA } from "./routing.ts";
 // Most pictures Keith can put on one note from the app: a gallery of dropped screenshots (raised from 4, 9 Dec 2026).
 const NOTE_IMAGES = 12;
@@ -55,6 +56,10 @@ const NOTE_IMAGES = 12;
 // Search by colour (10 Dec 2026): "search" reads colour words and hex codes in the query ("navy", "teal and orange",
 // "pale pink type", "#3a5f8a") and brings first the notes whose pictures carry them, from each picture's measured
 // palette; it returns colour { name, swatches, notes, order, board }. Measured numbers only, no model call.
+// Library (HOP-121): "library" gives the saved designs that aren't illustrations or photos, each with its feels, type
+// styles, palette and grid picture, and the list of feels; { pictures: true } gives the illustrations and photos, colours
+// only. "library_save" { id } gives one save's words and full picture. "set_feels" { id, feels } is Keith's own choice of
+// up to three (the sort never changes it), and { id, feels, undo: true } puts Hopper's back. Unlocked notes only.
 // Sections (7 Dec 2026, hybrid topics): a project can have its own sections (hopper.sections), which replace the shared
 // tagger topics as its topic cards. "topics" returns a sectioned project's sections; "feed" and "stacked" read topic as
 // a section name there. "create_section" { project_id, name }, "rename_section" { section_id, name },
@@ -1928,6 +1933,47 @@ async function booksBoard() {
       title: n.locked ? "Locked note" : (displayTitle(n.title, n.body, n.summary, n.format) ?? n.title ?? "Untitled note") })),
   }));
 }
+
+// ---------- Library (HOP-121) ----------
+// Every picture read as a design reference, and every captured page by its desktop first screen (a page read describes
+// it where the screen has no read of its own). library.ts puts each under its styles, hue and tones.
+const LIBRARY_FROM = `hopper.attachments a join hopper.notes n on n.id = a.note_id
+  left join hopper.note_links l on l.note_id = a.note_id and l.url = a.source_page_url and a.image_role = 'first-screen-1440'`;
+const LIBRARY_WHERE = `not n.is_locked and not n.archived and n.deleted_at is null and a.storage_path is not null
+  and (a.image_role is null or a.image_role = 'first-screen-1440')
+  and ((a.design_read->>'is_reference')::boolean or (a.design_read is null and l.layout_read is not null))`;
+const libraryTitle = (t: string | null, summary: string | null) =>
+  (badTitle(t) || / on X$/.test(t!.trim()) ? (summary ? shorten(summary.split(/[:;]\s|,\s|\.\s/)[0]) : null) : t!.trim()) || "Untitled";
+async function libraryBoard(pictures: boolean) {
+  const rows = await sql`
+    select a.id, a.note_id, n.title, n.created_at as at, a.storage_path, a.feels, a.feels_by,
+           case when a.design_read is null then 'web-ui' else a.design_read->>'kind' end as kind,
+           case when a.design_read is null then n.summary else a.design_read->>'summary' end as summary,
+           case when a.design_read is null then l.layout_read->'palette' else a.design_read->'palette' end as palette,
+           a.design_read->'typography'->'classification' as classes,
+           case when a.design_read is null then l.layout_read->>'type_and_colour' end as type_words
+    from ${sql.unsafe(LIBRARY_FROM)}
+    where ${sql.unsafe(LIBRARY_WHERE)}
+      and (coalesce(a.design_read->>'kind', '') = any(${sql.array(PICTURE_KINDS)}::text[])) = ${pictures}::boolean
+    order by n.created_at desc, a.id` as any[];
+  const urls = pictures ? {} : await gridSigned(rows.map((r) => r.storage_path));
+  return rows.map((r) => ({ ...shelve({ ...r, title: libraryTitle(r.title, r.summary) } as SaveRow), image: (urls as any)[r.storage_path] ?? null }));
+}
+async function librarySave(id: string) {
+  const [r] = await sql`select a.id, a.note_id, a.storage_path, a.width, a.height, a.design_read as d, l.layout_read as p
+                        from ${sql.unsafe(LIBRARY_FROM)} where a.id = ${id} and ${sql.unsafe(LIBRARY_WHERE)}` as any[];
+  if (!r) return null;
+  const urls = await signed([r.storage_path]), d = r.d, t = d?.typography;
+  return {
+    id: r.id, note: r.note_id, picture: urls[r.storage_path] ? { url: urls[r.storage_path], width: r.width, height: r.height } : null,
+    summary: (d ? d.summary : r.p.summary) || null, palette: withShares(d ?? r.p), colour_notes: d?.colour_notes || null,
+    type: d ? { classes: t?.classification ?? [], order: t?.hierarchy || null, notes: t?.notes || null,
+                families: (t?.likely_families ?? []).filter((f: any) => f?.name).map((f: any) => ({ name: f.name, confidence: f.confidence ?? null })) }
+            : { classes: [], order: r.p.type_and_colour || null, notes: null, families: [] },
+    borrow: (d ? d.how_to_borrow : r.p.how_to_borrow) || null,
+  };
+}
+
 // "Not this book": Keith gives the right title and author; Open Library fills the year, cover and ISBN where it knows it.
 const OL_UA = "Hopper/1.0 (personal notebook; book lookup)";
 const olNorm = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").split(/[:;(]/)[0]
@@ -3046,6 +3092,29 @@ Deno.serve(async (req: Request) => {
         } else return json({ error: "bad answer" }, 400);
         const [fresh] = await sql`select id, medium, book_read from hopper.notes where id = ${n.id}`;
         return json({ ok: true, book: await bookFor(fresh) });
+      }
+      case "library": {
+        const feels = await sql`select name, description from hopper.feels order by position`;
+        return json({ feels, saves: await libraryBoard(b.pictures === true) });
+      }
+      case "library_save": {
+        const save = await librarySave(b.id);
+        return save ? json({ save }) : json({ error: "not found" }, 404);
+      }
+      case "set_feels": {
+        const feels = [...new Set((Array.isArray(b.feels) ? b.feels : []).map(String))] as string[];
+        const known = (await sql`select name from hopper.feels` as any[]).map((f) => f.name);
+        if (feels.length > 3 || feels.some((f) => !known.includes(f))) return json({ error: "Choose up to three feels from the list" }, 400);
+        const done = await sql.begin(async (tx: any) => {
+          const [a] = await tx`select a.id, a.note_id, a.feels from hopper.attachments a join hopper.notes n on n.id = a.note_id
+                               where a.id = ${b.id} and not n.is_locked and n.deleted_at is null for update of a`;
+          if (!a) return null;
+          await tx`update hopper.attachments set feels = ${feels}::text[], feels_by = ${b.undo === true ? "hopper" : "keith"} where id = ${a.id}`;
+          await tx`insert into hopper.corrections (note_id, facet, action, old_value, new_value)
+                   values (${a.note_id}, 'feels', ${b.undo === true ? "undo" : "change"}, ${(a.feels ?? []).join(", ")}, ${feels.join(", ")})`;
+          return a;
+        });
+        return done ? json({ ok: true, feels, mine: b.undo !== true }) : json({ error: "not found" }, 404);
       }
       case "books":
         return json({ books: await booksBoard() });

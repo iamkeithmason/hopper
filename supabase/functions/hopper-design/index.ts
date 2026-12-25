@@ -3,6 +3,7 @@ import postgres from "npm:postgres@3.4.4";
 import { decodeBase64, encodeBase64 } from "jsr:@std/encoding@1/base64";
 import { measure, imageSize } from "./palette.ts";
 import { voiceInput } from "../hopper-mcp/measured.ts";
+import { buildFeelsTool, feelFacts, feelsFrom, feelsPrompt, FEELS_BATCH, FEELS_MODEL, type Feel } from "./feels.ts";
 
 // Article preview pictures (HOP-113, 19 Dec 2026: stored as link/<note>/preview.<ext>) get no read from the sweep;
 // naming the note or the picture still reads them.
@@ -41,6 +42,9 @@ const MOOD_MODEL = "claude-haiku-5-5";
 //   { set: id, write?, model? }             HOP-31: one read of a note's images as a set (Sonnet 5.5 by default)
 //   { attachments: [...], write?, redo?, model? }  up to 2 named images (by attachment id, up to 10 given), no page
 //                                           reads: to re-read chosen images, e.g. after new kinds (28 Nov 2026)
+//   { sort_feels: n, ids?, write? }  Library (HOP-121): sort up to n (20 a call) read saves by feel, from the
+//                                           words of their reads, text only; ids (attachment ids) sorts
+//                                           those again. Never changes a feel Keith chose. See feels.ts.
 // Two images a call, one after another: decoding more ran past the edge function's compute limit.
 // write defaults to false (dry run: returns the reads without saving). redo re-reads images already read
 // (and, with pages: true, pages too). images_only skips page reads. Each call reads one waiting page, or else images.
@@ -498,6 +502,9 @@ async function savePage(pg: any, out: any, model: string) {
     const [n] = await tx`select is_locked from hopper.notes where id = ${pg.note_id} for update`;
     if (!n || n.is_locked) return { saved: false, reason: "locked or missing" };
     await tx`update hopper.note_links set layout_read = ${tx.json(page)} where id = ${pg.id}`;
+    // A new read is sorted by feel again (Library), unless Keith chose the feels.
+    await tx`update hopper.attachments set feels = null, feels_by = null
+             where note_id = ${pg.note_id} and source_page_url = ${pg.url} and image_role = 'first-screen-1440' and feels_by is distinct from 'keith'`;
     if (out.read.aesthetics.length) {
       await tx`update hopper.notes set aesthetics = hopper.canonical_aesthetics(aesthetics || ${out.read.aesthetics}::text[]) where id = ${pg.note_id}`;
     }
@@ -528,7 +535,8 @@ async function saveRead(a: any, out: any, model: string) {
     const [n] = await tx`select is_locked from hopper.notes where id = ${a.note_id} for update`;
     if (!n || n.is_locked) return { saved: false, reason: "locked or missing" };
     await tx`update hopper.attachments set design_read = ${tx.json(design)}, moves = ${out.read.is_reference ? out.read.moves ?? [] : []}::text[],
-               width = coalesce(width, ${out.measured.width}), height = coalesce(height, ${out.measured.height})
+               width = coalesce(width, ${out.measured.width}), height = coalesce(height, ${out.measured.height}),
+               feels = case when feels_by = 'keith' then feels end, feels_by = case when feels_by = 'keith' then feels_by end
              where id = ${a.id}`;
     if (out.read.is_reference && out.read.aesthetics.length) {
       // canonical_aesthetics keeps only vocabulary tags (mapping any older free-form tags through their aliases).
@@ -699,6 +707,47 @@ async function saveVoice(pg: any, out: any) {
   });
 }
 
+// Library (HOP-121): saves read as references and not yet sorted by feel, newest first. A captured page is sorted by its
+// desktop first screen, from the page read. Through notes_for_ai, so a locked note is never sent.
+const FEELS_WAITING = `n.tagged_at is not null and a.storage_path is not null and a.feels_by is distinct from 'keith'
+  and (a.image_role is null or a.image_role = 'first-screen-1440')
+  and ((a.design_read->>'is_reference')::boolean or (a.design_read is null and l.layout_read is not null))`;
+const FEELS_FROM = `hopper.attachments a join hopper.notes_for_ai n on n.id = a.note_id
+  left join hopper.note_links l on l.note_id = a.note_id and l.url = a.source_page_url and a.image_role = 'first-screen-1440'`;
+async function pendingFeels(ids: string[] | null, limit: number) {
+  return await sql`
+    select a.id, a.note_id, a.design_read as design, l.layout_read as page from ${sql.unsafe(FEELS_FROM)}
+    where ${sql.unsafe(FEELS_WAITING)} and (a.id = any(${ids}::uuid[]) or (${ids}::uuid[] is null and a.feels is null))
+    order by n.created_at desc, a.id limit ${limit}`;
+}
+
+async function sortFeels(rows: any[], key: string, write: boolean) {
+  const feels = await sql`select name, description from hopper.feels order by position` as unknown as Feel[];
+  if (!rows.length || !feels.length) return { sorted: 0 };
+  const list = rows.map((r, i) => `${i + 1}. ${JSON.stringify(feelFacts(r))}`).join("\n");
+  const res = await fetch(`${API}/messages`, {
+    method: "POST", headers: headers(key, FEELS_MODEL),
+    body: JSON.stringify({ model: FEELS_MODEL, max_tokens: 8000, system: feelsPrompt(feels), tools: [buildFeelsTool(feels)], tool_choice: { type: "auto" },
+      messages: [{ role: "user", content: `<saves>\n${list}\n</saves>\n\nCall record_feels for these ${rows.length} saves.` }] }),
+  }).catch((e) => ({ ok: false, status: 0, json: async () => ({ error: String(e) }) } as any));
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) return { sorted: 0, error: `${res.status} ${JSON.stringify(j).slice(0, 300)}` };
+  const got = feelsFrom((j.content ?? []).find((c: any) => c.type === "tool_use" && c.name === "record_feels")?.input, rows.length, feels);
+  if (!got.size) return { sorted: 0, error: `no feels (${j.stop_reason})`, usage: j.usage };
+  let sorted = 0;
+  const saves = [];
+  for (const [n, f] of got) {
+    const r = rows[n - 1];
+    saves.push({ attachment_id: r.id, feels: f });
+    if (!write) continue;
+    // Checked again as it is written: not a note locked meanwhile, and not a feel Keith has just chosen.
+    const done = await sql`update hopper.attachments a set feels = ${f}::text[], feels_by = 'hopper' from hopper.notes n
+                           where a.id = ${r.id} and n.id = a.note_id and not n.is_locked and a.feels_by is distinct from 'keith' returning a.id`;
+    sorted += done.length;
+  }
+  return { sorted, saves, usage: j.usage };
+}
+
 Deno.serve(async (req: Request) => {
   try {
     const token = req.headers.get("x-hopper-token") ?? "";
@@ -716,6 +765,13 @@ Deno.serve(async (req: Request) => {
       const out: any = await readSet(body.set, setModel, key);
       if (write) out.write = await saveSet(body.set, out, setModel);
       return json({ model: setModel, note_id: body.set, ...out });
+    }
+
+    if (body.sort_feels) {
+      const n = Math.max(1, Math.min(Number(body.sort_feels) || FEELS_BATCH, FEELS_BATCH));
+      const out = await sortFeels(await pendingFeels(Array.isArray(body.ids) ? body.ids : null, n) as any[], key, write);
+      const [{ left }] = await sql`select count(*)::int as left from ${sql.unsafe(FEELS_FROM)} where ${sql.unsafe(FEELS_WAITING)} and a.feels is null`;
+      return json({ model: FEELS_MODEL, ...out, left });
     }
 
     const ids: string[] | null = Array.isArray(body.ids) ? body.ids : null;
@@ -789,6 +845,11 @@ Deno.serve(async (req: Request) => {
         results.push({ voice: pg.url, note_id: pg.note_id, model: VOICE_MODEL, ...out });
       }
     }
+    // Library: what was just read is sorted by feel, with anything an earlier run left waiting.
+    let feels_sorted: any = null;
+    if (write && results.some((r) => r.write?.saved && (r.page || r.read?.is_reference))) {
+      feels_sorted = await sortFeels(await pendingFeels(null, FEELS_BATCH) as any[], key, true).catch((e) => ({ sorted: 0, error: String(e).slice(0, 200) }));
+    }
     if (write) await refreshEmbeddings(results.filter((r) => r.write?.saved && (r.page || r.read?.is_reference)).map((r) => r.note_id), token);
 
     const [{ left }] = await sql`select count(*)::int as left from hopper.attachments a join hopper.notes_for_ai n on n.id = a.note_id
@@ -798,7 +859,7 @@ Deno.serve(async (req: Request) => {
                                         and coalesce((a.design_read->>'v')::int, 0) < ${READ_VERSION}))`;
     const pagesLeft = (await pendingPages(null, false, 1000)).length;
     const voiceLeft = (await pendingVoice(null, 1000)).length;
-    return json({ model, read: results.length, left, pages_left: pagesLeft, voice_left: voiceLeft, results });
+    return json({ model, read: results.length, left, pages_left: pagesLeft, voice_left: voiceLeft, feels_sorted, results });
   } catch (e) {
     return json({ error: String(e).slice(0, 300) }, 500);
   }
