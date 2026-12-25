@@ -2,7 +2,7 @@
 
 Renders the real app against a fake API (as the other checks do) in headless Chrome, at 390px (phone, touch) and
 1440px, light and dark, with reduced motion on, through the feed, the phone's navigation sheet, a project with
-topics, an open note, the capture sheet and the new-project sheet. It reads the computed style of every visible element and sorts the
+topics, an open note, the capture sheet, the new-project sheet and the Library. It reads the computed style of every visible element and sorts the
 values into families: type, icon, spacing, radius, colour, shadow and motion. A value passes when it equals a
 design token (a custom property resolved on the page; a shadow when each of its layers is a token's layer) or
 appears in the baseline. Source rules on style.css add what rendering can't see: every :hover sits inside @media (hover: hover), nothing scales from 0, every
@@ -25,6 +25,7 @@ try:
     from playwright.sync_api import sync_playwright
     sys.path.insert(0, os.path.join(ROOT, "tests"))
     from phone_nav_check import STUB, chrome
+    import library_check
 except Exception as e:  # a missing browser or library must never read as a pass
     print(f"design check could not run: {e}")
     sys.exit(2)
@@ -50,6 +51,10 @@ STUB = STUB.replace(
     # Through the hopper (8 Dec 2026): a step still waiting, so the boards home shows its progress bar.
     'if (b.action === "projects")',
     'if (b.action === "status") r = { waiting: true, steps: [{ key: "design", label: "Design read", unit: "picture", done: 475, total: 1003, waiting: 528, hours: 88 }] };\n  else if (b.action === "projects")', 1)
+
+# The Library (HOP-121), with the made-up saves its own check uses.
+STUB = STUB.replace('if (b.action === "projects")', 'if (b.action === "library") r = LIB;\n  else if (b.action === "library_save") r = { save: { id: b.id, ...LIB.detail } };\n  else if (b.action === "projects")', 1)
+STUB = f"const LIB = {json.dumps({**library_check.DATA, 'detail': library_check.DETAIL})};\n" + STUB
 
 # Read in the page: every visible element's values per family, plus every custom property resolved as a token.
 READ = r"""() => {
@@ -91,8 +96,10 @@ READ = r"""() => {
           && !(p.startsWith("margin") && String(el.computedStyleMap?.().get(p.replace(/[A-Z]/, (c) => "-" + c.toLowerCase()))) === "auto"))
         v.push(["spacing", cs[p]]);  // an auto margin resolves to whatever space is left, so it isn't a design value
     if (cs.borderTopLeftRadius !== "0px") v.push(["radius", cs.borderTopLeftRadius]);
-    v.push(["colour", cs.color]);
-    if (cs.backgroundColor !== "rgba(0, 0, 0, 0)") v.push(["colour", cs.backgroundColor]);
+    // A colour from a saved picture's palette (the Library's strips, swatches, pairs and hue dots) is content, not design.
+    const content = el.closest(".lib-strip i, .lib-sw i, .lib-pair, .lib-dot");
+    if (!content) v.push(["colour", cs.color]);
+    if (!content && cs.backgroundColor !== "rgba(0, 0, 0, 0)") v.push(["colour", cs.backgroundColor]);
     if (cs.borderTopStyle !== "none" && cs.borderTopWidth !== "0px" && cs.borderTopColor !== "rgba(0, 0, 0, 0)") v.push(["colour", cs.borderTopColor]);
     if (cs.boxShadow !== "none") v.push(["shadow", cs.boxShadow]);
     if (el.tagName === "svg" && r.width < 64) { const pc = getComputedStyle(el.parentElement);
@@ -253,6 +260,13 @@ def render(app_dir, extra_css=""):
                 pg.wait_for_timeout(300); read("new project sheet")
                 pg.fill("#np-name", "Pottery"); pg.fill("#np-desc", "Glazes and kilns"); pg.click("#np-go"); pg.wait_for_timeout(400)
                 read("new project opened")  # 9 Dec 2026: a new project opens straight away, on its Suggested list
+                # The Library: its shelves, a feel's page, and one save with its feels being changed.
+                pg.goto(url); pg.wait_for_timeout(800); pg.click(".home-switch button:has-text('Library') >> visible=true"); pg.wait_for_timeout(400)
+                read("library")
+                pg.click(".lib-win >> nth=1"); pg.wait_for_timeout(300); read("library feel")
+                for shelf in ("Type", "Colour"):
+                    pg.click(f"#lib-shelves button:has-text('{shelf}')"); pg.wait_for_timeout(200); read(f"library {shelf}")
+                pg.click(".lib-pal >> nth=0"); pg.wait_for_timeout(400); pg.click("#ls-body .linkish:has-text('Change')"); read("library save")
                 if errors:
                     raise RuntimeError(f"page errors at {scheme} {W}px: {errors}")
                 ctx.close()

@@ -109,6 +109,11 @@
       <div id="bk-bar" class="bk-bar"></div>
       <div id="bk-grid"></div>
     </section>
+    <!-- The Library (HOP-121, 25 Dec 2026): saved designs by feel, type and colour, drawn by library.js. -->
+    <section id="library" class="library" aria-label="Library" hidden>
+      <div class="boards-head lib-top"><span id="lib-shelves" class="lib-shelves" role="group" aria-label="Shelves"></span><span id="lib-meta" class="muted"></span><span class="home-switch"></span></div>
+      <div id="lib-body"></div>
+    </section>
     <!-- Sorting into sections (7 Dec 2026): inside a project with sections, Unsorted | All, then the inbox or All sorted. -->
     <div id="sort-head" class="sort-head" hidden></div>
     <div id="sort-empty" class="empty-state" hidden><span class="riso-tick" aria-hidden="true"><svg viewBox="0 0 256 256" aria-hidden="true"><use href="/icons/ph/check-fat.svg#f"/></svg></span><h3>All sorted</h3><p class="muted">Every note in this project is in a section.</p><button type="button" id="sort-all" class="chip-btn">Show all notes</button></div>
@@ -330,6 +335,14 @@
   <div class="sheet book-sheet" role="dialog" aria-modal="true" aria-labelledby="bs-title">
     <div class="sheet-head"><h2 id="bs-title">Book</h2><button class="icon-btn close" data-close="book-sheet" aria-label="Close">✕</button></div>
     <div id="bs-body"></div>
+  </div>
+</section>
+
+<!-- One save from the Library: its picture, how it feels (Keith can change it), its type and its palette. -->
+<section id="library-sheet" class="overlay" hidden>
+  <div class="sheet library-sheet" role="dialog" aria-modal="true" aria-labelledby="ls-title">
+    <div class="sheet-head"><span id="ls-meta" class="lib-m"></span><button class="icon-btn close" id="ls-close" aria-label="Close">✕</button></div>
+    <div id="ls-body" class="lib-save"></div>
   </div>
 </section>
 

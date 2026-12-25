@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
+import { createLibrary } from "./library.js";
 
 const SUPABASE_URL = "https://hhfjfbuiuhhdhwhfwlpv.supabase.co";
 const PUBLISHABLE_KEY = "sb_publishable_GU1FVCM8tIsiGP8Zy_wZOQ_qac1hgnt"; // public by design
@@ -583,7 +584,7 @@ function showBoards(on) {
 }
 // Phone (7 Dec 2026, Keith): Projects | Notes switches the home between the boards and every note, by the bar.
 // It replaces the All notes board and the New project button, which moved into +.
-const allNotes = () => !state.boards && !state.project && !state.kind && !state.q && !state.archived && !state.bin && !state.stack && !state.books;
+const allNotes = () => !state.boards && !state.project && !state.kind && !state.q && !state.archived && !state.bin && !state.stack && !state.books && !state.library;
 function renderHomeSwitch(boards = !!state.boards) {
   const notes = allNotes();
   $("notes-head").hidden = !notes;
@@ -594,8 +595,19 @@ function renderHomeSwitch(boards = !!state.boards) {
   $("notes-meta").textContent = state.all?.notes ? `${plural(state.all.notes, "note")} · newest first` : "Every note";
   const seg = (on) => el("span", { class: "seg", role: "group", "aria-label": "Show" },
     el("button", { type: "button", "aria-pressed": String(on === "projects"), onclick: () => on !== "projects" && goBoards() }, "Projects"),
-    el("button", { type: "button", "aria-pressed": String(on === "notes"), onclick: () => on !== "notes" && pickProject(null) }, "Notes"));
-  for (const h of document.querySelectorAll(".home-switch")) h.replaceChildren(seg(boards ? "projects" : notes ? "notes" : null));
+    el("button", { type: "button", "aria-pressed": String(on === "notes"), onclick: () => on !== "notes" && goNotes() }, "Notes"),
+    el("button", { type: "button", "aria-pressed": String(on === "library"), onclick: () => on !== "library" && goLibrary() }, "Library"));
+  for (const h of document.querySelectorAll(".home-switch")) h.replaceChildren(seg(boards ? "projects" : notes ? "notes" : state.library ? "library" : null));
+}
+function goNotes() { if (state.library) setView(null); pickProject(null); }
+// The Library (HOP-121): the third place. Its pages are history steps of their own ({ library: place }), as the boards
+// are, so Back walks out of a feel, then out of the Library. app/library.js draws it.
+const library = createLibrary({ $, el, icon, api, toast, plural, copyHex, fmtDate, openNote, closeOverlay, onPlace: () => renderBar() });
+function goLibrary(place = { shelf: "feel" }, push = true) {
+  if (push) history.pushState({ library: place }, "", "/");
+  state.boards = false; state.project = null; state.kind = null; state.topic = null; state.topics = []; clearSearch();
+  if (!state.library) { setView("library"); renderPills(); resetFeed(); }
+  library.enter(place, !push);
 }
 function goBoards(push = true) {
   if (!state.boards && push && history.state?.from === "boards") { history.back(); return; } // the way in was a board: go back to it
@@ -1030,8 +1042,16 @@ function setView(view) {
   state.books = view === "books";
   $("books").hidden = !state.books;
   $("home").classList.toggle("in-books", state.books);
+  if (state.library && view !== "library") {
+    library.leave();
+    // What opens next is a step on from the Library, so Back returns to the shelf it was opened from.
+    if (history.state?.library) history.pushState({ feed: true, from: "library" }, "", "/");
+  }
+  state.library = view === "library";
+  $("library").hidden = !state.library;
+  $("home").classList.toggle("in-library", state.library);
   if (view !== "stack") state.stack = null;
-  $("view-banner").hidden = !view;
+  $("view-banner").hidden = !view || state.library; // the Library is a place of its own, with the switch in its head
   const s = view === "stack" ? state.stack : null;
   $("view-title").replaceChildren(...[
     s ? coverFor(s, true) : null,
@@ -1320,7 +1340,7 @@ addEventListener("resize", () => {
 
 async function loadPinned() {
   const wrap = $("pinned-wrap");
-  if (state.q || state.archived || state.bin || state.stack || state.boards || state.kind || state.books) { wrap.hidden = true; return; }
+  if (state.q || state.archived || state.bin || state.stack || state.boards || state.kind || state.books || state.library) { wrap.hidden = true; return; }
   try {
     const { notes } = await api({ action: "feed", pinned: true, project_id: state.project, topic: state.topic, limit: 40 });
     const cards = notes.map(card);
@@ -1350,11 +1370,16 @@ function clearSkeletons(box, sk) {
 }
 
 function resetFeed() {
-  if (state.q || state.archived || state.bin || state.stack || state.books) { state.boards = false; state.kind = null; }
+  if (state.q || state.archived || state.bin || state.stack || state.books || state.library) { state.boards = false; state.kind = null; }
+  if (state.library && state.q) setView(null); // a search typed in the header shows its notes
   showBoards(!!state.boards);
   renderBar();
   renderSortHead();
-  if (state.books) { $("feed").gen = ($("feed").gen || 0) + 1; layout($("feed")); $("status").textContent = ""; $("pinned-wrap").hidden = true; window.scrollTo({ top: 0, behavior: "instant" }); showEmpty(null); loadBooks(); return; }
+  if (state.books || state.library) {
+    $("feed").gen = ($("feed").gen || 0) + 1; layout($("feed")); $("status").textContent = ""; $("pinned-wrap").hidden = true; showEmpty(null);
+    if (state.books) { window.scrollTo({ top: 0, behavior: "instant" }); loadBooks(); }
+    return;
+  }
   if (state.boards) { window.scrollTo({ top: flipped() ? document.scrollingElement.scrollHeight : 0, behavior: "instant" }); return; }
   state.oldest = null; state.binOffset = 0; state.searchNext = 0; state.done = false; layout($("feed")); $("status").textContent = ""; showEmpty(null);
   // On the flipped phone feed the newest notes are at the bottom, so a fresh board starts there.
@@ -1376,7 +1401,7 @@ function feedEmpty(inbox, sug) {
   return null;
 }
 async function loadMore() {
-  if (state.loading || state.done || state.boards || state.books) return;
+  if (state.loading || state.done || state.boards || state.books || state.library) return;
   state.loading = true;
   const gen = $("feed").gen; // a reset while this batch loads makes it stale
   const feed = $("feed"), sk = holdBottom(() => showSkeletons(feed)), fresh = !hasCards(feed);
@@ -3631,9 +3656,14 @@ function binBanner(n) {
 
 function route() {
   const m = location.pathname.match(/^\/n\/([0-9a-f-]{36})$/);
-  if (m) openNote(m[1], false); else if (!$("detail").hidden) closeDetail();
+  if (m) openNote(m[1], false); else if (!$("detail").hidden) { closeDetail(); if (state.library && history.state?.library) { library.sheet(history.state); return; } }
+  else if (booted && history.state?.library) {
+    if (!state.library || !library.at(history.state.library)) goLibrary(history.state.library, false);
+    library.sheet(history.state); return;
+  }
   else if (booted && history.state?.boards) { if (!state.boards) goBoards(false); return; }
-  else if (booted && !history.state?.feed && !history.state?.note && (state.boards || !allNotes())) { state.boards = false; pickProject(null); return; }
+  else if (booted && !history.state?.feed && !history.state?.note && (state.boards || !allNotes())) { state.boards = false; goNotes(); return; }
+  if (state.library) { if (!m) goNotes(); return; }
   if (state.boards) { if ($("boards").hidden) resetFeed(); return; }
   if (!hasCards($("feed"))) resetFeed();
 }
@@ -4137,7 +4167,7 @@ function renderBar() {
     row.scrollLeft = was;
   }
   const k = state.kind && state.kinds.find((x) => x.key === state.kind);
-  const where = state.boards ? "Projects" : k ? k.name : state.stack ? coverTitle(state.stack.title) : state.bin ? "Bin" : state.archived ? "Archived" : state.books ? "Books"
+  const where = state.boards ? "Projects" : k ? k.name : state.stack ? coverTitle(state.stack.title) : state.bin ? "Bin" : state.archived ? "Archived" : state.books ? "Books" : state.library ? library.where()
     : (p ? p.name + (state.topic ? ` · ${state.topic}` : "") : "All notes") + (state.stacked && !state.q ? " · Stacked" : "");
   const inProject = p && !state.boards && !k && !state.stack && !state.bin && !state.archived;
   $("lb-where").replaceChildren(...[inProject ? projIcon(p) : null, where].filter(Boolean));
@@ -4148,7 +4178,7 @@ function closeNav() { $("nav-sheet").hidden = true; $("ns-q").blur(); }
 function renderNav() {
   const f = $("ns-q").value.trim(), fl = f.toLowerCase();
   const match = (s) => !fl || s.toLowerCase().includes(fl);
-  const normal = !state.archived && !state.bin && !state.books;
+  const normal = !state.archived && !state.bin && !state.books && !state.library;
   const row = (label, ic, on, onclick, count) => el("button", { type: "button", class: on ? "ns-row on" : "ns-row", onclick },
     typeof ic === "string" ? icon(ic) : ic, el("span", { class: "ns-name" }, label), count != null ? el("span", { class: "ns-cnt" }, count.toLocaleString("en-GB")) : null);
   const group = (label) => el("p", { class: "ns-grp" }, label);
@@ -4180,6 +4210,7 @@ function renderNav() {
   const projs = state.projects.filter((p) => match(p.name)).slice().reverse();
   const all = match("All notes") ? row("All notes", "folder", normal && !state.boards && !state.project && !state.kind && !state.q, () => { closeNav(); setView(null); pickProject(null); }) : null;
   const boards = match("Projects") && state.projects.length ? row("Projects", "folder", normal && !!state.boards, () => { closeNav(); goBoards(); }) : null;
+  const shelves = match("Library") ? row("Library", "palette", !!state.library, () => { closeNav(); if (!state.library) goLibrary(); }) : null;
   const make = match("New project") ? row("New project", "plus", false, () => { closeNav(); openNewProject(); }) : null;
   // Smart boards above the projects (further from the thumb): Hopper keeps them, so they change less often.
   const kinds = state.kinds.filter((k) => match(k.name)).slice().reverse()
@@ -4188,7 +4219,7 @@ function renderNav() {
   // Look back sits nearest the thumb of Hopper's own rows (the list runs bottom-up), as its tile leads them.
   if (state.lookBack && match("Look back")) kinds.push(row("Look back", "clock", false, () => { closeNav(); openLookBack(); }, state.lookBack.left || null));
   if (kinds.length) kids.push(group("Sorted by Hopper"), ...kinds);
-  if (projs.length || all || make || boards) kids.push(group("Projects · hold one to pin it"), make, ...projs.map(projectRow), all, boards);
+  if (projs.length || all || make || boards || shelves) kids.push(group("Projects · hold one to pin it"), make, ...projs.map(projectRow), shelves, all, boards);
   if (!fl && normal && state.project && state.topics.length) {
     const chip = (label, name) => el("button", { type: "button", class: state.topic === name ? "on" : "",
       onclick: () => { track("topic", { project_id: state.project, topic: name }); closeNav(); leaveSearch(); state.topic = name; pickTopic(); } }, label);
