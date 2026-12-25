@@ -1462,3 +1462,78 @@ body.sorting-drag .toast { visibility: hidden; }
   .lib-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   body:has(#library:not([hidden])):not(:has(#library-sheet:not([hidden]))) .toast { bottom: calc(env(safe-area-inset-bottom) + 124px); }
 }
+
+/* The Library's Pages shelf (HOP-122): sections of captured pages, each a window (.pg-cut) onto the page's own picture. */
+.pg-cut, .pg-pic { display: block; position: relative; overflow: hidden; }
+.pg-roll { position: absolute; left: 0; top: 0; width: 100%; }
+.pg-roll img, .pg-long img { display: block; width: 100%; height: auto; }
+.pg-pic { border-radius: var(--radius-card); box-shadow: var(--ring); background: var(--card); }
+.pg-sec, .pg-site { display: block; width: 100%; min-width: 0; padding: 0; align-self: start; break-inside: avoid; }
+.pg-sec .lib-m, .pg-site .lib-m { display: block; margin-top: var(--space-4); }
+.pg-all { font-family: inherit; }
+.library h3 .pg-all { font: var(--fs-label)/var(--lh-label) -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+.pg-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-20); align-items: start; }
+.pg-row .pg-pic { max-height: 270px; }
+.pg-cols { columns: 3; column-gap: var(--space-20); }
+.pg-cols .pg-sec { margin-bottom: var(--space-24); }
+.pg-row.strip, .pg-cols.strip { display: grid; columns: auto; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-20); }
+.pg-row.strip > :nth-child(3) { display: none; }
+.pg-cols.strip .pg-sec { margin-bottom: 0; }
+.lib-chips + .pg-cols { margin-top: var(--space-24); }
+.pg-sites { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-24) var(--space-20); }
+.pg-site .pg-pic { aspect-ratio: 4 / 3; }
+.pg-sec:focus-visible, .pg-site:focus-visible { outline: none; }
+.pg-sec:focus-visible .pg-pic, .pg-site:focus-visible .pg-pic { box-shadow: var(--ring-on); }
+@media (hover: hover) { :is(.pg-sec, .pg-site):hover .pg-pic { translate: calc(-1 * var(--space-4)) calc(-1 * var(--space-4)); box-shadow: var(--ring), 5px 5px 0 var(--pc); } .pg-line button:hover i { height: var(--space-12); } }
+@media (prefers-reduced-motion: no-preference) { .pg-pic { transition: translate var(--dur-state) var(--ease-out), box-shadow var(--dur-state) var(--ease-out); } .pg-line i { transition: height var(--dur-state) var(--ease-out); } }
+/* One page: the scroll and its timeline, with what can be borrowed beside it. */
+.pg-lead { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-24); }
+.pg-lead h2 { overflow-wrap: anywhere; }
+.pg-lead p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.pg-lead .lib-acts { flex: none; margin: 0; }
+.pg-lead a.chip-btn { text-decoration: none; }
+.pg-warn { margin: 0 0 var(--space-16); }
+.pg-one { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: var(--space-32); align-items: start; }
+.pg-frame { border-radius: var(--radius-card); overflow: hidden; box-shadow: var(--ring); background: var(--card); }
+.pg-view { position: relative; width: 100%; /* or the height cap below narrows it too */ aspect-ratio: 16 / 10; max-height: 54svh; /* leaves the timeline and controls on a laptop screen */ overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; }
+.pg-view::-webkit-scrollbar { display: none; }
+.pg-view:focus-visible { outline: 2px solid var(--brand-blue); outline-offset: -2px; }
+.pg-view.phone { display: grid; place-items: start center; background: var(--chip); }
+.pg-phone { width: min(300px, 70%); height: auto; margin: var(--space-24) 0; border-radius: var(--radius-sheet); box-shadow: var(--ring); }
+.pg-line { display: flex; gap: var(--space-2); padding: 0 var(--space-12); }
+.pg-line[hidden], .pg-play[hidden] { display: none; }
+.pg-line button { display: flex; align-items: center; flex-basis: 0; min-width: 0; height: 44px; padding: 0; }
+.pg-line i { display: block; width: 100%; height: var(--space-6); border-radius: var(--radius-full); overflow: hidden; background: var(--chip); }
+.pg-line b { display: block; height: 100%; background: var(--ink); scale: 0 1; transform-origin: left; }
+.pg-ctl { display: flex; align-items: center; gap: var(--space-12); padding: var(--space-8) var(--space-12); border-top: 1px solid var(--line); }
+.pg-play { display: grid; place-items: center; flex: none; width: 44px; height: 44px; padding: 0; border-radius: var(--radius-full); background: var(--ink); color: var(--bg); }
+.pg-play svg { width: var(--icon-bar); height: var(--icon-bar); fill: currentColor; }
+.pg-now { flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pg-facts .lib-strip { height: 44px; }
+.pg-facts .lib-sect:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+.library .pg-facts h3 { padding-bottom: 0; border-bottom: 0; margin-bottom: var(--space-8); font-size: var(--fs-reading); line-height: var(--lh-reading); }
+.pg-under { margin-top: var(--space-32); }
+/* One section, large. */
+.section-sheet { max-width: 1180px; }
+.section-sheet .sheet-head { gap: var(--space-8); }
+.ss-name { flex: 1; min-width: 0; }
+.ss-name b, .ss-name .lib-m { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.section-sheet [hidden] { display: none; }
+#ss-next svg { rotate: 180deg; }
+.ss-pic { border-radius: var(--radius-sm); overflow: hidden; box-shadow: var(--ring); }
+@media (max-width: 999px) { .pg-one { grid-template-columns: minmax(0, 1fr); } .pg-cols { columns: 2; } .pg-sites { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 699px) {
+  .lib-shelves { gap: var(--space-16); }
+  .lib-shelves button { font-size: var(--fs-title); line-height: var(--lh-title); }
+  .pg-cols { columns: 1; }
+  .pg-row { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; gap: var(--space-12); margin: 0 calc(-1 * var(--gutter)); padding: var(--space-2) var(--gutter); scroll-padding: 0 var(--gutter); }
+  .pg-row::-webkit-scrollbar { display: none; }
+  .pg-row .pg-sec { flex: 0 0 78%; scroll-snap-align: start; }
+  .pg-row.strip, .pg-cols.strip { grid-template-columns: minmax(0, 1fr); margin: 0; padding: 0; }
+  .pg-sites { gap: var(--space-20) var(--space-12); }
+  .pg-lead { display: block; }
+  .pg-lead .lib-acts { margin-top: var(--space-12); }
+  .pg-view { aspect-ratio: 1; max-height: 40svh; }
+  .pg-view.phone { aspect-ratio: 4 / 5; max-height: none; }
+  .library .pg-dev .seg button { padding: var(--space-8) var(--space-10); }
+}

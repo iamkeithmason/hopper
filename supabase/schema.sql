@@ -58,6 +58,8 @@
 -- 20261222083822_hopper_capture_tiers (HOP-69): notes.capture_log, note_links.outline, notes_for_ai carries capture_log.
 -- 20261225190000_hopper_feels (HOP-121, the Library): hopper.feels (ten feels and their meanings) and attachments.feels
 -- and feels_by, filled by hopper-design's text-only sort and by Keith in the app.
+-- 20261225200000_hopper_page_sections (HOP-122, the Library's Pages): note_links.page_sections, filled by hopper-sections;
+-- cleared when the note is locked (trigger notes_clear_sections_on_lock).
 --
 -- Extensions used (in schema extensions): vector, pg_net, pg_cron.
 -- Grants: every table and view here has access revoked from public, anon and authenticated.
@@ -188,6 +190,7 @@ create table hopper.note_links (
   type_scale jsonb,                       -- HOP-57: text treatments and icon sizes at 1440 and 390, with the roles each is used for
   price jsonb,                            -- HOP-47: { amount, currency, from, source, read_at } read off a product page when fetched
   outline jsonb,                          -- HOP-69: the page's headings in order, [{ level, text }]
+  page_sections jsonb,                    -- HOP-122: the page's named sections, for the Library's Pages shelf (hopper-sections)
   constraint note_links_pkey primary key (id),
   constraint note_links_note_id_url_key unique (note_id, url),
   constraint note_links_fetch_status_check check (fetch_status in ('ok','browser','dead','blocked','private','timeout','error','skipped')),
@@ -536,6 +539,8 @@ create table hopper.artifact_notes (
 -- Pictures waiting for a grid thumbnail, thumbnails nothing points at, and the sweep (bodies in 20261211090000_hopper_thumbnails).
 -- function hopper.thumbs_waiting(p_limit int) returns table (attachment_id, storage_path, mime, bytes); function hopper.thumbs_orphaned(p_limit int) returns table (name);
 -- function hopper.thumb_sweep() returns bigint (off unless settings.auto_thumbs = 'on')
+-- Captured pages waiting for their sections, and the sweep (bodies in 20261225200000_hopper_page_sections).
+-- function hopper.sections_waiting() returns setof uuid; function hopper.sections_sweep() returns bigint (off unless settings.auto_sections = 'on')
 -- The monthly recapture sweep (body in the hopper_monthly_recapture migration): function hopper.recapture_sweep() returns bigint
 -- (off unless settings.auto_recapture = 'on'; cron hopper-recapture-sweep every 3 minutes on the 1st and 2nd of the month).
 

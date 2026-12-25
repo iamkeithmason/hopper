@@ -4,7 +4,10 @@
 //   Feel    each feel as two gallery windows, Type and Colour; a window opens that feel's page
 //   Type    the sixteen styles; a style opens its page
 //   Colour  every palette, by hue or by feel
+//   Pages   captured web pages by section or by site (pages.js, HOP-122)
 // A tap on anything opens one save's sheet, where its feels can be changed. app.js hands over the shared helpers.
+
+import { createPages } from "./pages.js";
 
 const STYLES = {
   oldstyle: ["Old-style serif", "Soft contrast and slanted stress, close to the pen."],
@@ -63,7 +66,7 @@ function lab(hex) {
 export function createLibrary({ $, el, icon, api, toast, plural, copyHex, fmtDate, openNote, closeOverlay, onPlace }) {
   const lib = { feels: [], saves: null, pictures: null, at: 0, place: { shelf: "feel" }, by: "hue", pics: false,
     where: null, hue: null, tone: null, feel: null, all: {}, scroll: {} };
-  const keyOf = (p) => [p.shelf, p.feel, p.style, p.part].filter(Boolean).join("/");
+  const keyOf = (p) => [p.shelf, p.feel, p.style, p.part, p.by, p.kind, p.site].filter(Boolean).join("/");
 
   // ---- which saves
   const withType = () => lib.saves.filter((s) => s.styles.length);
@@ -201,17 +204,18 @@ export function createLibrary({ $, el, icon, api, toast, plural, copyHex, fmtDat
   // ---- drawing and moving about
   const flat = (kids) => kids.flat(4).filter(Boolean);
   function render(keep = false) {
-    const { shelf, feel, style } = lib.place, inside = !!(feel || style);
+    const { shelf, feel, style, kind, site } = lib.place, inside = !!(feel || style || kind || site), onPages = shelf === "pages";
     $("library").classList.toggle("inside", inside);
-    $("lib-shelves").replaceChildren(...[["feel", "Feel"], ["type", "Type"], ["colour", "Colour"]].map(([k, label]) =>
+    $("lib-shelves").replaceChildren(...[["feel", "Feel"], ["type", "Type"], ["colour", "Colour"], ["pages", "Pages"]].map(([k, label]) =>
       el("button", { type: "button", "aria-pressed": String(k === shelf), onclick: () => (k !== shelf || inside) && go({ shelf: k }) }, label)));
-    if (!lib.saves) return;
-    $("lib-meta").textContent = plural(lib.saves.length, "save");
+    $("lib-meta").textContent = onPages ? pages.count() : lib.saves ? plural(lib.saves.length, "save") : "";
+    if (!lib.saves && !onPages) { pages.stop(); return; }
     // A redraw after a filter keeps the page, each row of filters and the focus where they were.
     const box = $("lib-body"), y = scrollY, rows = keep ? [...box.querySelectorAll(".lib-chips")].map((r) => [r.getAttribute("aria-label"), r.scrollLeft]) : [];
     const at = keep && box.contains(document.activeElement) ? [document.activeElement.parentElement.getAttribute("aria-label"), document.activeElement.firstChild?.textContent || document.activeElement.textContent, document.activeElement.textContent.replace(/\d+$/, "")] : null;
-    if (!lib.saves.length) { box.replaceChildren(none("Nothing here yet. Pictures and pages you save for their design turn up here once Hopper has read them.")); return; }
-    box.replaceChildren(...flat([feel ? feelPage(lib.place) : style ? stylePage(lib.place) : shelf === "type" ? typeShelf() : shelf === "colour" ? colourShelf() : feelShelf()]));
+    if (!onPages && !lib.saves.length) { box.replaceChildren(none("Nothing here yet. Pictures and pages you save for their design turn up here once Hopper has read them.")); return; }
+    if (!onPages) pages.stop();
+    box.replaceChildren(...flat([onPages ? pages.draw(lib.place) : feel ? feelPage(lib.place) : style ? stylePage(lib.place) : shelf === "type" ? typeShelf() : shelf === "colour" ? colourShelf() : feelShelf()]));
     if (!keep) return;
     for (const [label, x] of rows) { const r = [...box.querySelectorAll(".lib-chips")].find((c) => c.getAttribute("aria-label") === label); if (r) r.scrollLeft = x; }
     scrollTo({ top: y, behavior: "instant" });
@@ -220,27 +224,31 @@ export function createLibrary({ $, el, icon, api, toast, plural, copyHex, fmtDat
   // Each page of the Library is a step Back undoes; switching Type | Colour inside a feel is not.
   function go(place, replace = false) {
     lib.scroll[keyOf(lib.place)] = scrollY;
-    if (replace) history.replaceState({ ...history.state, library: place }, ""); else history.pushState({ library: place }, "", "/");
+    if (replace) history.replaceState({ ...history.state, library: place, save: undefined, mode: undefined, section: undefined, run: undefined }, ""); else history.pushState({ library: place }, "", "/");
     arrive(place);
   }
   function arrive(place, y = 0) {
-    lib.place = place; lib.all = {}; lib.where = lib.hue = lib.tone = lib.feel = null;
-    render(); onPlace();
+    lib.place = place; lib.all = {}; lib.where = lib.hue = lib.tone = lib.feel = null; pages.clear();
+    render(); onPlace(); load();
     scrollTo({ top: y, behavior: "instant" });
   }
   async function load() {
+    if (lib.place.shelf === "pages") { pages.load(); return; }
     if (lib.saves && Date.now() - lib.at < FRESH_MS) return;
     if (!lib.saves) $("lib-body").replaceChildren(none("Gathering your saved designs…"));
+    if (lib.loading) return;
+    lib.loading = true;
     try {
       const got = await api({ action: "library" });
       const first = !lib.saves;
       lib.feels = got.feels; lib.saves = got.saves; lib.pictures = null; lib.pics = false; lib.at = Date.now();
+      if (lib.place.shelf === "pages") return; // Keith has moved on to Pages while these loaded
       render(!first);
       if (first && lib.wantY) scrollTo({ top: lib.wantY, behavior: "instant" });
       if (first && history.state?.save) ui.sheet(history.state);
     } catch (e) {
-      if (!lib.saves) $("lib-body").replaceChildren(none(`Couldn't load the Library: ${e.message}`), el("button", { type: "button", class: "chip-btn lib-more", onclick: load }, "Try again"));
-    }
+      if (!lib.saves && lib.place.shelf !== "pages") $("lib-body").replaceChildren(none(`Couldn't load the Library: ${e.message}`), el("button", { type: "button", class: "chip-btn lib-more", onclick: load }, "Try again"));
+    } finally { lib.loading = false; }
   }
   async function togglePics() {
     if (!lib.pics && !lib.pictures) {
@@ -335,6 +343,14 @@ export function createLibrary({ $, el, icon, api, toast, plural, copyHex, fmtDat
     closeOverlay("library-sheet"); open = null;
     if (id) $("lib-body").querySelector(`[data-save="${id}"]`)?.focus({ preventScroll: true });
   }
+  // The Pages shelf draws inside the same body; its first load takes the page back to where it was.
+  const pages = createPages({ $, el, icon, api, plural, fmtDate, openNote, closeOverlay, go, place: () => lib.place, back, seg, chips, none, sect,
+    redraw(first) {
+      if (lib.place.shelf !== "pages" || $("library").hidden) return;
+      render(!first); onPlace();
+      if (first && lib.wantY) scrollTo({ top: lib.wantY, behavior: "instant" });
+      if (first && history.state?.section) ui.sheet(history.state);
+    } });
   const shut = () => (history.state?.save ? history.back() : hide());
   $("ls-close").addEventListener("click", shut);
   $("library-sheet").addEventListener("click", (e) => { if (e.target === e.currentTarget) shut(); });
@@ -343,20 +359,20 @@ export function createLibrary({ $, el, icon, api, toast, plural, copyHex, fmtDat
   const ui = {
     // Called on arriving from elsewhere, and by Back with the page to return to.
     enter(place = { shelf: "feel" }, returning = false) {
-      hide();
+      hide(); pages.hide();
       lib.wantY = returning ? lib.scroll[keyOf(place)] || 0 : 0;
       arrive(place, lib.wantY);
-      load();
     },
-    leave() { lib.scroll[keyOf(lib.place)] = scrollY; hide(); },
-    // Makes the sheet match a step of history: open on its save, or closed.
-    sheet({ save, mode }) {
+    leave() { lib.scroll[keyOf(lib.place)] = scrollY; hide(); pages.hide(); pages.stop(); },
+    // Makes the sheet match a step of history: open on its save or its section, or closed.
+    sheet({ save, mode, section, run }) {
+      if (section) pages.show(section, run, false); else pages.hide();
       if (!lib.saves) return; // load() does this once the saves are here
       const s = save && [...lib.saves, ...(lib.pictures || [])].find((x) => x.id === save);
       if (!s) hide(); else if (open?.s !== s) show(s, mode, false);
     },
     at: (place) => keyOf(place) === keyOf(lib.place),
-    where: () => { const p = lib.place; return p.feel ? (p.feel === NO_FEEL ? "No feel yet" : p.feel) : p.style ? STYLES[p.style][0] : "Library"; },
+    where: () => { const p = lib.place; return p.shelf === "pages" ? pages.where(p) : p.feel ? (p.feel === NO_FEEL ? "No feel yet" : p.feel) : p.style ? STYLES[p.style][0] : "Library"; },
   };
   return ui;
 }

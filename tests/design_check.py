@@ -26,6 +26,7 @@ try:
     sys.path.insert(0, os.path.join(ROOT, "tests"))
     from phone_nav_check import STUB, chrome
     import library_check
+    import library_pages_check
 except Exception as e:  # a missing browser or library must never read as a pass
     print(f"design check could not run: {e}")
     sys.exit(2)
@@ -53,8 +54,8 @@ STUB = STUB.replace(
     'if (b.action === "status") r = { waiting: true, steps: [{ key: "design", label: "Design read", unit: "picture", done: 475, total: 1003, waiting: 528, hours: 88 }] };\n  else if (b.action === "projects")', 1)
 
 # The Library (HOP-121), with the made-up saves its own check uses.
-STUB = STUB.replace('if (b.action === "projects")', 'if (b.action === "library") r = LIB;\n  else if (b.action === "library_save") r = { save: { id: b.id, ...LIB.detail } };\n  else if (b.action === "projects")', 1)
-STUB = f"const LIB = {json.dumps({**library_check.DATA, 'detail': library_check.DETAIL})};\n" + STUB
+STUB = STUB.replace('if (b.action === "projects")', 'if (b.action === "library") r = LIB;\n  else if (b.action === "library_save") r = { save: { id: b.id, ...LIB.detail } };\n  else if (b.action === "library_pages") r = { pages: LIB.pages };\n  else if (b.action === "library_page") { const p = LIB.pages.find((x) => x.id === b.id); r = { page: { id: p.id, parts: [], phone: p.phone, summary: p.summary, ...p.read } }; }\n  else if (b.action === "projects")', 1)
+STUB = f"const LIB = {json.dumps({**library_check.DATA, 'detail': library_check.DETAIL, 'pages': library_pages_check.PAGES})};\n" + STUB
 
 # Read in the page: every visible element's values per family, plus every custom property resolved as a token.
 READ = r"""() => {
@@ -267,6 +268,10 @@ def render(app_dir, extra_css=""):
                 for shelf in ("Type", "Colour"):
                     pg.click(f"#lib-shelves button:has-text('{shelf}')"); pg.wait_for_timeout(200); read(f"library {shelf}")
                 pg.click(".lib-pal >> nth=0"); pg.wait_for_timeout(400); pg.click("#ls-body .linkish:has-text('Change')"); read("library save")
+                pg.keyboard.press("Escape"); pg.wait_for_timeout(300); pg.click("#lib-shelves button:has-text('Pages')"); pg.wait_for_timeout(300); read("library pages")
+                pg.click(".pg-all >> nth=0"); pg.wait_for_timeout(300); read("library kind"); pg.click(".pg-sec >> nth=0"); pg.wait_for_timeout(400); read("library section")
+                pg.click("#ss-acts .primary"); pg.wait_for_timeout(400); read("library page"); pg.evaluate("() => history.back()"); pg.wait_for_timeout(300)
+                pg.click("#lib-shelves button:has-text('Pages')"); pg.wait_for_timeout(200); pg.click(".lib-tools .seg button:has-text('By site')"); pg.wait_for_timeout(300); read("library sites")
                 if errors:
                     raise RuntimeError(f"page errors at {scheme} {W}px: {errors}")
                 ctx.close()

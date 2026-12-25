@@ -1,6 +1,6 @@
 // HOP-121: how the Library shelves a save (hopper-api/library.ts) and how the feels sort reads and checks its reply
 // (hopper-design/feels.ts). Pure, no network, no model.  Run: node --experimental-strip-types tests/library_check.mjs
-import { family, shelve, styleOf, stylesInWords, stylesOf, tonesOf } from "../supabase/functions/hopper-api/library.ts";
+import { family, shelve, styleOf, stylesInWords, stylesOf, tonesOf, partsShown, shelvePage } from "../supabase/functions/hopper-api/library.ts";
 import { buildFeelsTool, feelFacts, feelsFrom, feelsPrompt } from "../supabase/functions/hopper-design/feels.ts";
 
 let failed = 0;
@@ -39,6 +39,17 @@ same(facts, { shows: "A poster", mood: ["calm"], colours: ["cream"] }, "the sort
 same(feelFacts({ page: { summary: "A page", type_and_colour: "Serif" } }).kind, "web page", "a captured page is described by its page read");
 same(buildFeelsTool(FEELS).input_schema.properties.saves.items.properties.feels.items.enum.length, 4, "the sort may only use the listed feels");
 same(feelsPrompt(FEELS).includes("- Quiet: Hushed."), true, "the list's own meanings are what the sort is given");
+
+// Captured pages (HOP-122)
+const two = [{ path: "a", w: 1440, h: 1000 }, { path: "b", w: 720, h: 500 }], sec = { kind: "hero", name: "Top", top: 0, bottom: 2005, dark: true };
+const pageRow = { id: "p", note_id: "n", url: "https://www.example.com/work/", at: "2026-12-01", s: { height: 2000, parts: ["a", "b"], sections: [sec] }, palette: [{ hex: "#FFFFFF", share: 90 }, { hex: "#2d62a8", share: 10 }], summary: "", parts: two };
+const shelf = shelvePage(pageRow, { a: "A", b: "B" });
+same([shelf.name, shelf.height, shelf.key, shelf.summary], ["example.com/work", 2000, "#2d62a8", null], "a page is named by its address, measured at 1440 across its parts, and keyed by its strongest colour");
+same(shelf.sections, [{ kind: "hero", name: "Top", top: 0, bottom: 2000, dark: true, leftover: false }], "a section never runs past the foot of the page");
+same(shelvePage(pageRow, { a: "A" }), null, "a page with a missing picture stays off the shelf");
+same(shelvePage({ ...pageRow, s: { ...pageRow.s, height: 3000 } }, { a: "A", b: "B" }).sections, [], "sections read from an older capture of another height are not shown");
+same(shelvePage({ ...pageRow, s: null }, { a: "A", b: "B" }).sections, [], "a page not read yet still shelves");
+same([partsShown(pageRow).length, partsShown({ parts: two, s: { sections: [], parts: ["b"] } }).map((x) => x.path), partsShown({ parts: two, s: { sections: [], parts: ["gone"] } }).length], [2, ["b"], 2], "a page shows the pictures its sections were read from, or all of them if those are gone");
 
 console.log(failed ? `${failed} FAILED` : "all passed");
 process.exit(failed ? 1 : 0);
