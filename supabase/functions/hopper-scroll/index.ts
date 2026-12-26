@@ -34,11 +34,16 @@ async function record(url: string, path: string, sheet: boolean) {
 }
 
 Deno.serve(async (req: Request) => {
+  // On a cold start the runtime went to sleep while the first database connection was opening, and only woke when the caller
+  // gave up (26 Dec 2026: four cold calls in a row; with a timer running, the same call answered in an eighth of a second).
+  const awake = setInterval(() => {}, 250);
   try {
     const token = req.headers.get("x-hopper-token") ?? "";
     const [{ value: want }] = await sql`select value from hopper.settings where key = 'invoke_token_sha256'`;
     if ((await sha256(token)) !== want) return new Response("forbidden", { status: 403 });
-    const body = await req.json().catch(() => ({}));
+    // A body that can't be read is an error: it must never pass for "the next page".
+    const body = await req.json().catch(() => null);
+    if (!body?.next && !body?.link) return json({ error: "say next or link" }, 400);
 
     const orphans = body.next ? (await sql`select name from hopper.scrolls_orphaned() limit 50` as any[]).map((r) => r.name) : [];
     if (orphans.length) await storage.remove(orphans);
@@ -67,5 +72,5 @@ Deno.serve(async (req: Request) => {
     return json({ recorded: kept.length, id: l.id, url: l.url, ...clip, slowdown: r.slowdown, cards: r.cards, overlays: r.overlays, timings: r.timings, sheet: r.sheet, removed: orphans.length, left });
   } catch (e) {
     return json({ error: String(e).slice(0, 300) }, 500);
-  }
+  } finally { clearInterval(awake); }
 });
