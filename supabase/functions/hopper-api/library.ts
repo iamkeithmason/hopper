@@ -94,7 +94,15 @@ const WHERE: Record<string, string> = { typography: "Specimens", palette: "Palet
 export const PICTURE_KINDS = ["illustration", "photography", "interior"]; // off the shelves until Keith asks for them
 
 export type SaveRow = { id: string; note_id: string; title: string; at: string | Date; kind: string | null; summary: string | null;
-  palette: any; classes?: unknown; type_words?: string | null; feels: string[] | null; feels_by: string | null };
+  palette: any; classes?: unknown; type_words?: string | null; guesses?: unknown; measured?: unknown; feels: string[] | null; feels_by: string | null };
+
+// What a save is set in: [name, how sure]. A measured page names its own typefaces ("page"); a picture's are the read's
+// guesses, with its confidence. The names are as found: app/typefaces.js tidies them.
+export function fontsOf(r: Pick<SaveRow, "guesses" | "measured">): [string, string][] {
+  const measured = (Array.isArray(r.measured) ? r.measured : []).filter((n) => typeof n === "string" && n).map((n): [string, string] => [n, "page"]);
+  if (measured.length) return measured;
+  return (Array.isArray(r.guesses) ? r.guesses : []).filter((g: any) => typeof g?.name === "string" && g.name).map((g: any): [string, string] => [g.name, g.confidence ?? "low"]);
+}
 
 export function shelve(r: SaveRow) {
   const p = (Array.isArray(r.palette) ? r.palette : []).filter((c: any) => /^#[0-9a-f]{6}$/i.test(c?.hex ?? ""))
@@ -106,7 +114,7 @@ export function shelve(r: SaveRow) {
   return {
     id: r.id, note: r.note_id, title: r.title, at: r.at, where: WHERE[r.kind ?? ""] ?? "Print", summary: r.summary || null,
     feels: r.feels ?? [], sorted: r.feels != null, mine: r.feels_by === "keith",
-    styles: picture ? [] : r.classes ? stylesOf(r.classes) : stylesInWords(r.type_words),
+    styles: picture ? [] : r.classes ? stylesOf(r.classes) : stylesInWords(r.type_words), fonts: picture ? [] : fontsOf(r),
     palette: p.map((c): Swatch => [c.hex, c.share]), key: loud, hue: loud ? family(loud) : "neutral",
     light: Math.round(lch(loud ?? p[0]?.hex ?? "#808080")[0]),
     hues: [...new Set(p.filter((c) => c.share >= 3 || ["brand", "accent"].includes(c.role)).map((c) => family(c.hex)))],

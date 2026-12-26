@@ -1,7 +1,9 @@
 // HOP-121: how the Library shelves a save (hopper-api/library.ts) and how the feels sort reads and checks its reply
 // (hopper-design/feels.ts). Pure, no network, no model.  Run: node --experimental-strip-types tests/library_check.mjs
-import { family, shelve, styleOf, stylesInWords, stylesOf, tonesOf, partsShown, shelvePage } from "../supabase/functions/hopper-api/library.ts";
+import { family, fontsOf, shelve, styleOf, stylesInWords, stylesOf, tonesOf, partsShown, shelvePage } from "../supabase/functions/hopper-api/library.ts";
 import { buildFeelsTool, feelFacts, feelsFrom, feelsPrompt } from "../supabase/functions/hopper-design/feels.ts";
+import { existsSync } from "node:fs";
+import { FREE, OTHERS, faceName, facesOf } from "../app/typefaces.js";
 
 let failed = 0;
 const same = (got, want, what) => { const ok = JSON.stringify(got) === JSON.stringify(want); console.log(`${ok ? "ok  " : "FAIL"} ${what}${ok ? "" : `: ${JSON.stringify(got)}`}`); if (!ok) failed++; };
@@ -50,6 +52,17 @@ same(shelvePage(pageRow, { a: "A" }), null, "a page with a missing picture stays
 same(shelvePage({ ...pageRow, s: { ...pageRow.s, height: 3000 } }, { a: "A", b: "B" }).sections, [], "sections read from an older capture of another height are not shown");
 same(shelvePage({ ...pageRow, s: null }, { a: "A", b: "B" }).sections, [], "a page not read yet still shelves");
 same([partsShown(pageRow).length, partsShown({ parts: two, s: { sections: [], parts: ["b"] } }).map((x) => x.path), partsShown({ parts: two, s: { sections: [], parts: ["gone"] } }).length], [2, ["b"], 2], "a page shows the pictures its sections were read from, or all of them if those are gone");
+
+// Typefaces (app/typefaces.js)
+same([fontsOf({ measured: ["Inter", ""], guesses: [{ name: "Jost", confidence: "high" }] }), fontsOf({ guesses: [{ name: "Jost", confidence: "high" }, { name: "Lora" }, {}] }), fontsOf({ measured: [] })],
+  [[["Inter", "page"]], [["Jost", "high"], ["Lora", "low"]], []], "a measured page names its typefaces; otherwise the read's guesses stand, with how sure it was");
+same(FREE.filter((f) => !existsSync(new URL(`../app${f.file}`, import.meta.url)) || !f.feels.length || f.feels.includes(undefined)).map((f) => f.name), [], "every free typeface has its file and its feels");
+same([new Set(FREE.map((f) => f.name)).size, Object.values(OTHERS).flatMap((o) => o[2]).filter((n) => !FREE.some((f) => f.name === n))], [FREE.length, []], "none is listed twice, and every lookalike is one of them");
+for (const [raw, want] of [["__DM_Serif_Display_32f7f2", "DM Serif Display"], ["Geist-b25708523fe0f759", "Geist"], ["Inter Variable", "Inter"], ["bigShoulders", "Big Shoulders"], ["robotobold", "Roboto"], ["sohne-var", "Söhne"],
+  ["ABC Diatype Medium", "ABC Diatype"], ["Aeonik Black", "Aeonik"], ["SF Pro (system UI)", "SF Pro"], ["Avenir Next Condensed", "Avenir Next Condensed"], ["Futura Extra Bold Oblique", "Futura"], ["Michroma / Orbitron-style extended display", "Michroma"],
+  ["Madeup Tall", "Madeup Tall"], ["-apple-system", null], ["Line Rounded Icons", null], ["qxsr-n4", null], ["", null]]) same(faceName(raw), want, `${raw || "nothing"} is ${want}`);
+same(facesOf({ where: "Specimens", title: "Specimen for 'Kent'", summary: "Set in Tolkienesque.", fonts: [["Lora", "low"]] }), [["Kent", "named"], ["Tolkienesque", "named"], ["Lora", "low"]], "a specimen that gives its own name is believed");
+same(facesOf({ where: "Websites", title: "A Workman of Kent", fonts: [["Inter Display", "page"], ["Inter", "page"]] }), [["Inter", "page"]], "a page's title isn't read for names, and a typeface counts once");
 
 console.log(failed ? `${failed} FAILED` : "all passed");
 process.exit(failed ? 1 : 0);

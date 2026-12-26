@@ -1429,6 +1429,31 @@ body.sorting-drag .toast { visibility: hidden; }
 .lib-pair { padding: var(--space-12); border-radius: var(--radius-sm); box-shadow: var(--ring); font-family: var(--font-display); font-weight: 600; font-size: var(--fs-title); line-height: var(--lh-title); }
 .lib-pair .lib-m { display: block; color: inherit; }
 .lib-like { grid-column: 1 / -1; margin-top: 0; }
+/* Free typefaces (typefaces.js): each specimen is a line set in the face itself. A group off screen isn't laid out, so
+   its files aren't fetched until it is near. */
+.tf-lede { max-width: 62ch; margin: 0 0 var(--space-12); }
+#tf-words { max-width: 520px; margin: 0 0 var(--space-16); font-size: var(--fs-reading); line-height: var(--lh-reading); }
+.tf-faces { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 0 var(--space-32); }
+.tf-face { display: block; min-width: 0; padding: var(--space-14) 0; border-bottom: 1px solid var(--line); color: inherit; text-decoration: none; }
+.tf-say { display: block; font-size: var(--fs-display); line-height: var(--lh-display); padding: var(--space-6) 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tf-face b { display: block; margin-top: var(--space-4); font-size: var(--fs-label); line-height: var(--lh-label); font-weight: 600; }
+.tf-face .lib-m, .tf-swap .lib-m { display: block; }
+.tf-group { content-visibility: auto; contain-intrinsic-size: auto calc(var(--n) * 40px); }
+.tf-few { margin-top: var(--space-40); }
+.tf-few .pg-all { flex: none; margin-left: var(--space-12); }
+.lib-chips + #tf-list { margin-top: var(--space-24); }
+.lib-sect .tf-faces + p { margin-top: var(--space-16); }
+.tf-swap { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: var(--space-24); padding: var(--space-8) 0; border-top: 1px solid var(--line); }
+.tf-swap > div:first-child { padding-top: var(--space-14); }
+.tf-swap h4 { margin: 0 0 var(--space-4); font-family: var(--font-display); font-variation-settings: "opsz" 18; font-weight: 600; font-size: var(--fs-reading); line-height: var(--lh-reading); }
+.tf-swap .tf-face { border-bottom: 0; }
+.tf-swap a:not(.tf-face), .lib-sect p a, .tf-repos a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.tf-repos { list-style: none; margin: 0; padding: 0; }
+.tf-repos li { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: var(--space-4) var(--space-24); padding: var(--space-12) 0; border-bottom: 1px solid var(--line); }
+.tf-repos a { justify-self: start; font-family: var(--font-display); font-variation-settings: "opsz" 18; font-weight: 600; }
+#tf-swaps, #tf-repos { scroll-margin-top: calc(var(--clear-bar) + var(--space-20)); }
+@media (hover: hover) { .tf-face:hover b { text-decoration: underline; text-underline-offset: 3px; } }
+@media (max-width: 699px) { .tf-swap, .tf-repos li { grid-template-columns: minmax(0, 1fr); } .tf-swap { gap: 0; } .tf-faces { grid-template-columns: minmax(0, 1fr); } }
 .lib-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-16); }
 .lib-row .lib-strip { height: 60px; }
 @media (max-width: 999px) { .lib-feels { grid-template-columns: minmax(0, 1fr); } }

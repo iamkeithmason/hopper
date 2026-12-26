@@ -31,7 +31,7 @@ def save(i, **over):
             "feels": [FEELS[f][0]] + ([FEELS[(f + 1) % 5][0]] if i % 3 == 0 else []), "sorted": True, "mine": False,
             "styles": [STYLES[i % 6]] + ([STYLES[(i + 1) % 6]] if i % 5 == 0 else []),
             "palette": [[hexa, 60], ["#f4efe6", 25], ["#c98a3a", 15]], "key": hexa, "hue": hue, "light": 20 + i % 50, "hues": [hue, "beige"],
-            "tones": ["Dark" if hue == "black" else "Earthy"], "image": IMG(hexa, i), **over}
+            "tones": ["Dark" if hue == "black" else "Earthy"], "image": IMG(hexa, i), "fonts": [["Madeupface", "low"]], **over}
 
 
 SAVES = [save(i) for i in range(1, 81)]
