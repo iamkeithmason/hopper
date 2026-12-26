@@ -59,14 +59,40 @@ export function createPages({ $, el, icon, api, plural, fmtDate, openNote, close
       chips("Ground", ["Light", "Dark"], pg.tone, (v) => { pg.tone = v; }, (x) => list.filter((s) => is(s, x)).length),
       some.length ? el("div", { class: KINDS[k][1] ? "pg-cols strip" : "pg-cols", "data-run": "" }, some.map((s) => tile(s))) : none("Nothing here has that ground.")];
   }
+  // Pages of one site stand as one tile, its home page in front (Keith, 26 Dec 2026). A subdomain joins the site above it
+  // when that is saved too: schools.duolingo.com goes with duolingo.com, but two sites on one host stay apart.
+  const hostOf = (p) => { try { return new URL(p.url).hostname.replace(/^www\./, ""); } catch { return p.name; } };
+  const pathOf = (p) => { try { return new URL(p.url).pathname.replace(/\/$/, ""); } catch { return ""; } };
+  function bySite() {
+    const hosts = new Set(pg.pages.map(hostOf)), groups = new Map();
+    for (const p of pg.pages) {
+      const h = hostOf(p), host = [...hosts].filter((x) => h.endsWith(`.${x}`)).sort((a, b) => a.length - b.length)[0] || h;
+      if (!groups.has(host)) groups.set(host, { host, pages: [] });
+      groups.get(host).pages.push(p);
+    }
+    for (const g of groups.values()) g.pages.sort((a, b) => a.unusable - b.unusable || (hostOf(a) !== g.host) - (hostOf(b) !== g.host) || pathOf(a).split("/").length - pathOf(b).split("/").length || pathOf(a).localeCompare(pathOf(b)));
+    return [...groups.values()];
+  }
+  // A page's name among its site's: "Home", "Customer onboarding", or the subdomain it lives on.
+  function shortName(p, host) {
+    const last = decodeURIComponent(pathOf(p).split("/").pop()).replace(/\.\w+$/, "").replace(/[-_]+/g, " ").trim(), h = hostOf(p);
+    const name = last || (h === host ? "Home" : h.slice(0, -host.length - 1));
+    return name[0].toUpperCase() + name.slice(1);
+  }
+  const groupTile = ({ host, pages }) => el("button", { type: "button", class: "pg-site", "data-site": pages[0].id, style: `--pc:${pages[0].key || "var(--brand-blue)"}`, onclick: () => go({ shelf: "pages", site: pages[0].id }) },
+    el("span", { class: `pg-pic pg-set n${Math.min(3, pages.length)}` }, pages.slice(0, 3).map((p) => el("span", { class: "pg-win" }, el("span", { class: "pg-roll" }, roll(p))))),
+    el("span", { class: "lib-t" }, host), el("span", { class: "lib-m" }, `${pages.length} pages · ${plural(pages.reduce((n, p) => n + p.sections.length, 0), "section")}`));
   const siteTile = (p) => el("button", { type: "button", class: "pg-site", "data-site": p.id, style: `--pc:${p.key || "var(--brand-blue)"}`, onclick: () => go({ shelf: "pages", site: p.id }) },
     el("span", { class: "pg-pic" }, el("span", { class: "pg-roll" }, roll(p))), el("span", { class: "lib-t" }, p.name),
     el("span", { class: "lib-m" }, p.unusable ? "Needs capturing again" : p.sections.length ? plural(p.sections.length, "section") : "Sections not named yet"));
-  const sites = () => [byLine("site"), el("div", { class: "pg-sites" }, [...pg.pages].sort((a, b) => a.unusable - b.unusable).map(siteTile))];
+  const sites = () => [byLine("site"), el("div", { class: "pg-sites" }, bySite().sort((a, b) => a.pages[0].unusable - b.pages[0].unusable).map((g) => (g.pages.length > 1 ? groupTile(g) : siteTile(g.pages[0]))))];
 
   // ---- one page: the player, then what can be taken from it
   function sitePage(p, start) {
     const secs = p.sections.map((s, i) => ({ ...s, p, i, id: `${p.id}:${i}` }));
+    const site = bySite().find((g) => g.pages.includes(p));
+    const others = site.pages.length > 1 ? el("div", { class: "lib-chips", role: "group", "aria-label": "Pages of this site" }, site.pages.map((x) =>
+      el("button", { type: "button", class: "bk-pill", "aria-pressed": String(x === p), onclick: () => { if (x === p) return; go({ shelf: "pages", site: x.id }, true); $("lib-body").querySelector('.lib-chips [aria-pressed="true"]')?.focus({ preventScroll: true }); } }, shortName(x, site.host)))) : null;
     const facts = el("aside", { class: "pg-facts" });
     const view = el("div", { class: "pg-view", id: "pg-view", tabindex: "0", role: "region", "aria-label": `${p.name}, the whole page` }, el("div", { class: "pg-long" }, roll(p)));
     const line = secs.length ? el("div", { class: "pg-line", role: "group", "aria-label": "Jump to a section" }, secs.map((s) =>
@@ -81,6 +107,7 @@ export function createPages({ $, el, icon, api, plural, fmtDate, openNote, close
       el("div", { class: "lib-lead pg-lead" }, el("div", {}, el("h2", {}, p.name), p.summary ? el("p", { class: "muted" }, p.summary) : null),
         el("div", { class: "lib-acts" }, el("button", { type: "button", class: "primary", onclick: () => openNote(p.note) }, "Open note"),
           el("a", { class: "second", href: p.url, target: "_blank", rel: "noreferrer" }, "Visit the site"))),
+      others,
       p.unusable ? el("p", { class: "pg-warn" }, "A pop-up covers most of this capture. Capture the page again to see its design.") : null,
       el("div", { class: "pg-one" }, frame, facts),
       secs.length ? el("section", { class: "lib-group pg-under" }, el("h3", {}, "Sections", el("span", { class: "lib-m" }, String(secs.length))), el("div", { class: "pg-cols", "data-run": "" }, secs.map((s) => tile(s, true)))) : null];

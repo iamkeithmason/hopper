@@ -1486,6 +1486,10 @@ body.sorting-drag .toast { visibility: hidden; }
 .lib-chips + .pg-cols { margin-top: var(--space-24); }
 .pg-sites { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-24) var(--space-20); }
 .pg-site .pg-pic { aspect-ratio: 4 / 3; }
+/* A site with several pages: its home page, and one or two more beside it. */
+.pg-set { display: grid; grid-template-columns: 2fr 1fr; gap: var(--space-2); background: var(--line); }
+.pg-set.n3 > :first-child { grid-row: span 2; }
+.pg-win { display: block; position: relative; overflow: hidden; background: var(--card); }
 .pg-sec:focus-visible, .pg-site:focus-visible { outline: none; }
 .pg-sec:focus-visible .pg-pic, .pg-site:focus-visible .pg-pic { box-shadow: var(--ring-on); }
 @media (hover: hover) { :is(.pg-sec, .pg-site):hover .pg-pic { translate: calc(-1 * var(--space-4)) calc(-1 * var(--space-4)); box-shadow: var(--ring), 5px 5px 0 var(--pc); } .pg-line button:hover i { height: var(--space-12); } }
@@ -1500,6 +1504,7 @@ body.sorting-drag .toast { visibility: hidden; }
 .pg-frame { border-radius: var(--radius-card); overflow: hidden; box-shadow: var(--ring); background: var(--card); }
 .pg-view { position: relative; width: 100%; /* or the height cap below narrows it too */ aspect-ratio: 16 / 10; max-height: 54svh; /* leaves the timeline and controls on a laptop screen */ overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; }
 .pg-view::-webkit-scrollbar { display: none; }
+.lib-chips ~ .pg-one .pg-view:not(.phone) { max-height: 46svh; } /* room for the row of the site's other pages */
 .pg-view:focus-visible { outline: 2px solid var(--brand-blue); outline-offset: -2px; }
 .pg-view.phone { display: grid; place-items: start center; background: var(--chip); }
 .pg-phone { width: min(300px, 70%); height: auto; margin: var(--space-24) 0; border-radius: var(--radius-sheet); box-shadow: var(--ring); }
@@ -1539,5 +1544,6 @@ body.sorting-drag .toast { visibility: hidden; }
   .pg-lead .lib-acts { margin-top: var(--space-12); }
   .pg-view { aspect-ratio: 1; max-height: 40svh; }
   .pg-view.phone { aspect-ratio: 4 / 5; max-height: none; }
+  .lib-chips ~ .pg-one .pg-view:not(.phone) { max-height: 32svh; }
   .library .pg-dev .seg button { padding: var(--space-8) var(--space-10); }
 }
