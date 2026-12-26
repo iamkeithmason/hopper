@@ -61,6 +61,8 @@
 -- 20261226083710_hopper_page_sections (HOP-122, the Library's Pages): note_links.page_sections, filled by hopper-sections;
 -- cleared when the note is locked (trigger notes_clear_sections_on_lock).
 -- 20261226113345_hopper_page_scroll (HOP-122): note_links.page_scroll, filled by hopper-scroll; clips live at scrolls/ in hopper-images.
+-- 20261226210715_hopper_claude_edits_uploads (HOP-119, HOP-120): hopper.note_edits and hopper.image_uploads (below), and
+-- hopper.bin_tick() also runs when only old uploads need clearing.
 --
 -- Extensions used (in schema extensions): vector, pg_net, pg_cron.
 -- Grants: every table and view here has access revoked from public, anon and authenticated.
@@ -521,6 +523,36 @@ create table hopper.artifact_notes (
   added_at timestamptz not null default now(),
   primary key (artifact_id, note_id)
 );
+
+-- Claude's edits to notes, kept so they can be undone (HOP-119), and pictures Claude sends from a chat, waiting to go on
+-- a note (HOP-120).
+create table hopper.note_edits (
+  id bigint generated always as identity primary key,
+  note_id uuid not null references hopper.notes(id) on delete cascade,
+  changes jsonb not null,                      -- { title | body | why_saved: { before, after } }, changed fields only
+  at timestamptz not null default now(),
+  undone_at timestamptz
+);
+create index note_edits_note_idx on hopper.note_edits (note_id, id desc);
+create index note_edits_at_idx on hopper.note_edits (at);
+
+create table hopper.image_uploads (
+  id uuid primary key default gen_random_uuid(),
+  token_sha256 text not null unique,
+  made_at timestamptz not null default now(),
+  expires_at timestamptz not null default now() + interval '15 minutes',
+  uploaded_at timestamptz,
+  storage_path text,
+  mime text,
+  width integer,
+  height integer,
+  content_sha256 text,
+  used_at timestamptz                          -- when it went onto a note
+);
+
+alter table hopper.note_edits enable row level security;
+alter table hopper.image_uploads enable row level security;
+revoke all on hopper.note_edits, hopper.image_uploads from public, anon, authenticated;
 
 -- Functions
 
