@@ -56,7 +56,7 @@
 -- 20261216161538_hopper_artifacts (HOP-80): hopper.artifacts and hopper.artifact_notes (below), written by hopper-mcp's
 -- attach_artifact.
 -- 20261222083822_hopper_capture_tiers (HOP-69): notes.capture_log, note_links.outline, notes_for_ai carries capture_log.
--- 20261225190000_hopper_feels (HOP-121, the Library): hopper.feels (ten feels and their meanings) and attachments.feels
+-- 20261226083724_hopper_feels (HOP-121, the Library): hopper.feels (ten feels and their meanings) and attachments.feels
 -- and feels_by, filled by hopper-design's text-only sort and by Keith in the app.
 -- 20261226083710_hopper_page_sections (HOP-122, the Library's Pages): note_links.page_sections, filled by hopper-sections;
 -- cleared when the note is locked (trigger notes_clear_sections_on_lock).
