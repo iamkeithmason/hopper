@@ -1819,7 +1819,7 @@ function setEditorChrome(n) {
   // A locked note keeps the ⋯ menu so it can go to the Bin without being unlocked; its link stays hidden.
   for (const id of ["d-more", "d-more2"]) $(id).hidden = !n || !!n.deleted_at;
   $("d-open-link").hidden = !!n?.locked;
-  $("d-capture").hidden = true;
+  $("d-capture").hidden = true; $("d-undo-claude").hidden = true;
   $("d-lock").hidden = !n || !!n.deleted_at || (n.locked && !(n.can_unlock ?? n.user_locked));
   if (!n) return;
   $("d-pin").replaceChildren(icon(n.pinned ? "pinned" : "pin"));
@@ -1830,7 +1830,10 @@ function setEditorChrome(n) {
   $("d-lock").setAttribute("aria-label", n.locked ? "Unlock" : "Lock");
   $("d-lock").classList.toggle("on", !!n.locked);
   const sel = $("d-format"); sel.replaceChildren(...FORMATS.map((f) => el("option", { value: f, selected: f === (n.format || "note") }, f[0].toUpperCase() + f.slice(1))));
-  $("d-meta").textContent = n.edited_at ? `Edited ${fmtDate(n.edited_at)}` : `Saved ${fmtDate(n.created_at)}`;
+  // HOP-119: the last edit was Claude's, on Keith's ask. ⋯ puts the earlier words back, until they're changed again.
+  const byClaude = n.claude_edit && +new Date(n.claude_edit.at) === +new Date(n.edited_at);
+  $("d-meta").textContent = n.edited_at ? `Edited ${byClaude ? "by Claude " : ""}${fmtDate(n.edited_at)}` : `Saved ${fmtDate(n.created_at)}`;
+  $("d-undo-claude").hidden = locked || !n.claude_edit?.can_undo;
   $("d-open-link").hidden = !n.links?.length;
   // HOP-69: a page saved lightly can have its screenshots and measurements taken later.
   $("d-capture").hidden = locked || !/^https?:/i.test(n.links?.[0]?.url || "") || !!n.images?.some((i) => i.role === "first-screen-1440");
@@ -3612,6 +3615,18 @@ $("d-capture").addEventListener("click", async () => {
     await api({ action: "upgrade", id: n.id });
     toast("Page captured");
     if (state.note?.id === n.id) { await flushSave(); if (state.note?.id === n.id) openNote(n.id, false); }
+  } catch (e) { toast(e.message); }
+});
+$("d-undo-claude").addEventListener("click", async () => {
+  const n = state.note; $("d-menu").hidden = true;
+  if (!n) return;
+  try {
+    await flushSave();
+    await api({ action: "undo_edit", id: n.id });
+    toast("Earlier words restored");
+    if (state.note?.id !== n.id) return;
+    await openNote(n.id, false);
+    if (state.note?.id === n.id) refreshCard(n.id, cardFromNote(state.note));
   } catch (e) { toast(e.message); }
 });
 $("d-copy-link").addEventListener("click", async () => {

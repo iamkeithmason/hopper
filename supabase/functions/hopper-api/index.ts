@@ -6,6 +6,8 @@ import { readPrice, type Price } from "./price.ts";
 import { choices, type Facts, FILTER_KINDS, passes, siteOf, validFilter } from "./filters.ts";
 import { decode, INLINE_MAX, INLINE_MIN_PX, outlineOf, PAGE_TEXT_MAX, readableParts, type Heading, type InlinePic } from "./readable.ts";
 import { clipOf, partsShown, PICTURE_KINDS, type SaveRow, shelve, shelvePage } from "./library.ts";
+import { applyEdit, canUndo, type Changes, excerpt, versionOf } from "./edits.ts";
+import { IMAGE_TYPES, MAX_IMAGE, pictureSize } from "./picture.ts";
 import { AUTO_FULL_PER_DAY, BORROWS, decide, MEDIA } from "./routing.ts";
 // Most pictures Keith can put on one note from the app: a gallery of dropped screenshots (raised from 4, 9 Dec 2026).
 const NOTE_IMAGES = 12;
@@ -46,6 +48,11 @@ const NOTE_IMAGES = 12;
 // adds pictures to a saved note. Captures whose page refuses the fetch get the same browser rescue in the background.
 // "remove_image" / "replace_image" { id, image_id, image? } change Keith's own pictures on a note (HOP-54).
 // Cards and "note" carry display_title where the title is missing or a file or site name (HOP-36).
+// HOP-119: "claude_edit" { id, version, title?, text?, replace?, append?, why_saved? } (invoke token only, from hopper-mcp)
+// changes a saved note's words when Keith asks Claude to, keeping what they were in hopper.note_edits; "undo_edit" { id }
+// puts the last one back, unless the words have changed again since. "note" returns claude_edit { at, can_undo }.
+// HOP-120: "capture" and "add_images" also take upload_ids (invoke token only): pictures Claude sent to hopper-mcp's
+// one-time upload addresses, waiting in hopper.image_uploads.
 // "measure" { id, url? } measures a captured page's motion and type (HOP-55, 56, 57); desktop captures do it in the background.
 // Book pages (3 Dec 2026): "capture" takes book_page (Keith's Book page switch: medium 'book-page', stated); "note"
 // returns book (what hopper-book found, and the other notes from the same book) and each image's transcribed text;
@@ -191,8 +198,6 @@ const OEMBED: [RegExp, string, string][] = [
 // image is the thing being saved. Picture-site links carry tokens or move, so a stored address can stop working.
 // Article and video previews stay as links: their pictures are decoration, not what was saved.
 const PICTURE_SITES = /(^|\.)(pinterest\.[a-z.]+|pin\.it|pinimg\.com|behance\.net|dribbble\.com|deviantart\.com|wixmp\.com|artstation\.com|are\.na|flickr\.com|unsplash\.com|instagram\.com|tumblr\.com|cosmos\.so|savee\.it)$/i;
-const IMAGE_TYPES: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif" };
-const MAX_IMAGE = 8_000_000;
 const UA = "Mozilla/5.0 (compatible; Hopper/1.0; personal notes app)";
 type Picture = { bytes: Uint8Array; mime: string; source: string };
 
@@ -215,31 +220,6 @@ async function fetchPicture(url: string, referer?: string): Promise<Picture | nu
     const r = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(8000), headers });
     return await readPicture(r, url);
   } catch (_) { return null; }
-}
-
-// Width and height from the file header (JPEG, PNG, GIF, WebP), so the board can reserve the space. Null if unsure.
-function pictureSize(b: Uint8Array): { width: number; height: number } | null {
-  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
-  try {
-    if (b[0] === 0x89 && b[1] === 0x50) return { width: v.getUint32(16), height: v.getUint32(20) };
-    if (b[0] === 0x47 && b[1] === 0x49) return { width: v.getUint16(6, true), height: v.getUint16(8, true) };
-    if (b[0] === 0x52 && b[8] === 0x57) {
-      const kind = String.fromCharCode(b[12], b[13], b[14], b[15]);
-      if (kind === "VP8 ") return { width: v.getUint16(26, true) & 0x3fff, height: v.getUint16(28, true) & 0x3fff };
-      if (kind === "VP8L") { const x = v.getUint32(21, true); return { width: (x & 0x3fff) + 1, height: ((x >> 14) & 0x3fff) + 1 }; }
-      if (kind === "VP8X") return { width: 1 + (b[24] | (b[25] << 8) | (b[26] << 16)), height: 1 + (b[27] | (b[28] << 8) | (b[29] << 16)) };
-    }
-    if (b[0] === 0xff && b[1] === 0xd8) {
-      let i = 2;
-      while (i + 9 < b.length) {
-        if (b[i] !== 0xff) { i++; continue; }
-        const m = b[i + 1];
-        if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return { width: v.getUint16(i + 7), height: v.getUint16(i + 5) };
-        i += 2 + v.getUint16(i + 2);
-      }
-    }
-  } catch (_) { /* unreadable header */ }
-  return null;
 }
 
 // Store the picture as the note's image, unless the note already has images (shared files win).
@@ -1373,6 +1353,52 @@ async function embedAndFile(id: string, refile: boolean) {
             on conflict (note_id) do update set embedding = excluded.embedding, created_at = now()`;
   if (!refile) return [];
   return await sql`select project, band from hopper.file_note(${id})`;
+}
+
+// HOP-119: Claude's edits. A ceiling an hour, so a runaway loop can't rewrite the Hopper.
+const EDITS_PER_HOUR = 60;
+async function writeWords(tx: any, n: any, c: Changes, side: "before" | "after") {
+  const next = { title: n.title, body: n.body, why_saved: n.why_saved };
+  for (const [f, x] of Object.entries(c)) (next as any)[f] = x![side];
+  await tx`update hopper.notes set title = ${next.title}, body = ${next.body}, why_saved = ${next.why_saved}, edited_at = now() where id = ${n.id}`;
+  return next;
+}
+// As when Keith edits a note: search catches up now, and his own captures go back to the tagger for a fresh summary and
+// topics. Imported notes keep their tags, since a lock from the safety check there waits for the master password.
+// Projects never move.
+async function wordsChanged(n: any, why: boolean) {
+  if (OWN_CAPTURES.includes(n.source)) await sql`update hopper.notes set tagged_at = null where id = ${n.id} and not is_locked`;
+  try { await embedAndFile(n.id, false); } catch (_) { /* search catches up on the next edit */ }
+  if (why) background(chooseCapture(n.id));
+}
+
+// HOP-120: pictures Claude uploaded, moved from their waiting place onto a note. Each is used once.
+async function attachUploads(noteId: string, ids: string[], room: number) {
+  const out = { kept: 0, already: 0, missing: 0 };
+  for (const id of ids) {
+    if (out.kept >= room) { out.missing++; continue; }
+    const [u] = await sql`update hopper.image_uploads set used_at = now()
+                          where id = ${id}::uuid and uploaded_at is not null and used_at is null returning *`;
+    if (!u) { out.missing++; continue; }
+    if (await sameOnNote(noteId, u.content_sha256)) { await storage.remove([u.storage_path]); out.already++; continue; }
+    const path = `app/${noteId}/${u.content_sha256.slice(0, 12)}.${IMAGE_TYPES[u.mime]}`;
+    const { error } = await storage.move(u.storage_path, path);
+    if (error) { await sql`update hopper.image_uploads set used_at = null where id = ${id}::uuid`; out.missing++; continue; }
+    await sql`insert into hopper.attachments (note_id, storage_path, mime, width, height, content_sha256)
+              values (${noteId}, ${path}, ${u.mime}, ${u.width}, ${u.height}, ${u.content_sha256})`;
+    out.kept++;
+  }
+  return out;
+}
+const uploadIds = (b: any, service: boolean): string[] => service && Array.isArray(b.upload_ids)
+  ? [...new Set<string>(b.upload_ids.map(String))].filter((x) => /^[0-9a-f-]{36}$/i.test(x)).slice(0, NOTE_IMAGES) : [];
+// Uploads nobody attached within a day, and the rows of used ones.
+async function sweepUploads() {
+  const old = await sql`select id, storage_path from hopper.image_uploads where made_at < now() - interval '1 day' limit 200`;
+  const files = old.map((r: any) => r.storage_path).filter(Boolean);
+  if (files.length) { const { error } = await storage.remove(files); if (error) return 0; }
+  if (old.length) await sql`delete from hopper.image_uploads where id = any(${sql.array(old.map((r: any) => r.id))}::uuid[])`;
+  return old.length;
 }
 
 // HOP-43: a coarse device name from a user agent. iPads ask for desktop pages and say "Macintosh", so the app
@@ -2608,9 +2634,10 @@ Deno.serve(async (req: Request) => {
           const [urls, inlineUrls] = await Promise.all([signed(own.flatMap((a: any) => [a.storage_path, a.video_path])), gridSigned(inl.map((a: any) => a.storage_path))]);
           return { atts, urls, inlineUrls };
         });
-        const [tags, [suggest], sections, links, { atts, urls, inlineUrls }, relatedCards, book, through] = await Promise.all([
+        const editQ = sql`select at, changes from hopper.note_edits where note_id = ${n.id} and undone_at is null order by id desc limit 1`;
+        const [tags, [suggest], sections, links, { atts, urls, inlineUrls }, relatedCards, book, through, [edit]] = await Promise.all([
           tagsQ, suggestQ, sectionsQ, linksQ, attsSigned, relatedQ.then((r: any[]) => cards(r)), bookFor(n),
-          n.deleted_at ? [] : throughFor(n),
+          n.deleted_at ? [] : throughFor(n), editQ,
         ]);
         return json({
           note: {
@@ -2618,6 +2645,7 @@ Deno.serve(async (req: Request) => {
             body: n.body, summary: n.summary, format: n.format,
             list_items: n.list_items, why_saved: n.why_saved, created_at: n.created_at, source: n.source,
             pinned: n.pinned, archived: n.archived, color: n.keep_color, edited_at: n.edited_at, ...bin,
+            claude_edit: edit ? { at: edit.at, can_undo: canUndo(n as any, edit.changes) } : null, // HOP-119
             capture: n.capture_log ?? null, // HOP-69: which capture ran, and why
             aesthetics: n.aesthetics ?? [],
             // HOP-31: the read of the note's images as a set, when there is one.
@@ -2733,6 +2761,47 @@ Deno.serve(async (req: Request) => {
         }
         return json({ note: u });
       }
+      case "claude_edit": {
+        // HOP-119: only hopper-mcp, on Keith's ask. The note is read and written in one transaction, so nothing Keith
+        // types in between is lost: a note that no longer matches the version Claude read is left alone.
+        if (user.email !== "service") return json({ error: "not allowed" }, 403);
+        const [{ c: lately }] = await sql`select count(*)::int as c from hopper.note_edits where at > now() - interval '1 hour'`;
+        if (lately >= EDITS_PER_HOUR) return json({ error: `Claude has edited ${lately} notes in the last hour, the limit. Try again later.` }, 429);
+        const r = await sql.begin(async (tx: any) => {
+          const [n] = await tx`select id, title, body, why_saved, list_items, source from hopper.notes
+                               where id = ${b.id} and not is_locked and deleted_at is null for update`;
+          if (!n) return { error: "No such note, or it is locked or in the Bin.", status: 404 };
+          if (b.version !== await versionOf(n)) return { error: "The note has changed since you read it. Read it again with get_note, then make the edit.", status: 409 };
+          const e = applyEdit(n, b, Array.isArray(n.list_items) && n.list_items.length > 0);
+          if ("error" in e) return { error: e.error, status: 400 };
+          if (!Object.keys(e.changes).length) return { n, changes: e.changes, version: b.version };
+          const next = await writeWords(tx, n, e.changes, "after");
+          await tx`insert into hopper.note_edits (note_id, changes) values (${n.id}, ${tx.json(e.changes)})`;
+          return { n, changes: e.changes, version: await versionOf(next) };
+        });
+        if ("error" in r) return json({ error: r.error }, r.status);
+        const changed = Object.keys(r.changes);
+        if (changed.length) await wordsChanged(r.n, "why_saved" in r.changes);
+        return json({ ok: true, version: r.version, retagged: changed.length > 0 && OWN_CAPTURES.includes(r.n.source),
+          changes: Object.fromEntries(Object.entries(r.changes as Changes).map(([f, c]) => [f, excerpt(c!)])) });
+      }
+      case "undo_edit": {
+        // Puts back what Claude's last edit changed. Asked again, it undoes the one before.
+        const r = await sql.begin(async (tx: any) => {
+          const [n] = await tx`select id, title, body, why_saved, source from hopper.notes
+                               where id = ${b.id} and not is_locked and deleted_at is null for update`;
+          if (!n) return { error: "No such note, or it is locked or in the Bin.", status: 404 };
+          const [e] = await tx`select id, changes from hopper.note_edits where note_id = ${n.id} and undone_at is null order by id desc limit 1`;
+          if (!e) return { error: "Claude has no edit on this note to undo.", status: 404 };
+          if (!canUndo(n, e.changes)) return { error: "The note has been changed since Claude's edit, so undoing it would lose those words.", status: 409 };
+          const next = await writeWords(tx, n, e.changes, "before");
+          await tx`update hopper.note_edits set undone_at = now() where id = ${e.id}`;
+          return { n, changes: e.changes, version: await versionOf(next) };
+        });
+        if ("error" in r) return json({ error: r.error }, r.status);
+        await wordsChanged(r.n, "why_saved" in r.changes);
+        return json({ ok: true, version: r.version, restored: Object.fromEntries(Object.entries(r.changes as Changes).map(([f, c]) => [f, excerpt(c!).before])) });
+      }
       case "lock": {
         const lock = Boolean(b.lock);
         const [n] = await sql`select id, is_locked, lock_source, lock_reason, source, deleted_at from hopper.notes where id = ${b.id}`;
@@ -2787,6 +2856,7 @@ Deno.serve(async (req: Request) => {
           ? await sql`select id from hopper.notes where deleted_at is not null`
           : await sql`select id from hopper.notes where deleted_at < now() - make_interval(days => ${BIN_DAYS})`;
         const erased = await erase(rows.map((r: any) => r.id));
+        if (!all) { try { await sweepUploads(); } catch (e) { console.error("uploads", String(e).slice(0, 200)); } } // HOP-120
         return json({ ok: true, erased });
       }
       case "tag_options": {
@@ -2881,7 +2951,8 @@ Deno.serve(async (req: Request) => {
         // Image addresses for Hopper to fetch and keep (hopper-mcp's save tool: Claude can see a page's pictures but not hand over their bytes).
         const imageUrls: string[] = (Array.isArray(b.image_urls) ? b.image_urls : [])
           .map((u: unknown) => String(u ?? "").trim()).filter((u: string) => /^https?:\/\//i.test(u)).slice(0, 4 - images.length);
-        if (!title && !text && !url && !why && !list && !images.length && !imageUrls.length) return json({ error: "nothing to save" }, 400);
+        const uploads = uploadIds(b, user.email === "service").slice(0, NOTE_IMAGES - images.length - imageUrls.length);
+        if (!title && !text && !url && !why && !list && !images.length && !imageUrls.length && !uploads.length) return json({ error: "nothing to save" }, 400);
         const wantShot = Boolean(b.screenshot) && Boolean(url) && /^https?:\/\//i.test(url ?? "");
         // HOP-117: a draft the app has already saved (the reply was lost, so the phone sent it again) comes back as the
         // note it made, whatever happened to that note since, and nothing new is saved. Only the app's own drafts.
@@ -2895,7 +2966,7 @@ Deno.serve(async (req: Request) => {
         // A bare link already in Hopper isn't saved twice (10 Dec 2026): the existing note comes back with already: true.
         // A capture carrying its own words, pictures, a screenshot or a transcript is new material and saves as usual,
         // so two quotes from one article stay two notes. again: true saves a second copy anyway.
-        const bare = url && !text && !why && !images.length && !imageUrls.length && !wantShot && !b.transcript && !b.book_page && b.again !== true;
+        const bare = url && !text && !why && !images.length && !imageUrls.length && !uploads.length && !wantShot && !b.transcript && !b.book_page && b.again !== true;
         if (bare) {
           const had = await savedAlready(url);
           if (had) return json({ saved: { id: had.id, title: had.is_locked ? null : had.title, created_at: had.created_at }, already: true, filed: [] });
@@ -2965,7 +3036,7 @@ Deno.serve(async (req: Request) => {
         const [n] = await sql`
           insert into hopper.notes (source, title, body, why_saved, is_locked, lock_source, lock_reason, format, capture_route, capture_device, list_items, client_draft_key)
           values (${source}, ${title}, ${text}, ${why}, ${lock}, ${lock ? "user" : null}, ${lock ? "Locked at capture" : null},
-                  ${list ? "list" : (images.length || imageUrls.length) && !url && !text ? "image" : null}, ${route}, ${device},
+                  ${list ? "list" : (images.length || imageUrls.length || uploads.length) && !url && !text ? "image" : null}, ${route}, ${device},
                   ${list ? sql.json(list) : null}::jsonb, ${draftKey})
           on conflict (client_draft_key) where client_draft_key is not null do nothing
           returning id, created_at`;
@@ -3012,6 +3083,7 @@ Deno.serve(async (req: Request) => {
                     on conflict (note_id, original_file) do nothing returning id`;
           fetched += rows.length;
         }
+        const uploaded = uploads.length ? await attachUploads(n.id, uploads, NOTE_IMAGES) : null;
         try {
           const read = await linkify(n.id, source === "assistant");
           // HOP-50: a page that refused the fetch gets a real browser, after the reply (a screenshot capture already has one).
@@ -3058,7 +3130,7 @@ Deno.serve(async (req: Request) => {
         try { await sql`select hopper.tag_new(${n.id}::uuid)`; } catch (_) { /* the sweep picks it up */ }
         const [{ c: stored }] = await sql`select count(*)::int as c from hopper.attachments where note_id = ${n.id}`;
         const [{ t }] = await sql`select title as t from hopper.notes where id = ${n.id}`;
-        return json({ saved: { ...n, title: t }, filed, images: stored, image_urls_kept: fetched, screenshot: shotResult, capture,
+        return json({ saved: { ...n, title: t }, filed, images: stored, image_urls_kept: fetched, uploads: uploaded ?? undefined, screenshot: shotResult, capture,
                       transcript: transcriptKept || undefined });
       }
       case "book": {
@@ -3309,6 +3381,12 @@ Deno.serve(async (req: Request) => {
         if (!n || n.is_locked) return json({ error: "not available" }, 404);
         if (n.deleted_at) return IN_BIN();
         const [{ c }] = await sql`select count(*)::int as c from hopper.attachments where note_id = ${n.id} and image_role is null`;
+        const uploads = uploadIds(b, user.email === "service");
+        if (uploads.length) {
+          const got = await attachUploads(n.id, uploads, Math.max(0, NOTE_IMAGES - c));
+          if (got.kept) await sql`update hopper.notes set tagged_at = null where id = ${n.id} and not is_locked and source = any(${OWN_CAPTURES}::text[])`;
+          return json({ ok: true, added: got.kept, uploads: got, full: c >= NOTE_IMAGES || undefined });
+        }
         const images = (Array.isArray(b.images) ? b.images : []).slice(0, Math.max(0, NOTE_IMAGES - c))
           .filter((im: any) => typeof im?.data === "string" && im.data.length < 4_000_000);
         if (!images.length) return json({ error: c >= 4 ? "this note already has four images" : "no image" }, 400);
