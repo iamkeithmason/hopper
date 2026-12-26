@@ -19,7 +19,8 @@ import { KINDS, measuredHints, PAGE_W, type Part, planSlices, sectionsFrom } fro
 //
 // Body (one of):
 //   { links: [...], write? }  up to 3 pages by note_links id
-//   { next: n, write? }              the next n pages waiting (hopper.sections_waiting(); the sweep's call), n <= 3
+//   { next: n, write? }              the next page waiting (hopper.sections_waiting(); the sweep's call): one a call whatever n
+//                                    is, since three tall pages can use up a worker's memory (26 Dec 2026)
 // write defaults to false (dry run: nothing stored, the read is returned). Guarded by the hashed invoke token.
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false, max: 2 });
@@ -135,7 +136,7 @@ Deno.serve(async (req: Request) => {
     const write = body.write === true;
     let ids: string[] = [];
     if (Array.isArray(body.links)) ids = body.links.slice(0, PER_CALL).map(String);
-    else if (body.next) ids = (await sql`select id from hopper.sections_waiting() id limit ${Math.min(Math.max(Number(body.next) || 1, 1), PER_CALL)}`).map((r: any) => r.id);
+    else if (body.next) ids = (await sql`select id from hopper.sections_waiting() id limit 1`).map((r: any) => r.id);
     if (!ids.length) return json({ read: 0, results: [] });
 
     const pages = await sql`
@@ -148,6 +149,10 @@ Deno.serve(async (req: Request) => {
       group by l.id having bool_and(a.thumbnail_path like 'thumbs/%')` as any[];
     const results: any[] = [];
     for (const pg of pages) {
+      // Counted as a failure before it starts: a worker that runs out of memory part-way can't say so, and the page would
+      // otherwise be tried, and perhaps paid for, every five minutes for ever.
+      if (write) await sql`update hopper.note_links set page_sections = coalesce(page_sections, '{}'::jsonb)
+        || jsonb_build_object('failed', coalesce((page_sections->>'failed')::int, 0) + 1, 'error', 'stopped part-way'::text) where id = ${pg.id}`;
       const r: any = await readPage(pg, key).catch((e) => ({ error: String(e).slice(0, 200) }));
       if (write) {
         // A page that fails three times stops waiting; a good read replaces whatever was there.
@@ -155,7 +160,7 @@ Deno.serve(async (req: Request) => {
           ? await sql`update hopper.note_links l set page_sections = ${sql.json(r.read)} from hopper.notes n
                       where l.id = ${pg.id} and n.id = l.note_id and not n.is_locked and n.deleted_at is null returning l.id`
           : await sql`update hopper.note_links set page_sections = coalesce(page_sections, '{}'::jsonb)
-                        || jsonb_build_object('failed', coalesce((page_sections->>'failed')::int, 0) + 1, 'error', ${r.error}::text) where id = ${pg.id} returning id`;
+                        || jsonb_build_object('error', ${r.error}::text) where id = ${pg.id} returning id`;
         r.saved = saved.length > 0;
       }
       results.push({ id: pg.id, url: pg.url, ...r });
