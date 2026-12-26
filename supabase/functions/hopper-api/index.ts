@@ -5,7 +5,7 @@ import { decodeBase64 } from "jsr:@std/encoding@1/base64";
 import { readPrice, type Price } from "./price.ts";
 import { choices, type Facts, FILTER_KINDS, passes, siteOf, validFilter } from "./filters.ts";
 import { decode, INLINE_MAX, INLINE_MIN_PX, outlineOf, PAGE_TEXT_MAX, readableParts, type Heading, type InlinePic } from "./readable.ts";
-import { partsShown, PICTURE_KINDS, type SaveRow, shelve, shelvePage } from "./library.ts";
+import { clipOf, partsShown, PICTURE_KINDS, type SaveRow, shelve, shelvePage } from "./library.ts";
 import { AUTO_FULL_PER_DAY, BORROWS, decide, MEDIA } from "./routing.ts";
 // Most pictures Keith can put on one note from the app: a gallery of dropped screenshots (raised from 4, 9 Dec 2026).
 const NOTE_IMAGES = 12;
@@ -1984,18 +1984,18 @@ const PAGES_FROM = `hopper.note_links l join hopper.notes n on n.id = l.note_id
 const PAGES_WHERE = "not n.is_locked and not n.archived and n.deleted_at is null";
 const PARTS = `jsonb_agg(jsonb_build_object('path', a.storage_path, 'w', a.width, 'h', a.height) order by a.position_from_top_px_at_1440 nulls first, a.id)`;
 async function libraryPages() {
-  const rows = await sql`select l.id, l.note_id, l.url, n.created_at as at, l.page_sections as s, l.layout_read->'palette' as palette, l.layout_read->>'summary' as summary, ${sql.unsafe(PARTS)} as parts
+  const rows = await sql`select l.id, l.note_id, l.url, n.created_at as at, l.page_sections as s, l.page_scroll->>'path' is not null as clip, l.layout_read->'palette' as palette, l.layout_read->>'summary' as summary, ${sql.unsafe(PARTS)} as parts
     from ${sql.unsafe(PAGES_FROM)} where ${sql.unsafe(PAGES_WHERE)} group by l.id, n.id order by n.created_at desc, l.url` as any[];
   const urls = await gridSigned(rows.flatMap((r) => r.parts.map((p: any) => p.path)));
   return rows.map((r) => shelvePage(r, urls)).filter(Boolean);
 }
 async function libraryPage(id: string) {
-  const [r] = await sql`select l.id, l.layout_read as p, l.page_sections as s, ${sql.unsafe(PARTS)} as parts,
+  const [r] = await sql`select l.id, l.layout_read as p, l.page_sections as s, l.page_scroll as clip, ${sql.unsafe(PARTS)} as parts,
       (select f.storage_path from hopper.attachments f where f.note_id = l.note_id and f.source_page_url = l.url and f.image_role = 'first-screen-390' and f.storage_path is not null limit 1) as phone
     from ${sql.unsafe(PAGES_FROM)} where l.id = ${id} and ${sql.unsafe(PAGES_WHERE)} group by l.id` as any[];
   if (!r) return null;
-  const urls = await signed([...r.parts.map((p: any) => p.path), r.phone]);
-  return { id: r.id, parts: partsShown(r).map((p: any) => urls[p.path] ?? null), phone: urls[r.phone] ?? null, summary: r.p?.summary || null,
+  const urls = await signed([...r.parts.map((p: any) => p.path), r.phone, r.clip?.path]);
+  return { id: r.id, clip: clipOf(r.clip, urls), parts: partsShown(r).map((p: any) => urls[p.path] ?? null), phone: urls[r.phone] ?? null, summary: r.p?.summary || null,
     palette: withShares(r.p ?? {}), type: r.p?.type_and_colour || null, borrow: r.p?.how_to_borrow || null };
 }
 

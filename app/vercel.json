@@ -50,7 +50,7 @@
       "includeFiles": "fonts/**"
     },
     "api/record.js": {
-      "maxDuration": 120,
+      "maxDuration": 180,
       "memory": 2048,
       "includeFiles": "{fonts/**,node_modules/ffmpeg-static/ffmpeg}"
     },

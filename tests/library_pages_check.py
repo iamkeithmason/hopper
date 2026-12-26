@@ -28,7 +28,7 @@ def page(i, drop=(), **over):
         secs.append({"kind": kind, "name": f"Made-up {kind} {i}", "top": y, "bottom": y + h, "dark": kind in ("quotes", "footer"), "leftover": False}); y += h
     src = f"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='1440' height='{y}'>{svg}</svg>"
     return {"id": f"p{i}", "note": nid(i), "url": f"https://example{i}.com/", "name": f"example{i}.com", "at": "2026-12-01", "summary": f"A made-up page, number {i}.",
-            "height": y, "parts": [{"src": src, "w": 1440, "h": y}], "key": "#2d62a8", "unusable": False, "sections": secs, "phone": src,
+            "height": y, "parts": [{"src": src, "w": 1440, "h": y}], "key": "#2d62a8", "unusable": False, "clip": False, "sections": secs, "phone": src,
             "read": {"palette": [{"hex": "#2d62a8", "share": 60}, {"hex": "#f4efe6", "share": 40}], "type": "One sans.", "borrow": "1. Use bands. 2. Keep a rhythm."}, **over}
 
 
@@ -39,6 +39,11 @@ one = [{"kind": "text", "name": "Made-up words", "top": 0, "bottom": 800, "dark"
 SITE = [page(7, url="https://many.example.org/work/big-job/", name="many.example.org/work/big-job", sections=one), page(8, url="https://www.many.example.org", name="many.example.org", sections=one),
         page(9, url="https://labs.many.example.org/", name="labs.many.example.org", sections=one), page(10, url="https://many.example.org/about", name="many.example.org/about", sections=one)]
 PAGES += SITE
+# A recording: four seconds of plain colour. Page 3's site is as it was saved, page 4's has since grown.
+FILM = "data:video/webm;base64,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"
+def film(height): return {"src": FILM, "seconds": 4, "height": height, "reached": height, "every": 0.5, "at": "2026-12-26", "track": [round(i / 8 * (height - 900)) for i in range(9)]}
+PAGES[2].update(clip=True, film=film(PAGES[2]["height"]))
+PAGES[3].update(clip=True, film=film(9000))
 
 
 def run(view):
@@ -143,6 +148,35 @@ def run(view):
         fits("a site of several pages"); shot("many")
         pg.go_back(); pg.wait_for_timeout(300)
         check(pg.locator(".pg-sites").count() == 1, "one Back returns to all sites")
+        # A page with a scroll recording
+        pg.locator('[data-site="p3"]').click(); pg.wait_for_timeout(400)
+        shown = lambda: pg.evaluate("() => { const f = document.querySelector('.pg-film'); return f && !f.hidden && !f.paused; }")
+        size = pg.evaluate("() => { const r = document.querySelector('.pg-view').getBoundingClientRect(); return r.width / r.height; }")
+        check(not shown() and pg.evaluate("() => !document.querySelector('.pg-film').src"), "a recording isn't fetched until it is played")
+        check(abs(size - 1.6) < 0.02, f"its picture has the recording's shape ({size:.2f})")
+        fits("a page with a recording"); shot("recording")
+        pg.click("#pg-play"); pg.wait_for_function("() => { const f = document.querySelector('.pg-film'); return !f.hidden && f.currentTime > 1; }")
+        k = pg.evaluate("() => document.querySelector('#pg-view').clientWidth / 1440")
+        off = pg.evaluate("(k) => { const f = document.querySelector('.pg-film'), v = document.querySelector('#pg-view'); return v.scrollTop / k - f.currentTime / 4 * 4200; }", k)
+        check(shown() and abs(off) < 160, f"Play plays it, and the page keeps pace underneath ({off:.0f} px apart)")
+        pg.click("#pg-play"); a = pg.evaluate("() => document.querySelector('.pg-film').currentTime"); pg.wait_for_timeout(200)
+        check(pg.evaluate("() => document.querySelector('.pg-film').currentTime") == a and pg.is_visible(".pg-film"), "Pause holds it")
+        y = top(); pg.locator("#pg-view").dispatch_event("wheel"); pg.wait_for_timeout(100)
+        check(pg.is_hidden(".pg-film") and abs(top() - y) < 2, "a touch of the page swaps to the picture, in the same place")
+        pg.locator(".pg-line button").nth(4).click(); pg.wait_for_timeout(100); pg.click("#pg-play"); pg.wait_for_timeout(500)
+        t = pg.evaluate("() => document.querySelector('.pg-film').currentTime")
+        check(shown() and 2.7 < t < 3.6, f"and Play carries on from a section jumped to ({t:.2f} s)")
+        pg.wait_for_function("() => document.querySelector('.pg-film').ended"); pg.wait_for_timeout(150)
+        check(pg.get_attribute("#pg-play", "aria-label") == "Play the scroll" and pg.inner_text(".pg-now").startswith("Made-up footer"), "it stops at the end")
+        pg.click("#pg-play"); pg.wait_for_timeout(500)
+        check(pg.evaluate("() => document.querySelector('.pg-film').currentTime") < 1, "and plays again from the top")
+        pg.locator(".lib-back").click(); pg.wait_for_timeout(250); pg.locator('[data-site="p4"]').click(); pg.wait_for_timeout(300)
+        pg.click("#pg-play"); pg.wait_for_function("() => document.querySelector('.pg-film').currentTime > 0.5")
+        check(pg.inner_text(".pg-now") == "As the site looks today" and pg.locator('.pg-line [aria-current]').count() == 0, "a site that has changed says so, and claims no section names")
+        pg.locator(".lib-back").click(); pg.wait_for_timeout(250); pg.locator('[data-site="p3"]').click(); pg.wait_for_timeout(300)
+        pg.evaluate("() => { document.querySelector('.pg-film').load = function () { this.onerror(); }; }"); pg.click("#pg-play"); pg.wait_for_timeout(1300)
+        check(top() > 0 and pg.is_hidden(".pg-film"), "a recording that won't load leaves the picture scrolling")
+        pg.locator(".lib-back").click(); pg.wait_for_timeout(250)
         pg.locator('[data-site="p5"]').click(); pg.wait_for_timeout(400)
         check(pg.locator(".pg-line").count() == 0 and pg.inner_text(".pg-now") == "Whole page" and pg.locator(".pg-dev button").count() == 0, "a page with no sections still plays, with no empty controls")
         pg.locator(".lib-back").click(); pg.wait_for_timeout(250); pg.locator('[data-site="p6"]').click(); pg.wait_for_timeout(300)
