@@ -2,12 +2,13 @@
 // and Notes. It is a view over the notes, nothing is filed twice: hopper-api's "library" gives each save its feels, type
 // styles and palette, and this file draws the shelves. Keith approved the look on the third mock-up (25 Dec).
 //   Feel    each feel as two gallery windows, Type and Colour; a window opens that feel's page
-//   Type    the sixteen styles; a style opens its page
+//   Type    the sixteen styles; a style opens its page. Or free typefaces, and free ones like the paid (typefaces.js)
 //   Colour  every palette, by hue or by feel
 //   Pages   captured web pages by section or by site (pages.js, HOP-122)
 // A tap on anything opens one save's sheet, where its feels can be changed. app.js hands over the shared helpers.
 
 import { createPages } from "./pages.js";
+import { createTypefaces } from "./typefaces.js";
 
 const STYLES = {
   oldstyle: ["Old-style serif", "Soft contrast and slanted stress, close to the pen."],
@@ -158,11 +159,12 @@ export function createLibrary({ $, el, icon, api, toast, plural, copyHex, fmtDat
         : [chips("Hue", Object.keys(HUES), lib.hue, (v) => { lib.hue = v; }, (x) => c.filter((s) => okC(s, x, lib.tone)).length),
            chips("Tone", TONES, lib.tone, (v) => { lib.tone = v; }, (x) => c.filter((s) => okC(s, lib.hue, x)).length), picsToggle()],
       list.length ? wall("page", list, part === "type" ? (s) => typeTile(s) : palTile, part === "type" ? "lib-grid" : "lib-wall")
-        : none(lib.where || lib.hue || lib.tone ? "Nothing here has all of that. Take one filter off." : `No ${part === "type" ? "type" : "palettes"} here yet.`)];
+        : none(lib.where || lib.hue || lib.tone ? "Nothing here has all of that. Take one filter off." : `No ${part === "type" ? "type" : "palettes"} here yet.`),
+      part === "type" && f ? faces.few({ feel }) : null];
   }
   function typeShelf() {
     const all = withType(), used = new Set();
-    return STYLE_GROUPS.map(([name, ids]) => {
+    return [faces.top("style"), STYLE_GROUPS.map(([name, ids]) => {
       const have = ids.map((id) => [id, all.filter((s) => s.styles[0] === id), all.filter((s) => s.styles.slice(1).includes(id))]).filter(([, lead, also]) => lead.length + also.length);
       return have.length ? group(name, null, el("div", { class: "lib-styles" }, have.map(([id, lead, also]) => {
         const face = pick([...lead.filter((s) => s.where === "Specimens" && s.image), ...lead.filter((s) => s.image), ...also.filter((s) => s.image), ...lead], 1, used)[0];
@@ -170,7 +172,7 @@ export function createLibrary({ $, el, icon, api, toast, plural, copyHex, fmtDat
           face ? plate(face) : el("span", { class: "lib-plate" }), el("span", { class: "lib-t" }, STYLES[id][0]), el("span", { class: "lib-d muted" }, STYLES[id][1]),
           el("span", { class: "lib-m" }, `${lead.length} lead · ${also.length} in support`));
       }))) : null;
-    });
+    })];
   }
   function stylePage({ style }) {
     const all = withType().filter((s) => s.styles.includes(style)).sort((a, b) => a.styles.indexOf(style) - b.styles.indexOf(style));
@@ -181,7 +183,7 @@ export function createLibrary({ $, el, icon, api, toast, plural, copyHex, fmtDat
       el("div", { class: "lib-lead" }, el("h2", {}, STYLES[style][0]), el("p", { class: "muted" }, STYLES[style][1])),
       chips("Feel", lib.feels.map((f) => f.name), lib.feel, (v) => { lib.feel = v; }, (x) => all.filter((s) => ok(s, x, lib.where)).length),
       chips("Where", WHERE, lib.where, (v) => { lib.where = v; }, (x) => all.filter((s) => ok(s, lib.feel, x)).length),
-      list.length ? wall("page", list, (s) => typeTile(s, style), "lib-grid") : none("Nothing here has both. Take one filter off.")];
+      list.length ? wall("page", list, (s) => typeTile(s, style), "lib-grid") : none("Nothing here has both. Take one filter off."), faces.few({ style })];
   }
   function colourShelf() {
     const all = withColour(), ok = (s, feel, hue, tone) => (!feel || s.feels.includes(feel)) && (!hue || s.hues.includes(hue) || s.hue === hue) && (!tone || s.tones.includes(tone));
@@ -215,7 +217,7 @@ export function createLibrary({ $, el, icon, api, toast, plural, copyHex, fmtDat
     const at = keep && box.contains(document.activeElement) ? [document.activeElement.parentElement.getAttribute("aria-label"), document.activeElement.firstChild?.textContent || document.activeElement.textContent, document.activeElement.textContent.replace(/\d+$/, "")] : null;
     if (!onPages && !lib.saves.length) { box.replaceChildren(none("Nothing here yet. Pictures and pages you save for their design turn up here once Hopper has read them.")); return; }
     if (!onPages) pages.stop();
-    box.replaceChildren(...flat([onPages ? pages.draw(lib.place) : feel ? feelPage(lib.place) : style ? stylePage(lib.place) : shelf === "type" ? typeShelf() : shelf === "colour" ? colourShelf() : feelShelf()]));
+    box.replaceChildren(...flat([onPages ? pages.draw(lib.place) : feel ? feelPage(lib.place) : style ? stylePage(lib.place) : shelf === "type" ? (lib.place.by === "free" ? faces.page() : typeShelf()) : shelf === "colour" ? colourShelf() : feelShelf()]));
     if (!keep) return;
     for (const [label, x] of rows) { const r = [...box.querySelectorAll(".lib-chips")].find((c) => c.getAttribute("aria-label") === label); if (r) r.scrollLeft = x; }
     scrollTo({ top: y, behavior: "instant" });
@@ -228,7 +230,7 @@ export function createLibrary({ $, el, icon, api, toast, plural, copyHex, fmtDat
     arrive(place);
   }
   function arrive(place, y = 0) {
-    lib.place = place; lib.all = {}; lib.where = lib.hue = lib.tone = lib.feel = null; pages.clear();
+    lib.place = place; lib.all = {}; lib.where = lib.hue = lib.tone = lib.feel = null; pages.clear(); faces.clear();
     render(); onPlace(); load();
     scrollTo({ top: y, behavior: "instant" });
   }
@@ -320,7 +322,7 @@ export function createLibrary({ $, el, icon, api, toast, plural, copyHex, fmtDat
     const head = el("div", { class: "lib-head" }, el("h2", { id: "ls-title" }, s.title), s.summary && s.summary !== s.title ? el("p", { class: "muted" }, s.summary) : null,
       el("div", { class: "lib-acts" }, el("button", { type: "button", class: "primary", onclick: () => { hide(); openNote(s.note); } }, "Open note"),
         colours.length ? el("button", { type: "button", class: "second", onclick: copyCss }, "Copy colours as CSS") : null));
-    const t = save?.type, fams = (t?.families || []).map((f) => `${f.confidence === "high" ? "Looks like" : "May be"} ${f.name}.`).join(" ");
+    const t = save?.type, fams = type ? "" : (t?.families || []).map((f) => `${f.confidence === "high" ? "Looks like" : "May be"} ${f.name}.`).join(" ");
     const typeSect = s.styles.length ? sect("The type", el("p", {}, s.styles.map((x) => STYLES[x][0]).join(", "), "."), fams ? el("p", {}, fams) : null, t?.order ? el("p", { class: "muted" }, t.order) : null, t?.notes ? el("p", { class: "muted" }, t.notes) : null) : null;
     // The borrowing notes come numbered in one run: each on its own line.
     const borrow = type && save?.borrow ? sect("How to borrow it", save.borrow.split(/\s+(?=\d\.\s)/).map((x) => el("p", { class: "muted" }, x))) : null;
@@ -332,7 +334,7 @@ export function createLibrary({ $, el, icon, api, toast, plural, copyHex, fmtDat
     $("ls-meta").textContent = [s.where, `saved ${fmtDate(s.at)}`].join(" · ");
     $("ls-body").replaceChildren(...[
       type ? col(false, shot, swatches, pairSect) : col(true, swatches, pairSect),
-      type ? col(true, head, feelSection(), typeSect, borrow, wait) : col(false, head, shot, feelSection(), works, typeSect, wait),
+      type ? col(true, head, feelSection(), typeSect, faces.forSave(s), borrow, wait) : col(false, head, shot, feelSection(), works, typeSect, wait),
       type ? more("More in this style", same, (x) => typeTile(x), "lib-row") : null,
       more("Palettes close to this one", alike(s, withColour(), 4), palTile, "lib-row"),
       type ? null : more("Type saved in colours like these", alike(s, withType().filter((x) => x.image), 4), (x) => typeTile(x), "lib-row"),
@@ -351,6 +353,7 @@ export function createLibrary({ $, el, icon, api, toast, plural, copyHex, fmtDat
       if (first && lib.wantY) scrollTo({ top: lib.wantY, behavior: "instant" });
       if (first && history.state?.section) ui.sheet(history.state);
     } });
+  const faces = createTypefaces({ $, el, plural, go, seg, chips, group, none, sect, styles: STYLES, saves: () => lib.saves, feels: () => lib.feels, redraw: () => render(true) });
   const shut = () => (history.state?.save ? history.back() : hide());
   $("ls-close").addEventListener("click", shut);
   $("library-sheet").addEventListener("click", (e) => { if (e.target === e.currentTarget) shut(); });
@@ -372,7 +375,7 @@ export function createLibrary({ $, el, icon, api, toast, plural, copyHex, fmtDat
       if (!s) hide(); else if (open?.s !== s) show(s, mode, false);
     },
     at: (place) => keyOf(place) === keyOf(lib.place),
-    where: () => { const p = lib.place; return p.shelf === "pages" ? pages.where(p) : p.feel ? (p.feel === NO_FEEL ? "No feel yet" : p.feel) : p.style ? STYLES[p.style][0] : "Library"; },
+    where: () => { const p = lib.place; return p.shelf === "pages" ? pages.where(p) : p.feel ? (p.feel === NO_FEEL ? "No feel yet" : p.feel) : p.style ? STYLES[p.style][0] : p.by === "free" ? "Free typefaces" : "Library"; },
   };
   return ui;
 }

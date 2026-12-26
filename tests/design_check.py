@@ -91,7 +91,8 @@ READ = r"""() => {
     const sel = el.tagName.toLowerCase() + (el.id ? "#" + el.id : "") + (typeof el.className === "string" && el.className.trim() ? "." + el.className.trim().split(/\s+/).join(".") : "");
     const v = [];
     if ([...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) || /^(INPUT|TEXTAREA)$/.test(el.tagName))
-      v.push(["type", `${cs.fontFamily.split(",")[0].replace(/"/g, "")} ${cs.fontWeight} ${cs.fontSize}/${cs.lineHeight} ${cs.letterSpacing} ${cs.textTransform} ${cs.fontStyle}`]);
+      // A specimen's typeface is content (typefaces.js): it is read as the display face, so its size and line still count.
+      v.push(["type", `${(el.closest(".tf-say") ? getComputedStyle(document.documentElement).getPropertyValue("--font-display") : cs.fontFamily).split(",")[0].replace(/"/g, "").trim()} ${cs.fontWeight} ${cs.fontSize}/${cs.lineHeight} ${cs.letterSpacing} ${cs.textTransform} ${cs.fontStyle}`]);
     for (const p of ["marginTop", "marginRight", "marginBottom", "marginLeft", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "rowGap", "columnGap"])
       if (px(cs[p]) && !(cs.position === "fixed" && p.startsWith("padding"))
           && !(p.startsWith("margin") && String(el.computedStyleMap?.().get(p.replace(/[A-Z]/, (c) => "-" + c.toLowerCase()))) === "auto"))
@@ -267,6 +268,7 @@ def render(app_dir, extra_css=""):
                 pg.click(".lib-win >> nth=1"); pg.wait_for_timeout(300); read("library feel")
                 for shelf in ("Type", "Colour"):
                     pg.click(f"#lib-shelves button:has-text('{shelf}')"); pg.wait_for_timeout(200); read(f"library {shelf}")
+                    if shelf == "Type": pg.click(".lib-tools button:has-text('Free typefaces')"); pg.wait_for_timeout(500); read("library free typefaces")
                 pg.click(".lib-pal >> nth=0"); pg.wait_for_timeout(400); pg.click("#ls-body .linkish:has-text('Change')"); read("library save")
                 pg.keyboard.press("Escape"); pg.wait_for_timeout(300); pg.click("#lib-shelves button:has-text('Pages')"); pg.wait_for_timeout(300); read("library pages")
                 pg.click(".pg-all >> nth=0"); pg.wait_for_timeout(300); read("library kind"); pg.click(".pg-sec >> nth=0"); pg.wait_for_timeout(400); read("library section")

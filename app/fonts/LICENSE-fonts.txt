@@ -1,2 +1,4 @@
 Fraunces (Undercase Type, https://github.com/undercasetype/Fraunces) and IBM Plex Mono (IBM, https://github.com/IBM/plex)
 are licensed under the SIL Open Font License, Version 1.1 (https://openfontlicense.org). Latin subsets as served by Google Fonts.
+The specimens in app/faces are Latin subsets as packaged by Fontsource (https://fontsource.org), unmodified. Each typeface's designer and licence are
+listed in app/typefaces.js: all are under the SIL Open Font License 1.1, except Roboto Slab, Homemade Apple and Special Elite (Apache License 2.0).

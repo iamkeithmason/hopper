@@ -1953,7 +1953,8 @@ async function libraryBoard(pictures: boolean) {
            case when a.design_read is null then n.summary else a.design_read->>'summary' end as summary,
            case when a.design_read is null then l.layout_read->'palette' else a.design_read->'palette' end as palette,
            a.design_read->'typography'->'classification' as classes,
-           case when a.design_read is null then l.layout_read->>'type_and_colour' end as type_words
+           case when a.design_read is null then l.layout_read->>'type_and_colour' end as type_words,
+           a.design_read->'typography'->'likely_families' as guesses, l.type_scale->'at_1440'->'families' as measured
     from ${sql.unsafe(LIBRARY_FROM)}
     where ${sql.unsafe(LIBRARY_WHERE)}
       and (coalesce(a.design_read->>'kind', '') = any(${sql.array(PICTURE_KINDS)}::text[])) = ${pictures}::boolean
