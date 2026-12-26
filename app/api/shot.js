@@ -36,7 +36,7 @@ chromium.setGraphicsMode = false;
 const sha256 = (s) => createHash("sha256").update(s).digest("hex");
 
 // Only public web pages: no local or private addresses.
-function allowed(raw) {
+export function allowed(raw) {
   let u;
   try { u = new URL(raw); } catch { return false; }
   if (!["http:", "https:"].includes(u.protocol)) return false;
@@ -62,13 +62,13 @@ async function addFonts() {
   }
 }
 
-async function launch(width, height) {
+export async function launch(width, height, extraArgs = []) {
   const executablePath = await chromium.executablePath();
   await addFonts();
   for (let i = 0; ; i++) {
     try {
       return await puppeteer.launch({
-        args: await puppeteer.defaultArgs({ args: chromium.args, headless: "shell" }),
+        args: await puppeteer.defaultArgs({ args: [...chromium.args, ...extraArgs], headless: "shell" }),
         defaultViewport: { width, height, deviceScaleFactor: 1 },
         executablePath,
         headless: "shell",
@@ -305,7 +305,7 @@ export async function capture(url, width, height, wantFull, lite, wantMotion = f
 
 // The first screen on a phone: 390 x 844 at 2x, with a phone browser's user agent, so sites serve their mobile layout.
 // Its own browser, so a crash here never costs the desktop shots.
-const DESKTOP_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0 Safari/537.36 Hopper/1.0";
+export const DESKTOP_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0 Safari/537.36 Hopper/1.0";
 const PHONE_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1 Hopper/1.0";
 export async function capturePhone(url) {
   let browser;
