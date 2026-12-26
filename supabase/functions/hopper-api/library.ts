@@ -113,3 +113,26 @@ export function shelve(r: SaveRow) {
     tones: tonesOf(p.map((c): Swatch => [c.hex, c.share])),
   };
 }
+
+// ---- One captured page on the Pages shelf (HOP-122). Section positions are px down the page at 1440 wide.
+export type PagePart = { path: string; w: number; h: number };
+const PAGE_W = 1440;
+// The parts its sections were read from: a very tall page is read only so far down, and shown only that far.
+export function partsShown(r: { parts: PagePart[]; s: any }): PagePart[] {
+  const read = Array.isArray(r.s?.sections) && Array.isArray(r.s.parts) ? new Set(r.s.parts) : null;
+  const some = read ? r.parts.filter((p) => read.has(p.path)) : r.parts;
+  return some.length ? some : r.parts;
+}
+export function shelvePage(r: { id: string; note_id: string; url: string; at: string | Date; s: any; palette: any; summary: string | null; parts: PagePart[] }, urls: Record<string, string>) {
+  const parts = partsShown(r).map((p) => ({ src: urls[p.path] ?? null, w: p.w, h: p.h }));
+  if (parts.some((p) => !p.src || !p.w || !p.h)) return null;
+  const height = Math.round(parts.reduce((sum, p) => sum + p.h * PAGE_W / p.w, 0));
+  let name = r.url;
+  try { const u = new URL(r.url); name = u.hostname.replace(/^www\./, "") + u.pathname.replace(/\/$/, ""); } catch { /* shown as it is */ }
+  const palette = (Array.isArray(r.palette) ? r.palette : []).filter((c: any) => /^#[0-9a-f]{6}$/i.test(c?.hex ?? "")).map((c: any): Swatch => [String(c.hex).toLowerCase(), Number(c.share) || 1]);
+  const key = palette.map(([hex]) => ({ hex, c: lch(hex)[1] })).sort((a, b) => b.c - a.c)[0]?.hex ?? null;
+  // A page photographed again at another height waits for a new read rather than showing the old cuts.
+  const fits = Array.isArray(r.s?.sections) && Math.abs((r.s.height ?? 0) - height) < height * 0.02;
+  return { id: r.id, note: r.note_id, url: r.url, name, at: r.at, summary: r.summary || null, height, parts, key, unusable: r.s?.unusable === true,
+    sections: fits ? r.s.sections.map((x: any) => ({ kind: x.kind, name: x.name, top: x.top, bottom: Math.min(x.bottom, height), dark: !!x.dark, leftover: !!x.leftover })) : [] };
+}

@@ -16,6 +16,8 @@
 <body>
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-play" viewBox="0 0 256 256"><path d="M228.23,134.69,84.15,222.81A8,8,0,0,1,72,216.12V39.88a8,8,0,0,1,12.15-6.69l144.08,88.12A7.82,7.82,0,0,1,228.23,134.69Z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 256 256"><path d="M208,48V208a8,8,0,0,1-8,8H160a8,8,0,0,1-8-8V48a8,8,0,0,1,8-8h40A8,8,0,0,1,208,48ZM96,40H56a8,8,0,0,0-8,8V208a8,8,0,0,0,8,8H96a8,8,0,0,0,8-8V48A8,8,0,0,0,96,40Z"/></symbol>
   <symbol id="i-back" viewBox="0 0 24 24"><path d="M20 11H7.8l5.6-5.6L12 4l-8 8 8 8 1.4-1.4L7.8 13H20z"/></symbol>
   <symbol id="i-pin" viewBox="0 0 24 24"><path d="M16 4v5l2 3v2h-5v6l-1 1-1-1v-6H6v-2l2-3V4H7V2h10v2zm-6 0v5.6L8.4 12h7.2L14 9.6V4z"/></symbol>
   <symbol id="i-pinned" viewBox="0 0 24 24"><path d="M17 4V2H7v2h1v5l-2 3v2h5v6l1 1 1-1v-6h5v-2l-2-3V4z"/></symbol>
@@ -343,6 +345,17 @@
   <div class="sheet library-sheet" role="dialog" aria-modal="true" aria-labelledby="ls-title">
     <div class="sheet-head"><span id="ls-meta" class="lib-m"></span><button class="icon-btn close" id="ls-close" aria-label="Close">✕</button></div>
     <div id="ls-body" class="lib-save"></div>
+  </div>
+</section>
+
+<!-- One section of a captured page, large (HOP-122). Previous and next follow the row it was opened from. -->
+<section id="section-sheet" class="overlay" hidden>
+  <div class="sheet section-sheet" role="dialog" aria-modal="true" aria-labelledby="ss-title">
+    <div class="sheet-head"><span class="ss-name"><b id="ss-title"></b><span id="ss-meta" class="lib-m"></span></span>
+      <button class="icon-btn" id="ss-prev" aria-label="Previous section"><svg><use href="#i-back"/></svg></button><span id="ss-count" class="lib-m"></span><button class="icon-btn" id="ss-next" aria-label="Next section"><svg><use href="#i-back"/></svg></button>
+      <button class="icon-btn close" id="ss-close" aria-label="Close">✕</button></div>
+    <div id="ss-pic" class="ss-pic"></div>
+    <div id="ss-acts" class="lib-acts"></div>
   </div>
 </section>
 
