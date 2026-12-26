@@ -61,7 +61,7 @@
 -- 20261226083710_hopper_page_sections (HOP-122, the Library's Pages): note_links.page_sections, filled by hopper-sections;
 -- cleared when the note is locked (trigger notes_clear_sections_on_lock).
 -- 20261226113345_hopper_page_scroll (HOP-122): note_links.page_scroll, filled by hopper-scroll; clips live at scrolls/ in hopper-images.
--- 20261226210000_hopper_claude_edits_uploads (HOP-119, HOP-120): hopper.note_edits and hopper.image_uploads (below), and
+-- 20261226210715_hopper_claude_edits_uploads (HOP-119, HOP-120): hopper.note_edits and hopper.image_uploads (below), and
 -- hopper.bin_tick() also runs when only old uploads need clearing.
 --
 -- Extensions used (in schema extensions): vector, pg_net, pg_cron.
