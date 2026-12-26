@@ -37,6 +37,7 @@
      --shadow-low the topic buttons above it, which sit in a scroller that would clip a deeper shadow;
      --shadow-pop lifts menus and pop-ups. */
   --ring: 0 0 0 1px var(--line); --shadow-low: 0 3px 10px rgba(0,0,0,.08); --shadow-float: 0 6px 18px rgba(0,0,0,.12); --shadow-pop: 0 8px 28px rgba(0,0,0,.22);
+  --ring-ink: inset 0 0 0 1px var(--ink); /* a chosen filter: its hairline border doubled inward */
   --ring-on: 0 0 0 2px var(--bg), 0 0 0 4px var(--brand-blue); /* a chosen card (a topic card that is on) */
   /* Colour that isn't a surface: destructive text, the dim behind a sheet, the dark wash behind text on a picture. */
   /* Book covers for stacks (HOP-85): eight cloths a stack's cover is dyed in, chosen by a hash of the book, and the
@@ -1211,8 +1212,8 @@ body.sorting-drag .toast { visibility: hidden; }
 .bk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); margin: 0 0 var(--space-20); }
 .bk-filters { display: flex; flex-wrap: wrap; gap: var(--space-8); margin-right: auto; }
 .bk-pill { border: 1px solid var(--line); background: var(--card); border-radius: var(--radius-full); padding: var(--space-8) var(--space-14); font-size: var(--fs-label); line-height: var(--lh-label); font-weight: 500; }
-.bk-pill[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
-.bk-pill .n { margin-left: var(--space-6); font-family: var(--font-slug); font-size: var(--fs-caption); color: var(--mid); }
+.bk-pill[aria-pressed="true"] { border-color: var(--ink); box-shadow: var(--ring-ink); }
+.bk-pill .n { margin-left: var(--space-6); font-family: var(--font-slug); font-weight: 400; font-size: var(--fs-caption); line-height: var(--lh-caption); color: var(--mid); }
 .bk-sort { font: inherit; font-size: var(--fs-label); line-height: var(--lh-label); color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-full); padding: var(--space-8) var(--space-12); }
 .bk-empty { padding: var(--space-24) 0; }
 .bk-img { aspect-ratio: 2 / 3; border-radius: var(--radius-card); overflow: hidden; box-shadow: var(--shadow); background: var(--cover-paper); }
@@ -1334,3 +1335,130 @@ body.sorting-drag .toast { visibility: hidden; }
 .rv-end p { margin: 0 0 var(--space-16); }
 .rv-end .chip-btn { margin-left: 0; }
 @media (prefers-reduced-motion: reduce) { .rv-card { transition: none; } }
+
+/* The Library (HOP-121, 25 Dec 2026): saved designs by feel, type and colour. A feel shows two gallery windows of one
+   fixed size, so Type and Colour keep an equal footing however many saves are behind each (Keith, 25 Dec). --pc is the
+   save's own key colour, set per tile, and only ever draws the hover edge. */
+#home.in-library #feed, #home.in-library #more, #home.in-library #sort-head, #home.in-library #sort-empty, #home.in-library #empty { display: none; }
+.library { padding-bottom: var(--space-40); }
+.library button, .library-sheet button { text-align: left; }
+.library .seg button, .library .bk-pill, .library-sheet .bk-pill, .library .chip-btn, .library-sheet .primary, .library-sheet .chip-btn { text-align: center; }
+.lib-top { border-bottom: 1px solid var(--line); margin: var(--space-8) 0 var(--space-20); align-items: center; }
+.lib-shelves { display: flex; gap: var(--space-24); }
+.lib-shelves button { padding: var(--space-8) 0 var(--space-10); border-bottom: 2px solid transparent; font-family: var(--font-display); font-variation-settings: "opsz" 72; font-weight: 600; font-size: var(--fs-display); line-height: var(--lh-display); color: var(--soft); }
+.lib-shelves button[aria-pressed="true"] { color: var(--ink); border-color: var(--ink); }
+.lib-m, .lib-k { font-family: var(--font-slug); font-size: var(--fs-caption); line-height: var(--lh-caption); font-weight: 400; color: var(--mid); }
+.lib-none { max-width: 56ch; padding: var(--space-24) 0; margin: 0; }
+.library .linkish, .library-sheet .linkish { font: inherit; color: var(--ink); text-decoration: underline; text-underline-offset: 2px; padding: 0; background: none; }
+.lib-more { margin: var(--space-16) 0 0; }
+.library h3 { margin: 0 0 var(--space-14); padding-bottom: var(--space-8); border-bottom: 1px solid var(--line); font-family: var(--font-display); font-variation-settings: "opsz" 36; font-weight: 600; font-size: var(--fs-title); line-height: var(--lh-title); }
+.lib-group { margin-bottom: var(--space-32); }
+.lib-group h3 { display: flex; align-items: baseline; justify-content: space-between; }
+/* Feel: ten sections, each with its two windows. */
+.lib-feels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-32) var(--space-40); }
+.lib-wins { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-16); }
+.lib-win { display: block; width: 100%; min-width: 0; padding: 0; }
+.lib-pane { display: grid; grid-template: 2fr 1fr / 1fr 1fr; gap: var(--space-2); aspect-ratio: 4 / 3; border-radius: var(--radius-card); overflow: hidden; box-shadow: var(--ring); }
+.lib-pane > .lib-plate, .lib-pane > .lib-strip { min-width: 0; min-height: 0; height: 100%; aspect-ratio: auto; border-radius: 0; box-shadow: none; }
+.lib-pane > :first-child { grid-column: 1 / -1; }
+.lib-pane.few { grid-template: 1fr / 1fr; }
+.lib-pane.few > :nth-child(n + 2) { display: none; }
+.lib-cap { display: flex; align-items: baseline; gap: var(--space-8); margin-top: var(--space-8); }
+.lib-cap b { font-weight: 600; }
+.lib-loose { margin: var(--space-32) 0 0; }
+/* A picture, a palette, and the tiles made of them. */
+.lib-plate { position: relative; display: block; aspect-ratio: 4 / 3; border-radius: var(--radius-card); overflow: hidden; box-shadow: var(--ring); background: var(--card); }
+.lib-plate img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.lib-word { position: absolute; inset: 0; display: grid; place-items: center; padding: var(--space-12); text-align: center; font-family: var(--font-display); font-size: var(--fs-body); line-height: var(--lh-body); color: var(--mid); }
+.lib-strip { display: flex; height: 84px; overflow: hidden; border-radius: var(--radius-card); box-shadow: var(--ring); }
+.lib-strip i { flex-basis: 0; min-width: 4px; }
+.lib-tile, .lib-pal { display: block; align-self: start; width: 100%; min-width: 0; padding: 0; }
+.lib-t { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: var(--space-10); font-family: var(--font-display); font-variation-settings: "opsz" 18; font-weight: 600; overflow-wrap: anywhere; }
+.lib-tile .lib-m, .lib-d { display: block; margin-top: var(--space-4); }
+.lib-d { font-size: var(--fs-label); line-height: var(--lh-label); }
+.lib-pt { display: block; margin-top: var(--space-8); font-size: var(--fs-label); line-height: var(--lh-label); color: var(--mid); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lib-grid, .lib-styles { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: var(--space-24) var(--space-20); }
+.lib-wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: var(--space-16); }
+.lib-win:focus-visible, .lib-tile:focus-visible, .lib-pal:focus-visible { outline: none; }
+.lib-win:focus-visible .lib-pane, .lib-tile:focus-visible .lib-plate, .lib-pal:focus-visible .lib-strip { box-shadow: var(--ring-on); }
+@media (hover: hover) {
+  .lib-shelves button:hover { color: var(--ink); }
+  .lib-win:hover .lib-pane, .lib-tile:hover .lib-plate, .lib-pal:hover .lib-strip { translate: calc(-1 * var(--space-4)) calc(-1 * var(--space-4)); box-shadow: var(--ring), 5px 5px 0 var(--pc); }
+}
+@media (prefers-reduced-motion: no-preference) { .lib-pane, .lib-tile .lib-plate, .lib-pal .lib-strip { transition: translate var(--dur-state) var(--ease-out), box-shadow var(--dur-state) var(--ease-out); } .lib-top .home-switch, .lib-dock { transition: translate var(--dur-state) var(--ease-out); } }
+/* Inside a feel or a style: the way back and the Type | Colour switch, its heading, then the filters. */
+.lib-dock, .lib-tools { display: flex; align-items: center; justify-content: space-between; gap: var(--space-12); }
+.lib-tools { margin-bottom: var(--space-16); }
+.lib-back { display: inline-flex; align-items: center; gap: var(--space-6); padding: var(--space-8) 0; font-size: var(--fs-label); line-height: var(--lh-label); font-weight: 600; color: var(--mid); }
+.lib-back svg { width: 1em; height: 1em; fill: currentColor; }
+.library .seg .n { margin-left: var(--space-6); font-family: var(--font-slug); font-size: var(--fs-caption); line-height: var(--lh-caption); font-weight: 400; }
+.lib-lead { margin: var(--space-8) 0 var(--space-16); }
+.lib-lead h2 { margin: 0; font-family: var(--font-display); font-variation-settings: "opsz" 72; font-weight: 600; font-size: var(--fs-display); line-height: var(--lh-display); }
+.lib-lead p { margin: var(--space-4) 0 0; max-width: 62ch; }
+.lib-chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); margin-bottom: var(--space-10); }
+.lib-k { width: 48px; flex: none; }
+.lib-dot { display: inline-block; width: 12px; height: 12px; margin-right: var(--space-6); border-radius: var(--radius-full); box-shadow: var(--ring); vertical-align: -1px; }
+.lib-chips + .lib-grid, .lib-chips + .lib-wall, .lib-chips + .lib-group { margin-top: var(--space-24); }
+/* One save: the picture and what can be taken from it on the left, what it is on the right. */
+.library-sheet { max-width: 1040px; }
+.lib-save { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-24) var(--space-32); align-items: start; }
+.lib-col { min-width: 0; }
+.lib-shot { border-radius: var(--radius-card); overflow: hidden; box-shadow: var(--ring); }
+.lib-shot img { display: block; width: 100%; height: auto; }
+.lib-head h2 { margin: 0; font-family: var(--font-display); font-variation-settings: "opsz" 72; font-weight: 600; font-size: var(--fs-display); line-height: var(--lh-display); overflow-wrap: anywhere; }
+.lib-head p { margin: var(--space-8) 0 0; }
+.lib-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); margin-top: var(--space-16); }
+.lib-acts .chip-btn { margin-left: 0; }
+.lib-head + .lib-shot { margin-top: var(--space-20); }
+.lib-sect { margin-top: var(--space-20); padding-top: var(--space-14); border-top: 1px solid var(--line); }
+.lib-col > .lib-sect:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+.lib-sect h3 { margin: 0 0 var(--space-8); font-family: var(--font-display); font-variation-settings: "opsz" 18; font-weight: 600; font-size: var(--fs-reading); line-height: var(--lh-reading); }
+.lib-sect p { margin: 0 0 var(--space-8); overflow-wrap: anywhere; }
+.lib-feelset { display: flex; flex-wrap: wrap; gap: var(--space-8); }
+.lib-sect .lib-go { display: flex; align-items: center; gap: var(--space-16); margin: var(--space-14) 0 0; }
+.lib-sws { display: grid; gap: var(--space-4); }
+.lib-sw { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; align-items: center; gap: var(--space-12); width: 100%; padding: 0; border-radius: var(--radius-sm); }
+.lib-sw i { height: 44px; border-radius: var(--radius-sm); box-shadow: var(--ring); }
+.lib-sw b { display: block; font-weight: 500; overflow-wrap: anywhere; }
+@media (hover: hover) { .lib-sw:hover b { text-decoration: underline; text-underline-offset: 3px; } }
+.lib-pairs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-8); }
+.lib-pair { padding: var(--space-12); border-radius: var(--radius-sm); box-shadow: var(--ring); font-family: var(--font-display); font-weight: 600; font-size: var(--fs-title); line-height: var(--lh-title); }
+.lib-pair .lib-m { display: block; color: inherit; }
+.lib-like { grid-column: 1 / -1; margin-top: 0; }
+.lib-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-16); }
+.lib-row .lib-strip { height: 60px; }
+@media (max-width: 999px) { .lib-feels { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 699px) {
+  /* The Library reads from the top, as Books does. Its two ways of moving sit by the thumb, just above the bar: the
+     Projects | Notes | Library switch on a shelf, and Back with Type | Colour inside a feel or a style. */
+  .library { padding-bottom: calc(var(--size-bar) + var(--space-24)); }
+  .lib-top { margin-top: 0; }
+  .lib-top .home-switch, .lib-dock { position: fixed; z-index: 13; right: max(12px, env(safe-area-inset-right)); bottom: calc(env(safe-area-inset-bottom) + var(--clear-bar)); }
+  .lib-dock { left: max(16px, env(safe-area-inset-left)); pointer-events: none; }
+  .lib-dock > * { pointer-events: auto; }
+  body:has(.lbar.hide) :is(.lib-top .home-switch, .lib-dock) { translate: 0 calc(var(--size-bar) + var(--space-12)); }
+  .library.inside .home-switch { display: none; }
+  .lib-top .home-switch .seg, .lib-dock .seg { box-shadow: var(--ring), var(--shadow-low); }
+  .lib-dock .seg { margin-left: auto; }
+  .lib-dock .seg button { padding: var(--space-8) var(--space-14); }
+  .lib-back { padding: var(--space-8) var(--space-14); border-radius: var(--radius-full); background: var(--card); color: var(--ink); box-shadow: var(--ring), var(--shadow-low); }
+  .lib-pane { aspect-ratio: 1; }
+  .lib-wins { gap: var(--space-12); }
+  .lib-grid, .lib-styles, .lib-wall { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-20) var(--space-12); }
+  .lib-styles .lib-d { display: none; }
+  .lib-strip { height: 72px; }
+  .lib-chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 calc(-1 * var(--gutter)) var(--space-10); padding: var(--space-2) var(--gutter) var(--space-2) var(--space-16); }
+  .lib-chips::-webkit-scrollbar { display: none; }
+  .lib-chips > * { flex: none; width: auto; }
+  /* One column: what it is, its picture, then the side that was asked for (type or colour) before the other. */
+  .lib-save { grid-template-columns: minmax(0, 1fr); gap: var(--space-20); }
+  .lib-col { display: contents; }
+  .lib-col > * { order: 3; }
+  .lib-col.asked > * { order: 2; }
+  .lib-col > .lib-head { order: 0; }
+  .lib-col > .lib-shot { order: 1; margin-top: 0; }
+  .lib-like { order: 4; }
+  .lib-col > .lib-sect, .lib-col > .lib-sect:first-child { margin-top: 0; padding-top: var(--space-14); border-top: 1px solid var(--line); }
+  .lib-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  body:has(#library:not([hidden])):not(:has(#library-sheet:not([hidden]))) .toast { bottom: calc(env(safe-area-inset-bottom) + 124px); }
+}

@@ -83,8 +83,8 @@ def main():
 
         pg.tap("#lb-open"); pg.wait_for_timeout(200)
         rows = pg.eval_on_selector_all("#ns-list .ns-row", "(r) => r.map((x) => x.querySelector('.ns-name').textContent)")
-        check(rows[-1] == "Projects" and rows[-2] == "All notes" and rows[-3] == "Alpha" and rows.index("Archived") < rows.index("Coracle"),
-              f"the sheet grows upward: Projects and All notes lowest, then the first project; views at the top ({rows})")
+        check(rows[-1] == "Projects" and rows[-2] == "All notes" and rows[-3] == "Library" and rows[-4] == "Alpha" and rows.index("Archived") < rows.index("Coracle"),
+              f"the sheet grows upward: Projects, All notes and the Library lowest, then the first project; views at the top ({rows})")
         check(box(pg, "#ns-q")["y"] > box(pg, "#ns-list")["y"], "the search field sits below the list")
         check(pg.is_hidden("#lb-topics"), "no topic row outside a project")
         shot(pg, "sheet")

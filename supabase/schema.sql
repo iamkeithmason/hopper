@@ -56,6 +56,8 @@
 -- 20261216161538_hopper_artifacts (HOP-80): hopper.artifacts and hopper.artifact_notes (below), written by hopper-mcp's
 -- attach_artifact.
 -- 20261222083822_hopper_capture_tiers (HOP-69): notes.capture_log, note_links.outline, notes_for_ai carries capture_log.
+-- 20261226083724_hopper_feels (HOP-121, the Library): hopper.feels (ten feels and their meanings) and attachments.feels
+-- and feels_by, filled by hopper-design's text-only sort and by Keith in the app.
 --
 -- Extensions used (in schema extensions): vector, pg_net, pg_cron.
 -- Grants: every table and view here has access revoked from public, anon and authenticated.
@@ -112,6 +114,14 @@ create table hopper.notes (
   constraint notes_source_check check (source in ('keep-import','app','assistant','blog'))
 );
 
+create table hopper.feels (                -- the Library's feels; only Keith changes the list
+  name text not null,
+  description text not null,
+  position integer not null,
+  constraint feels_pkey primary key (name),
+  constraint feels_position_key unique (position)
+);
+
 create table hopper.attachments (
   id uuid not null default gen_random_uuid(),
   note_id uuid not null references hopper.notes(id) on delete cascade,
@@ -140,7 +150,10 @@ create table hopper.attachments (
   video_motion jsonb,                     -- the clip's motion: { v, measured, sheets, read, model, usage, read_at } (hopper-motion)
   text_read jsonb,                        -- other images: { v, model, read_at, has_text } once their words are read (hopper-book words mode)
   after_paragraph integer,                -- HOP-49: an inline picture's place, the page_text paragraph it follows (-1: before the first)
+  feels text[],                           -- Library: up to three names from hopper.feels, the lead first; {} none fits, null not sorted yet
+  feels_by text,                          -- hopper (the sort) or keith, whose choice the sort never changes
   constraint attachments_pkey primary key (id),
+  constraint attachments_feels_by_check check (feels_by in ('hopper','keith')),
   constraint attachments_image_role_check check (image_role in ('first-screen-1440','first-screen-390','full-page','figure','motion-strip','page-tile','inline')),
   constraint attachments_note_id_original_file_key unique (note_id, original_file)
 );
