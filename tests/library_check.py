@@ -61,7 +61,7 @@ window.fetch = async (url, o) => {
   else if (b.action === "library") r = b.pictures ? { feels: LIB.feels, saves: LIB.pictures } : { feels: LIB.feels, saves: LIB.saves };
   else if (b.action === "library_save") { const s = [...LIB.saves, ...LIB.pictures].find((x) => x.id === b.id); r = { save: { id: s.id, note: s.note, ...(LIB.details?.[s.id] || DETAIL) } }; }
   else if (b.action === "library_pages") r = { pages: LIB.pages || [] };
-  else if (b.action === "library_page") { const p = (LIB.pages || []).find((x) => x.id === b.id); r = { page: { id: p.id, parts: p.parts.map((x) => x.big || x.src), phone: p.phone || null, summary: p.summary, ...(p.read || {}) } }; }
+  else if (b.action === "library_page") { const p = (LIB.pages || []).find((x) => x.id === b.id); r = { page: { id: p.id, parts: p.parts.map((x) => x.big || x.src), phone: p.phone || null, clip: p.film || null, summary: p.summary, ...(p.read || {}) } }; }
   else if (b.action === "set_feels") r = { ok: true, feels: b.feels, mine: !b.undo };
   else if (b.action === "note") r = { note: note(b.id), related: [] };
   return new Response(JSON.stringify(r), { status: 200 });

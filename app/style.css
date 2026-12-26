@@ -1529,6 +1529,11 @@ body.sorting-drag .toast { visibility: hidden; }
 .pg-frame { border-radius: var(--radius-card); overflow: hidden; box-shadow: var(--ring); background: var(--card); }
 .pg-view { position: relative; width: 100%; /* or the height cap below narrows it too */ aspect-ratio: 16 / 10; max-height: 54svh; /* leaves the timeline and controls on a laptop screen */ overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; }
 .pg-view::-webkit-scrollbar { display: none; }
+/* A page with a scroll recording (.pg-film) over its picture: both at the recording's own shape, whole, so nothing jumps between them. */
+.pg-stage { position: relative; display: grid; justify-items: center; background: var(--chip); }
+.pg-stage .pg-view:not(.phone) { width: auto; height: 54svh; max-width: 100%; max-height: none; }
+.pg-film { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: var(--chip); pointer-events: none; }
+.pg-film[hidden] { display: none; }
 .lib-chips ~ .pg-one .pg-view:not(.phone) { max-height: 46svh; } /* room for the row of the site's other pages */
 .pg-view:focus-visible { outline: 2px solid var(--brand-blue); outline-offset: -2px; }
 .pg-view.phone { display: grid; place-items: start center; background: var(--chip); }
@@ -1570,5 +1575,6 @@ body.sorting-drag .toast { visibility: hidden; }
   .pg-view { aspect-ratio: 1; max-height: 40svh; }
   .pg-view.phone { aspect-ratio: 4 / 5; max-height: none; }
   .lib-chips ~ .pg-one .pg-view:not(.phone) { max-height: 32svh; }
+  .pg-stage .pg-view:not(.phone) { width: 100%; height: auto; aspect-ratio: 16 / 10; }
   .library .pg-dev .seg button { padding: var(--space-8) var(--space-10); }
 }

@@ -1,6 +1,6 @@
 // HOP-121: how the Library shelves a save (hopper-api/library.ts) and how the feels sort reads and checks its reply
 // (hopper-design/feels.ts). Pure, no network, no model.  Run: node --experimental-strip-types tests/library_check.mjs
-import { family, fontsOf, shelve, styleOf, stylesInWords, stylesOf, tonesOf, partsShown, shelvePage } from "../supabase/functions/hopper-api/library.ts";
+import { family, fontsOf, shelve, styleOf, stylesInWords, stylesOf, tonesOf, partsShown, shelvePage, clipOf } from "../supabase/functions/hopper-api/library.ts";
 import { buildFeelsTool, feelFacts, feelsFrom, feelsPrompt } from "../supabase/functions/hopper-design/feels.ts";
 import { existsSync } from "node:fs";
 import { FREE, OTHERS, faceName, facesOf } from "../app/typefaces.js";
@@ -50,6 +50,9 @@ same([shelf.name, shelf.height, shelf.key, shelf.summary], ["example.com/work", 
 same(shelf.sections, [{ kind: "hero", name: "Top", top: 0, bottom: 2000, dark: true, leftover: false }], "a section never runs past the foot of the page");
 same(shelvePage(pageRow, { a: "A" }), null, "a page with a missing picture stays off the shelf");
 same(shelvePage({ ...pageRow, s: { ...pageRow.s, height: 3000 } }, { a: "A", b: "B" }).sections, [], "sections read from an older capture of another height are not shown");
+same(shelvePage({ ...pageRow, clip: true }, { a: "A", b: "B" }).clip, true, "a page says whether it has a recording");
+same(clipOf({ path: "scrolls/x.mp4", track: [0, 9], every: 0.5, seconds: 1, height: 900, reached: 900, at: "t", bytes: 5 }, { "scrolls/x.mp4": "V" }), { src: "V", seconds: 1, height: 900, reached: 900, track: [0, 9], every: 0.5, at: "t" }, "a recording comes with its address and its track");
+same([clipOf({ failed: 2, error: "x" }, {}), clipOf(null, {})], [null, null], "a failed or missing recording is none at all");
 same(shelvePage({ ...pageRow, s: null }, { a: "A", b: "B" }).sections, [], "a page not read yet still shelves");
 same([partsShown(pageRow).length, partsShown({ parts: two, s: { sections: [], parts: ["b"] } }).map((x) => x.path), partsShown({ parts: two, s: { sections: [], parts: ["gone"] } }).length], [2, ["b"], 2], "a page shows the pictures its sections were read from, or all of them if those are gone");
 

@@ -99,9 +99,10 @@ export function createPages({ $, el, icon, api, plural, fmtDate, openNote, close
       el("button", { type: "button", style: `flex-grow:${Math.max(s.bottom - s.top, p.height * 0.02)}`, "aria-label": s.name, title: s.name }, el("i", {}, el("b", {}))))) : null;
     const play = el("button", { type: "button", class: "pg-play", id: "pg-play" }), now = el("span", { class: "pg-now", "aria-live": "off" });
     const dev = el("span", { class: "pg-dev" });
-    const frame = el("div", { class: "pg-frame" }, view, line, el("div", { class: "pg-ctl" }, play, now, dev));
+    const film = p.clip ? el("video", { class: "pg-film", preload: "none", playsinline: "", "aria-hidden": "true", hidden: "" }) : null;
+    const frame = el("div", { class: "pg-frame" }, p.clip ? el("div", { class: "pg-stage" }, view, film) : view, line, el("div", { class: "pg-ctl" }, play, now, dev));
     drawFacts(facts, p, null);
-    player({ p, secs, view, line, play, now, dev, start });
+    player({ p, secs, view, film, line, play, now, dev, start });
     fullOf(p).then((d) => { if (facts.isConnected) drawFacts(facts, p, d); }).catch(() => { if (facts.isConnected) drawFacts(facts, p, { failed: true }); });
     return [el("div", { class: "lib-dock" }, back("All sites", { shelf: "pages", by: "site" })),
       el("div", { class: "lib-lead pg-lead" }, el("div", {}, el("h2", {}, p.name), p.summary ? el("p", { class: "muted" }, p.summary) : null),
@@ -129,7 +130,7 @@ export function createPages({ $, el, icon, api, plural, fmtDate, openNote, close
       sect("Saved", el("p", { class: "muted" }, fmtDate(p.at))),
       !d ? el("p", { class: "muted" }, "Loading the rest…") : d.failed ? el("p", { class: "muted" }, "Couldn't load the rest of this page.") : null].filter(Boolean));
   }
-  function player({ p, secs, view, line, play, now, dev, start }) {
+  function player({ p, secs, view, film, line, play, now, dev, start }) {
     let on = false, raf = 0, last = 0, pos = 0, hold = 0, phone = false, mine = false;
     const long = view.firstChild, bars = line ? [...line.querySelectorAll("b")] : [];
     const scale = () => view.clientWidth / PAGE_W, max = () => Math.max(0, view.scrollHeight - view.clientHeight);
@@ -143,15 +144,48 @@ export function createPages({ $, el, icon, api, plural, fmtDate, openNote, close
       if (phone) { now.textContent = "First phone screen"; return; }
       if (!secs.length) { now.textContent = "Whole page"; return; }
       const i = jumped ?? at(), y = max() ? (view.scrollTop / max()) * p.height : 0;
-      now.textContent = secs[i].name;
-      bars.forEach((b, j) => { b.style.scale = `${Math.max(0, Math.min(1, (y - secs[j].top) / (secs[j].bottom - secs[j].top))).toFixed(3)} 1`; const btn = b.parentElement.parentElement; if (j === i) btn.setAttribute("aria-current", "true"); else btn.removeAttribute("aria-current"); });
+      // The site has changed since: the picture's section names would be wrong for it.
+      const today = film && !film.hidden && !clip.same;
+      now.textContent = today ? "As the site looks today" : secs[i].name;
+      bars.forEach((b, j) => { b.style.scale = `${Math.max(0, Math.min(1, (y - secs[j].top) / (secs[j].bottom - secs[j].top))).toFixed(3)} 1`; const btn = b.parentElement.parentElement; if (j === i && !today) btn.setAttribute("aria-current", "true"); else btn.removeAttribute("aria-current"); });
     }
     // A jump near the foot of the page can't bring its section to the top: the label still names the one asked for.
     let jumped = null;
-    const jump = (i) => { set(false); view.scrollTop = secs[i].top * scale(); jumped = i; mine = true; paint(); };
+    // A page with a recording plays that, laid over its picture and fetched only when asked for. The picture keeps pace
+    // underneath, so a touch, a scroll or a jump along the timeline carries on from the same place.
+    let clip = null; // { track, every, height, same }: same when the site is still as tall as the picture, so its sections still fit
+    const reach = () => clip.track.at(-1);
+    const clipY = (t) => { const k = Math.min(clip.track.length - 1, t / clip.every), a = Math.floor(k), b = Math.min(clip.track.length - 1, a + 1); return clip.track[a] + (clip.track[b] - clip.track[a]) * (k - a); };
+    const clipT = (y) => { const b = clip.track.findIndex((v) => v >= y); if (b <= 0) return b < 0 ? film.duration || 0 : 0; const a = clip.track[b - 1]; return (b - 1 + (y - a) / (clip.track[b] - a || 1)) * clip.every; };
+    const toPage = (y) => (clip.same ? y * scale() : (y / Math.max(1, clip.height - clip.view)) * max());
+    const toClip = (top) => (clip.same ? top / scale() : (top / Math.max(1, max())) * (clip.height - clip.view));
+    const away = () => { if (film && !film.hidden) { film.hidden = true; film.pause(); paint(); } };
+    async function runFilm() {
+      now.textContent = "Loading the recording";
+      const d = await fullOf(p);
+      if (!d.clip) throw new Error("no recording");
+      if (!clip) { clip = { ...d.clip, view: d.clip.reached - d.clip.track.at(-1), same: Math.abs(d.clip.height - p.height) < p.height * 0.02 }; film.muted = true; film.src = d.clip.src; }
+      const y = toClip(view.scrollTop);
+      if (film.readyState < 1) await new Promise((ok, no) => { film.onloadedmetadata = ok; film.onerror = no; film.load(); });
+      const from = y >= reach() - 2 ? 0 : clipT(y);
+      if (Math.abs(film.currentTime - from) > 0.3) film.currentTime = from;
+      await film.play();
+      if (!on || !view.isConnected) { film.pause(); return; }
+      film.hidden = false; cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(follow);
+    }
+    function follow() {
+      if (!on || !view.isConnected) return;
+      mine = true; view.scrollTop = toPage(clipY(film.currentTime)); paint();
+      if (film.ended) { set(false); return; }
+      raf = requestAnimationFrame(follow);
+    }
+    const jump = (i) => { set(false); away(); view.scrollTop = secs[i].top * scale(); jumped = i; mine = true; paint(); };
     function set(v) {
       on = v; cancelAnimationFrame(raf); last = 0; pos = view.scrollTop;
       play.replaceChildren(icon(v ? "pause" : "play")); play.setAttribute("aria-label", v ? "Pause" : "Play the scroll");
+      if (film && !v) film.pause();
+      if (v && film && !phone) { jumped = null; runFilm().catch(() => { if (on && view.isConnected) { film = null; set(true); } }); return; }
       if (v) { jumped = null; if (pos >= max() - 2) pos = 0; hold = 500; raf = requestAnimationFrame(step); }
     }
     function step(t) {
@@ -163,7 +197,7 @@ export function createPages({ $, el, icon, api, plural, fmtDate, openNote, close
       raf = requestAnimationFrame(step);
     }
     const drawDev = (has) => dev.replaceChildren(...(has ? [seg("Screen", [["desktop", "Desktop"], ["phone", "Phone"]], phone ? "phone" : "desktop", (v) => {
-      set(false); phone = v === "phone"; jumped = null;
+      set(false); away(); phone = v === "phone"; jumped = null;
       view.classList.toggle("phone", phone); view.replaceChildren(phone ? el("img", { class: "pg-phone", src: has, alt: `${p.name} on a phone` }) : long);
       if (line) line.hidden = phone; play.hidden = phone; view.scrollTop = 0; drawDev(has); paint();
       dev.querySelector('[aria-pressed="true"]').focus();
@@ -171,13 +205,13 @@ export function createPages({ $, el, icon, api, plural, fmtDate, openNote, close
     play.onclick = () => set(!on);
     line?.querySelectorAll("button").forEach((b, i) => { b.onclick = () => jump(i); });
     // Any touch of the page itself takes over from the player.
-    for (const ev of ["wheel", "touchstart", "keydown", "pointerdown"]) view.addEventListener(ev, () => { jumped = null; if (on) set(false); }, { passive: true });
+    for (const ev of ["wheel", "touchstart", "keydown", "pointerdown"]) view.addEventListener(ev, () => { jumped = null; if (on) set(false); away(); }, { passive: true });
     view.addEventListener("scroll", () => { if (mine) { mine = false; return; } if (!on) { jumped = null; paint(); } });
     set(false); paint();
     stop = () => set(false);
     requestAnimationFrame(() => {
       if (!view.isConnected) return;
-      if (start != null && secs[start]) jump(start); else if (!matchMedia("(prefers-reduced-motion: reduce)").matches) set(true);
+      if (start != null && secs[start]) jump(start); else if (!film && !matchMedia("(prefers-reduced-motion: reduce)").matches) set(true);
     });
     fullOf(p).then((d) => {
       if (!view.isConnected) return;
