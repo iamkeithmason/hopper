@@ -27,13 +27,18 @@ def page(i, drop=(), **over):
         svg += f"<rect y='{y}' width='1440' height='{h}' fill='{colour}'/><text x='80' y='{y + 90}' font-size='70' fill='%23999'>{kind} {i}</text>".replace("#", "%23")
         secs.append({"kind": kind, "name": f"Made-up {kind} {i}", "top": y, "bottom": y + h, "dark": kind in ("quotes", "footer"), "leftover": False}); y += h
     src = f"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='1440' height='{y}'>{svg}</svg>"
-    return {"id": f"p{i}", "note": nid(i), "url": f"https://example.com/{i}", "name": f"example{i}.com", "at": "2026-12-01", "summary": f"A made-up page, number {i}.",
+    return {"id": f"p{i}", "note": nid(i), "url": f"https://example{i}.com/", "name": f"example{i}.com", "at": "2026-12-01", "summary": f"A made-up page, number {i}.",
             "height": y, "parts": [{"src": src, "w": 1440, "h": y}], "key": "#2d62a8", "unusable": False, "sections": secs, "phone": src,
             "read": {"palette": [{"hex": "#2d62a8", "share": 60}, {"hex": "#f4efe6", "share": 40}], "type": "One sans.", "borrow": "1. Use bands. 2. Keep a rhythm."}, **over}
 
 
 PAGES = [page(1), page(2, drop=("quotes",)), page(3), page(4, drop=("header", "faq")), page(5, sections=[], phone=None), page(6, unusable=True, name="covered.example.com")]
 PAGES[0]["sections"][1]["leftover"] = True
+# Four pages of one site, one on a subdomain, saved in no order; their only section is running text.
+one = [{"kind": "text", "name": "Made-up words", "top": 0, "bottom": 800, "dark": False, "leftover": False}]
+SITE = [page(7, url="https://many.example.org/work/big-job/", name="many.example.org/work/big-job", sections=one), page(8, url="https://www.many.example.org", name="many.example.org", sections=one),
+        page(9, url="https://labs.many.example.org/", name="labs.many.example.org", sections=one), page(10, url="https://many.example.org/about", name="many.example.org/about", sections=one)]
+PAGES += SITE
 
 
 def run(view):
@@ -61,7 +66,7 @@ def run(view):
 
         # By section
         groups = pg.eval_on_selector_all(".lib-group", "gs => gs.map(g => g.dataset.kind)")
-        check(groups == ["hero", "header", "features", "pricing", "quotes", "faq", "footer"], f"it opens on sections, a row for each kind ({groups})")
+        check(groups == ["hero", "header", "features", "pricing", "quotes", "faq", "footer", "text"], f"it opens on sections, a row for each kind ({groups})")
         check("example1.com" not in pg.inner_text('[data-kind="hero"]') and pg.locator('[data-kind="hero"] .pg-sec').count() == 3, "a section with a notice over it comes last, and three show")
         check("covered" not in pg.inner_text("#lib-body"), "a covered page lends no sections")
         ok = pg.evaluate("""() => { const c = document.querySelector('[data-kind="quotes"] .pg-cut'), r = c.getBoundingClientRect(), i = c.querySelector('img').getBoundingClientRect();
@@ -124,9 +129,20 @@ def run(view):
         # By site
         pg.locator(".lib-tools .seg button:has-text('By site')").click(); pg.wait_for_timeout(250)
         names = pg.locator(".pg-site .lib-t").all_inner_texts()
-        check(len(names) == 6 and names[-1] == "covered.example.com" and "Needs capturing again" in pg.locator(".pg-site").last.inner_text(), "By site lists every page, a covered one last")
+        check(len(names) == 7 and names[-1] == "covered.example.com" and "Needs capturing again" in pg.locator(".pg-site").last.inner_text(), "By site lists every site, a covered one last")
         check("Sections not named yet" in pg.inner_text(".pg-sites"), "and says which wait for their sections")
+        many = pg.locator('.pg-site:has-text("many.example.org")')
+        check(many.count() == 1 and "4 pages · 4 sections" in many.inner_text() and many.locator(".pg-win").count() == 3, "pages of one site share one tile, a subdomain's too")
         fits("By site"); shot("sites")
+        many.click(); pg.wait_for_timeout(400); tabs = pg.locator('[aria-label="Pages of this site"] button')
+        check(tabs.all_inner_texts() == ["Home", "About", "Big job", "Labs"] and tabs.first.get_attribute("aria-pressed") == "true", f"it opens on the home page, the others beside it ({tabs.all_inner_texts()})")
+        tabs.nth(2).click(); pg.wait_for_timeout(300)
+        check(pg.inner_text(".lib-lead h2") == "many.example.org/work/big-job" and pg.evaluate("() => document.activeElement?.textContent") == "Big job", "another page takes its place, and keeps the focus")
+        low = pg.evaluate("() => document.querySelector('.pg-ctl').getBoundingClientRect().bottom")
+        check(low <= h - (100 if phone else 0), f"its controls stay on the first screen too ({low:.0f} of {h})")
+        fits("a site of several pages"); shot("many")
+        pg.go_back(); pg.wait_for_timeout(300)
+        check(pg.locator(".pg-sites").count() == 1, "one Back returns to all sites")
         pg.locator('[data-site="p5"]').click(); pg.wait_for_timeout(400)
         check(pg.locator(".pg-line").count() == 0 and pg.inner_text(".pg-now") == "Whole page" and pg.locator(".pg-dev button").count() == 0, "a page with no sections still plays, with no empty controls")
         pg.locator(".lib-back").click(); pg.wait_for_timeout(250); pg.locator('[data-site="p6"]').click(); pg.wait_for_timeout(300)

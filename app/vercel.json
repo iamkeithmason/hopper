@@ -49,6 +49,11 @@
       "memory": 2048,
       "includeFiles": "fonts/**"
     },
+    "api/record.js": {
+      "maxDuration": 120,
+      "memory": 2048,
+      "includeFiles": "{fonts/**,node_modules/ffmpeg-static/ffmpeg}"
+    },
     "api/shrink.js": {
       "maxDuration": 30,
       "memory": 1024
