@@ -60,7 +60,7 @@
 -- and feels_by, filled by hopper-design's text-only sort and by Keith in the app.
 -- 20261226083710_hopper_page_sections (HOP-122, the Library's Pages): note_links.page_sections, filled by hopper-sections;
 -- cleared when the note is locked (trigger notes_clear_sections_on_lock).
--- 20261226110000_hopper_page_scroll (HOP-122): note_links.page_scroll, filled by hopper-scroll; clips live at scrolls/ in hopper-images.
+-- 20261226113345_hopper_page_scroll (HOP-122): note_links.page_scroll, filled by hopper-scroll; clips live at scrolls/ in hopper-images.
 --
 -- Extensions used (in schema extensions): vector, pg_net, pg_cron.
 -- Grants: every table and view here has access revoked from public, anon and authenticated.
@@ -543,7 +543,7 @@ create table hopper.artifact_notes (
 -- function hopper.thumb_sweep() returns bigint (off unless settings.auto_thumbs = 'on')
 -- Captured pages waiting for their sections, and the sweep (bodies in 20261226083710_hopper_page_sections).
 -- function hopper.sections_waiting() returns setof uuid; function hopper.sections_sweep() returns bigint (off unless settings.auto_sections = 'on')
--- Captured pages waiting to be recorded, clips nothing points at, and the sweep (bodies in 20261226110000_hopper_page_scroll).
+-- Captured pages waiting to be recorded, clips nothing points at, and the sweep (bodies in 20261226113345_hopper_page_scroll).
 -- function hopper.scrolls_waiting() returns setof uuid; function hopper.scrolls_orphaned() returns table (name); function hopper.scroll_sweep() returns bigint (off unless settings.auto_scrolls = 'on')
 -- The monthly recapture sweep (body in the hopper_monthly_recapture migration): function hopper.recapture_sweep() returns bigint
 -- (off unless settings.auto_recapture = 'on'; cron hopper-recapture-sweep every 3 minutes on the 1st and 2nd of the month).
