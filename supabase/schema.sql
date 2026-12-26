@@ -607,7 +607,10 @@ begin
     update hopper.attachments set video_motion = video_motion - 'read' - 'model' - 'usage' - 'read_at'
       where note_id = new.id and video_motion ? 'read';
     update hopper.notes set book_read = null where id = new.id and book_read is not null;
-    delete from hopper.note_works where note_id = new.id and added_by = 'reader' and not confirmed;
+    update hopper.notes set book_list = null where id = new.id and book_list is not null;
+    update hopper.works set blurb = null
+      where blurb is not null and id in (select work_id from hopper.note_works where note_id = new.id);
+    delete from hopper.note_works where note_id = new.id and added_by in ('reader', 'list') and not confirmed;
   end if;
   return new;
 end
