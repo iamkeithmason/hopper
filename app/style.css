@@ -1535,6 +1535,7 @@ body.sorting-drag .toast { visibility: hidden; }
   .pg-row.strip, .pg-cols.strip { grid-template-columns: minmax(0, 1fr); margin: 0; padding: 0; }
   .pg-sites { gap: var(--space-20) var(--space-12); }
   .pg-lead { display: block; }
+  .pg-lead p { -webkit-line-clamp: 2; }
   .pg-lead .lib-acts { margin-top: var(--space-12); }
   .pg-view { aspect-ratio: 1; max-height: 40svh; }
   .pg-view.phone { aspect-ratio: 4 / 5; max-height: none; }
