@@ -19,6 +19,10 @@ SAVES += [lc.save(50, id="paid", where="Websites", title="A made-up studio", sty
           lc.save(52, id="named", where="Specimens", title="Tolkienesque specimen", styles=["uncial"], feels=["Mystical"], fonts=[]),
           lc.save(53, id="none", where="Print", title="An unnamed poster", styles=["blackletter"], fonts=[]),
           lc.save(54, id="paid2", where="Websites", title="Another made-up studio", styles=["grotesque"], fonts=[["sohne-var", "page"]])]
+SAVES += [lc.save(55, id="seen", where="Print", title="A checked poster", styles=["didone"], fonts=[["Canela", "low"]], lettering=[
+    {"words": "Kiln", "label": "confirmed", "face": "Fraunces", "url": "https://fonts.google.com/specimen/Fraunces"},
+    {"words": "Nocturne", "label": "lookalike", "face": "Cormorant Infant", "url": "https://fonts.google.com/specimen/Cormorant+Infant", "differs": "The t is taller."},
+    {"words": "by hand", "label": "drawn"}, {"words": "Tiny", "label": "unknown", "evidence": "Too small to compare."}])]
 DATA = {**lc.DATA, "saves": SAVES}
 
 
@@ -45,10 +49,10 @@ def main():
                 wide = pg.evaluate("() => document.documentElement.scrollWidth > innerWidth + 1")
                 txt = pg.inner_text("#library") + pg.inner_text("#ls-body")
                 check(not wide and not re.search(r"\b(null|undefined|NaN)\b", txt), f"{name}: {where} fits, with no stray words")
-            def sheet(sid):
+            def sheet(sid, title="Free to use"):
                 pg.evaluate("(id) => { history.pushState({ ...history.state, save: id, mode: 'type' }, '', '/'); dispatchEvent(new PopStateEvent('popstate', { state: history.state })); }", sid)
                 pg.wait_for_timeout(400)
-                return pg.locator("#ls-body .lib-sect:has(h3:text-is('Free to use'))")
+                return pg.locator(f"#ls-body .lib-sect:has(h3:text-is('{title}'))")
             pg.goto(url); pg.wait_for_timeout(500)
             pg.locator("#notes-head .home-switch button:has-text('Library')").click(); pg.wait_for_timeout(400)
             pg.locator('#lib-shelves button:has-text("Type")').click(); pg.wait_for_timeout(200)
@@ -96,6 +100,9 @@ def main():
             check("May be" not in txt and "isn't named" not in txt, f"{name}: with no guessing")
             box.scroll_into_view_if_needed(); fits("the sheet"); shot("sheet")
             check("May be Poppins. Free to use." in sheet("free").inner_text(), f"{name}: a guess is said as one")
+            box = sheet("seen", "The typeface"); txt = box.inner_text()
+            check(all(t in txt for t in ("“Kiln” is set in Fraunces, checked against the picture. Free to use.", "“Nocturne” looks like Cormorant Infant, which is free, but it isn't the same face. The t is taller.", "“by hand” is drawn by hand", "“Tiny” is not identified. Too small to compare.")), f"{name}: checked lettering says confirmed, lookalike, drawn or unknown")
+            check(box.locator('.tf-checked a[href^="https://fonts.google.com/specimen/"]').count() == 2 and "isn't named" not in txt, f"{name}: with a link to each face"); shot("checked")
             check("This is Tolkienesque." in sheet("named").inner_text(), f"{name}: a specimen's own name is used")
             box = sheet("none")
             check("isn't named" in box.inner_text() and box.locator(".tf-face").count() == 3, f"{name}: an unnamed face gets three in its style")

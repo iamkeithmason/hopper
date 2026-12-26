@@ -67,6 +67,11 @@
       "maxDuration": 60,
       "memory": 2048,
       "excludeFiles": "{node_modules/onnxruntime-node/bin/napi-v3/{darwin,win32,linux/arm64}/**,**/libonnxruntime_providers_{cuda,tensorrt}.so,node_modules/onnxruntime-web/**}"
+    },
+    "api/faces.js": {
+      "maxDuration": 90,
+      "memory": 2048,
+      "includeFiles": "{fonts/**,api/_families.json}"
     }
   }
 }
