@@ -63,6 +63,8 @@
 -- 20261226113345_hopper_page_scroll (HOP-122): note_links.page_scroll, filled by hopper-scroll; clips live at scrolls/ in hopper-images.
 -- 20261226210715_hopper_claude_edits_uploads (HOP-119, HOP-120): hopper.note_edits and hopper.image_uploads (below), and
 -- hopper.bin_tick() also runs when only old uploads need clearing.
+-- 20261226230000_hopper_type_read (HOP-118): hopper.follow_ons (below), attachments.type_read, locking clears it,
+-- hopper.typefaces_waiting(), settings.auto_type and type_since, hopper.type_sweep() with the hopper-type-sweep cron job (6, 26, 46).
 --
 -- Extensions used (in schema extensions): vector, pg_net, pg_cron.
 -- Grants: every table and view here has access revoked from public, anon and authenticated.
@@ -127,6 +129,15 @@ create table hopper.feels (                -- the Library's feels; only Keith ch
   constraint feels_position_key unique (position)
 );
 
+-- HOP-118: what a picture gets once its design read is in, by kind; gate means a cheap look first (hopper-type).
+create table hopper.follow_ons (
+  kind text not null,
+  action text not null check (action in ('typeface')),
+  gate boolean not null default false,
+  primary key (kind, action)
+);
+alter table hopper.follow_ons enable row level security;
+
 create table hopper.attachments (
   id uuid not null default gen_random_uuid(),
   note_id uuid not null references hopper.notes(id) on delete cascade,
@@ -155,6 +166,7 @@ create table hopper.attachments (
   video_motion jsonb,                     -- the clip's motion: { v, measured, sheets, read, model, usage, read_at } (hopper-motion)
   text_read jsonb,                        -- other images: { v, model, read_at, has_text } once their words are read (hopper-book words mode)
   after_paragraph integer,                -- HOP-49: an inline picture's place, the page_text paragraph it follows (-1: before the first)
+  type_read jsonb,                        -- HOP-118: which typeface its lettering is: { v, read_at, why, lettering, faces, usage, cost_usd } (hopper-type)
   feels text[],                           -- Library: up to three names from hopper.feels, the lead first; {} none fits, null not sorted yet
   feels_by text,                          -- hopper (the sort) or keith, whose choice the sort never changes
   constraint attachments_pkey primary key (id),
@@ -574,6 +586,8 @@ revoke all on hopper.note_edits, hopper.image_uploads from public, anon, authent
 -- function hopper.thumbs_waiting(p_limit int) returns table (attachment_id, storage_path, mime, bytes); function hopper.thumbs_orphaned(p_limit int) returns table (name);
 -- function hopper.thumb_sweep() returns bigint (off unless settings.auto_thumbs = 'on')
 -- Captured pages waiting for their sections, and the sweep (bodies in 20261226083710_hopper_page_sections).
+-- Typeface identification waiting, and its sweep (bodies in 20261226230000_hopper_type_read).
+-- function hopper.typefaces_waiting() returns setof uuid; function hopper.type_sweep() returns bigint (off unless settings.auto_type = 'on')
 -- function hopper.sections_waiting() returns setof uuid; function hopper.sections_sweep() returns bigint (off unless settings.auto_sections = 'on')
 -- Captured pages waiting to be recorded, clips nothing points at, and the sweep (bodies in 20261226113345_hopper_page_scroll).
 -- function hopper.scrolls_waiting() returns setof uuid; function hopper.scrolls_orphaned() returns table (name); function hopper.scroll_sweep() returns bigint (off unless settings.auto_scrolls = 'on')
@@ -589,10 +603,14 @@ begin
     update hopper.note_links set transcript_summary = null, transcript_model = null where note_id = new.id;
     update hopper.attachments set text_in_image = null, book_read = null where note_id = new.id and book_read is not null;
     update hopper.attachments set text_in_image = null, text_read = null where note_id = new.id and text_read is not null;
+    update hopper.attachments set type_read = null where note_id = new.id and type_read is not null;
     update hopper.attachments set video_motion = video_motion - 'read' - 'model' - 'usage' - 'read_at'
       where note_id = new.id and video_motion ? 'read';
     update hopper.notes set book_read = null where id = new.id and book_read is not null;
-    delete from hopper.note_works where note_id = new.id and added_by = 'reader' and not confirmed;
+    update hopper.notes set book_list = null where id = new.id and book_list is not null;
+    update hopper.works set blurb = null
+      where blurb is not null and id in (select work_id from hopper.note_works where note_id = new.id);
+    delete from hopper.note_works where note_id = new.id and added_by in ('reader', 'list') and not confirmed;
   end if;
   return new;
 end

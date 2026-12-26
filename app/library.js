@@ -322,7 +322,7 @@ export function createLibrary({ $, el, icon, api, toast, plural, copyHex, fmtDat
     const head = el("div", { class: "lib-head" }, el("h2", { id: "ls-title" }, s.title), s.summary && s.summary !== s.title ? el("p", { class: "muted" }, s.summary) : null,
       el("div", { class: "lib-acts" }, el("button", { type: "button", class: "primary", onclick: () => { hide(); openNote(s.note); } }, "Open note"),
         colours.length ? el("button", { type: "button", class: "second", onclick: copyCss }, "Copy colours as CSS") : null));
-    const t = save?.type, fams = type ? "" : (t?.families || []).map((f) => `${f.confidence === "high" ? "Looks like" : "May be"} ${f.name}.`).join(" ");
+    const t = save?.type, fams = type || s.lettering ? "" : (t?.families || []).map((f) => `${f.confidence === "high" ? "Looks like" : "May be"} ${f.name}.`).join(" ");
     const typeSect = s.styles.length ? sect("The type", el("p", {}, s.styles.map((x) => STYLES[x][0]).join(", "), "."), fams ? el("p", {}, fams) : null, t?.order ? el("p", { class: "muted" }, t.order) : null, t?.notes ? el("p", { class: "muted" }, t.notes) : null) : null;
     // The borrowing notes come numbered in one run: each on its own line.
     const borrow = type && save?.borrow ? sect("How to borrow it", save.borrow.split(/\s+(?=\d\.\s)/).map((x) => el("p", { class: "muted" }, x))) : null;
@@ -334,7 +334,7 @@ export function createLibrary({ $, el, icon, api, toast, plural, copyHex, fmtDat
     $("ls-meta").textContent = [s.where, `saved ${fmtDate(s.at)}`].join(" · ");
     $("ls-body").replaceChildren(...[
       type ? col(false, shot, swatches, pairSect) : col(true, swatches, pairSect),
-      type ? col(true, head, feelSection(), typeSect, faces.forSave(s), borrow, wait) : col(false, head, shot, feelSection(), works, typeSect, wait),
+      type ? col(true, head, feelSection(), typeSect, faces.forSave(s), borrow, wait) : col(false, head, shot, feelSection(), works, typeSect, s.lettering ? faces.forSave(s) : null, wait),
       type ? more("More in this style", same, (x) => typeTile(x), "lib-row") : null,
       more("Palettes close to this one", alike(s, withColour(), 4), palTile, "lib-row"),
       type ? null : more("Type saved in colours like these", alike(s, withType().filter((x) => x.image), 4), (x) => typeTile(x), "lib-row"),

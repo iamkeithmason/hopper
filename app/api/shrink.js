@@ -18,7 +18,7 @@ const sha256 = (s) => createHash("sha256").update(s).digest("hex");
 const MAX_SIDE = 400;
 const MAX_BYTES = 25_000_000;
 
-function allowed(raw) {
+export function allowed(raw) {
   try {
     const u = new URL(raw);
     return u.protocol === "https:" && u.hostname.endsWith(".supabase.co") && u.pathname.startsWith("/storage/v1/object/sign/");

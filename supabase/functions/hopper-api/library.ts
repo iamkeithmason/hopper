@@ -94,15 +94,24 @@ const WHERE: Record<string, string> = { typography: "Specimens", palette: "Palet
 export const PICTURE_KINDS = ["illustration", "photography", "interior"]; // off the shelves until Keith asks for them
 
 export type SaveRow = { id: string; note_id: string; title: string; at: string | Date; kind: string | null; summary: string | null;
-  palette: any; classes?: unknown; type_words?: string | null; guesses?: unknown; measured?: unknown; feels: string[] | null; feels_by: string | null };
+  palette: any; classes?: unknown; type_words?: string | null; guesses?: unknown; measured?: unknown; lettering?: unknown; feels: string[] | null; feels_by: string | null };
 
 // What a save is set in: [name, how sure]. A measured page names its own typefaces ("page"); a picture's are the read's
-// guesses, with its confidence. The names are as found: app/typefaces.js tidies them.
-export function fontsOf(r: Pick<SaveRow, "guesses" | "measured">): [string, string][] {
+// guesses, with its confidence. The names are as found: app/typefaces.js tidies them. Once hopper-type has compared the
+// lettering (HOP-118), its answer replaces the guesses: a confirmed face, or the name it may be when nothing free matched.
+export function fontsOf(r: Pick<SaveRow, "guesses" | "measured" | "lettering">): [string, string][] {
   const measured = (Array.isArray(r.measured) ? r.measured : []).filter((n) => typeof n === "string" && n).map((n): [string, string] => [n, "page"]);
   if (measured.length) return measured;
+  const checked = letteringOf(r.lettering);
+  if (checked.length) return checked.flatMap((l): [string, string][] => l.label === "confirmed" ? [[l.face!, "confirmed"]] : l.may_be ? [[l.may_be, "low"]] : []);
   return (Array.isArray(r.guesses) ? r.guesses : []).filter((g: any) => typeof g?.name === "string" && g.name).map((g: any): [string, string] => [g.name, g.confidence ?? "low"]);
 }
+
+// Each piece of lettering with its label, as the save's sheet shows it.
+export type Checked = { words: string; label: "confirmed" | "lookalike" | "unknown" | "drawn"; face?: string; url?: string; evidence?: string; differs?: string; may_be?: string };
+export const letteringOf = (raw: unknown): Checked[] => (Array.isArray(raw) ? raw : [])
+  .filter((l: any) => l?.words && (["unknown", "drawn"].includes(l.label) || (["confirmed", "lookalike"].includes(l.label) && l.face)))
+  .map(({ words, label, face, url, evidence, differs, may_be }: any) => ({ words, label, face, url, evidence, differs, may_be }));
 
 export function shelve(r: SaveRow) {
   const p = (Array.isArray(r.palette) ? r.palette : []).filter((c: any) => /^#[0-9a-f]{6}$/i.test(c?.hex ?? ""))
@@ -110,11 +119,11 @@ export function shelve(r: SaveRow) {
   // The colour that speaks for the palette: the strongest one, weighed by how much of it there is and by its role.
   const loud = p.map((c) => ({ c, chroma: lch(c.hex)[1] })).filter((x) => x.chroma > 16)
     .map((x) => ({ hex: x.c.hex, w: Math.sqrt(x.c.share) * x.chroma * (["brand", "accent"].includes(x.c.role) ? 1.3 : 1) })).sort((a, b) => b.w - a.w)[0]?.hex ?? null;
-  const picture = PICTURE_KINDS.includes(r.kind ?? "");
+  const picture = PICTURE_KINDS.includes(r.kind ?? ""), lettering = letteringOf(r.lettering);
   return {
     id: r.id, note: r.note_id, title: r.title, at: r.at, where: WHERE[r.kind ?? ""] ?? "Print", summary: r.summary || null,
     feels: r.feels ?? [], sorted: r.feels != null, mine: r.feels_by === "keith",
-    styles: picture ? [] : r.classes ? stylesOf(r.classes) : stylesInWords(r.type_words), fonts: picture ? [] : fontsOf(r),
+    styles: picture ? [] : r.classes ? stylesOf(r.classes) : stylesInWords(r.type_words), fonts: picture && !lettering.length ? [] : fontsOf(r), ...(lettering.length ? { lettering } : {}),
     palette: p.map((c): Swatch => [c.hex, c.share]), key: loud, hue: loud ? family(loud) : "neutral",
     light: Math.round(lch(loud ?? p[0]?.hex ?? "#808080")[0]),
     hues: [...new Set(p.filter((c) => c.share >= 3 || ["brand", "accent"].includes(c.role)).map((c) => family(c.hex)))],

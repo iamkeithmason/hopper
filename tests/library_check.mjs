@@ -59,6 +59,12 @@ same([partsShown(pageRow).length, partsShown({ parts: two, s: { sections: [], pa
 // Typefaces (app/typefaces.js)
 same([fontsOf({ measured: ["Inter", ""], guesses: [{ name: "Jost", confidence: "high" }] }), fontsOf({ guesses: [{ name: "Jost", confidence: "high" }, { name: "Lora" }, {}] }), fontsOf({ measured: [] })],
   [[["Inter", "page"]], [["Jost", "high"], ["Lora", "low"]], []], "a measured page names its typefaces; otherwise the read's guesses stand, with how sure it was");
+// Lettering compared with Google's typefaces (HOP-118)
+const seen = [{ words: "Ritüel", label: "confirmed", face: "Bagel Fat One", url: "https://fonts.google.com/specimen/Bagel+Fat+One", score: 0.97 }, { words: "Nocturne", label: "lookalike", face: "Cormorant", differs: "The t.", may_be: "Canela" }, { words: "x", label: "lookalike" }, { label: "unknown" }];
+same(fontsOf({ guesses: [{ name: "Jost", confidence: "high" }], lettering: seen }), [["Bagel Fat One", "confirmed"], ["Canela", "low"]], "once compared, a confirmed face stands and a lookalike never counts as the typeface");
+same(fontsOf({ measured: ["Inter"], lettering: seen }), [["Inter", "page"]], "a page's own word still comes first");
+same([shelve({ ...row, lettering: seen }).lettering.map((l) => l.label), "score" in shelve({ ...row, lettering: seen }).lettering[0], "lettering" in shelve(row)], [["confirmed", "lookalike"], false, false], "a save carries its checked lettering, without half-made entries");
+same(shelve({ ...row, kind: "illustration", lettering: seen }).fonts.length, 2, "a picture with lettering says what it is set in");
 same(FREE.filter((f) => !existsSync(new URL(`../app${f.file}`, import.meta.url)) || !f.feels.length || f.feels.includes(undefined)).map((f) => f.name), [], "every free typeface has its file and its feels");
 same([new Set(FREE.map((f) => f.name)).size, Object.values(OTHERS).flatMap((o) => o[2]).filter((n) => !FREE.some((f) => f.name === n))], [FREE.length, []], "none is listed twice, and every lookalike is one of them");
 for (const [raw, want] of [["__DM_Serif_Display_32f7f2", "DM Serif Display"], ["Geist-b25708523fe0f759", "Geist"], ["Inter Variable", "Inter"], ["bigShoulders", "Big Shoulders"], ["robotobold", "Roboto"], ["sohne-var", "Söhne"],

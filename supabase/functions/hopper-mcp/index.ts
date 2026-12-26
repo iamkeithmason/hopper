@@ -624,6 +624,9 @@ function context(x: any) {
   if (x.rendered_width_at_1440) o.rendered_width_at_1440 = x.rendered_width_at_1440;
   if (x.position_from_top_px_at_1440 != null) o.position_from_top_px_at_1440 = x.position_from_top_px_at_1440;
   if (x.captured_on) o.captured_on = day(x.captured_on);
+  // HOP-118: its lettering, compared with every Google typeface. Only "confirmed" is a match; likely_families in the read are guesses.
+  const type = (x.type_read?.lettering ?? []).map(({ score: _s, by: _b, made: _m, ...l }: any) => l);
+  if (type.length) o.typefaces_checked = type;
   return o;
 }
 
@@ -631,7 +634,7 @@ function context(x: any) {
 const IMAGE_ORDER = `case a.image_role when 'first-screen-1440' then 0 when 'first-screen-390' then 1 when 'motion-strip' then 2 when 'figure' then 3 when 'full-page' then 4 when 'page-tile' then 4 else 5 end,
   a.source_page_url nulls last, a.position_from_top_px_at_1440 nulls last, a.id`;
 const IMAGE_COLS = `a.image_role, a.source_page_url, a.caption, a.caption_on_page, a.rendered_width_at_1440, a.rendered_height_at_1440,
-  a.position_from_top_px_at_1440, a.captured_on`;
+  a.position_from_top_px_at_1440, a.captured_on, a.type_read`;
 
 // Smart boards (7 Dec 2026), kept in step with hopper-api: Hopper groups notes by what they are, from its design reads
 // of each picture and the note's medium. A note sits on a board when at least a third of its read pictures are of the

@@ -305,18 +305,30 @@ export function createTypefaces({ $, el, plural, go, seg, chips, group, none, se
   // On a save's sheet: each typeface it is set in, free or with free ones like it; else some in its style.
   function forSave(s) {
     const found = (s.faces ??= facesOf(s)).slice(0, 4), out = [];
+    // What hopper-type found by comparing the lettering with every Google typeface (HOP-118).
+    const link = (l) => (/^https:\/\/fonts\.google\.com\//.test(l.url || "") ? el("a", { href: l.url, target: "_blank", rel: "noopener" }, l.face) : l.face);
+    for (const l of s.lettering || []) {
+      const line = l.label === "confirmed" ? [`“${l.words}” is set in `, link(l), ", checked against the picture. Free to use."]
+        : l.label === "lookalike" ? [`“${l.words}” looks like `, link(l), ", which is free, but it isn't the same face."]
+        : l.label === "drawn" ? [`“${l.words}” is drawn by hand, not set in a typeface.`]
+        : [`“${l.words}” is not identified.`];
+      const why = l.label === "lookalike" ? l.differs : l.label === "unknown" ? l.evidence : null, f = l.face && freeOf(l.face);
+      out.push(el("p", { class: "tf-checked", "data-label": l.label }, line, why ? el("span", { class: "muted" }, ` ${why}`) : null));
+      if (f) out.push(row([f], l.words));
+    }
     const says = (n, how) => (how === "page" ? `Set in ${n}.` : how === "named" ? `This is ${n}.` : how === "high" ? `Looks like ${n}.` : `May be ${n}.`);
     for (const [n, how] of found) {
+      if (how === "confirmed") continue; // said above
       const f = freeOf(n), o = OTHERS[n];
       if (f) out.push(el("p", {}, `${says(n, how)} Free to use.`), row([f], n));
       else if (o) out.push(el("p", {}, says(n, how), " ", cost(o), ". Free ones like it:"), row(o[2].map(freeOf), n));
       else out.push(el("p", {}, says(n, how), el("span", { class: "muted" }, " Hopper doesn't know where it comes from.")));
     }
-    if (!out.some((x) => x.matches(".tf-faces"))) {
+    if (!out.some((x) => x.matches(".tf-faces")) && s.styles.length) {
       const near = FREE.filter((f) => f.style === s.styles[0]).map((f) => [f.feels.filter((x) => s.feels.includes(x)).length, f]).sort((a, b) => b[0] - a[0]).slice(0, 3).map((x) => x[1]);
-      if (near.length) out.push(el("p", { class: "muted" }, found.length ? "Free ones in the same style:" : "The typeface isn't named. Free ones in the same style:"), row(near));
+      if (near.length) out.push(el("p", { class: "muted" }, found.length || s.lettering ? "Free ones in the same style:" : "The typeface isn't named. Free ones in the same style:"), row(near));
     }
-    return out.length ? sect("Free to use", out) : null;
+    return out.length ? sect(s.lettering ? "The typeface" : "Free to use", out) : null;
   }
   return { top, page, few, forSave, clear() { tf.feel = tf.style = null; tf.more = false; } };
 }
