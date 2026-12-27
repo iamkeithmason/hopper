@@ -1,0 +1,27 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Stays</title><style>
+body{margin:0;font:16px sans-serif;height:3000px} header{padding:20px;border-bottom:1px solid #ccc;display:flex;gap:16px}
+.bar{margin:60px auto;width:800px;display:flex;border:1px solid #999;border-radius:40px}.bar>*{flex:1;padding:20px;border:0;background:none;text-align:left;font:inherit}
+.panel{position:absolute;top:220px;left:320px;width:500px;height:300px;background:#fde;border:2px solid #333;padding:20px;z-index:5}
+[hidden]{display:none!important} nav .sub{display:none;position:absolute;background:#cfe;padding:30px;top:50px} nav:hover .sub{display:block}
+#cookies{position:fixed;bottom:0;left:0;right:0;background:#333;color:#fff;padding:30px}
+</style></head><body>
+<header><b>Stays</b><nav><span tabindex="0">Products</span><div class="sub"><a href="#x">Homes to rent</a></div></nav>
+<a href="/two" target="_blank">Next step</a><button>Do nothing</button><a href="http://169.254.169.254/latest">Inside</a>
+<select aria-label="Currency"><option>GBP<option>EUR</select></header>
+<div class="bar"><button id="where" aria-expanded="false">Where <small>Search destinations</small></button><button id="when">When</button>
+<div id="who">Who</div></div>
+<p>Find out where you can go. Everywhere is open.</p>
+<section class="panel" id="p-where" hidden><label>Destination <input id="dest" autocomplete="off"></label><ul id="opts"></ul><button id="shut" aria-label="Close panel">×</button></section>
+<section class="panel" id="p-when" hidden><h2>Pick your dates</h2></section>
+<section class="panel" id="p-who" hidden><h2>Guests</h2><button>Add adult</button></section>
+<form style="margin-top:1600px"><label>Your email <input type="email" name="email"></label><label>Password <input type="password"></label><button id="far" type="button">Far button</button></form>
+<shadow-menu></shadow-menu>
+<div id="cookies" class="cookie">We use cookies. <button>Accept all</button> <button>Reject all</button></div>
+<script>
+const $=(i)=>document.getElementById(i), show=(i)=>{for(const p of document.querySelectorAll('.panel'))p.hidden=p.id!==i};
+$('where').onclick=()=>setTimeout(()=>show('p-where'),500);$('when').onclick=()=>show('p-when');$('who').addEventListener('click',()=>show('p-who'));$('shut').onclick=()=>show('');
+$('dest').oninput=(e)=>{$('opts').innerHTML=e.target.value?'<li role="option">Lisbon, Portugal</li>':''};
+document.addEventListener('keydown',(e)=>e.key==='Escape'&&show(''));
+for(const b of document.querySelectorAll('#cookies button'))b.onclick=()=>{window.chose=b.textContent;$('cookies').remove()};
+customElements.define('shadow-menu',class extends HTMLElement{connectedCallback(){const r=this.attachShadow({mode:'open'});r.innerHTML='<button style="position:absolute;top:20px;right:20px">Account</button><div hidden style="position:absolute;top:60px;right:20px;background:#ff8;padding:40px">Log in</div>';r.querySelector('button').onclick=()=>{r.querySelector('div').hidden=false}}});
+</script></body></html>
