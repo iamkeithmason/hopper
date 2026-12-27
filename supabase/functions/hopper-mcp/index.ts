@@ -230,7 +230,7 @@ const TOOLS = [
   {
     name: "get_note",
     title: "Get a note",
-    description: "One note in full, with its version (which update_note needs): title, text, why it was saved, summary, tags, links with fetched page titles, for book pages the book and the pages' transcribed words (pages_text), design reads of any images, and, for notes with several images, a set_read of them together (page types, what stays constant, what varies, order). A saved article or page also gives its words as read from the page (page_text: the whole article for shares from 19 Dec 2026, else the page's description). Long texts come in parts of about 12,000 characters: when truncated is true, call again with offset set to next_offset to read on (page_text_offset and page_text_next_offset for page_text).",
+    description: "One note in full, with its version (which update_note needs): title, text, why it was saved, summary, tags, links with fetched page titles, for book pages the book and the pages' transcribed words (pages_text), design reads of any images, and, for notes with several images, a set_read of them together (page types, what stays constant, what varies, order). archived: true means Keith has archived it: it can still be read and edited, but searches and lists leave it out. A saved article or page also gives its words as read from the page (page_text: the whole article for shares from 19 Dec 2026, else the page's description). Long texts come in parts of about 12,000 characters: when truncated is true, call again with offset set to next_offset to read on (page_text_offset and page_text_next_offset for page_text).",
     inputSchema: {
       type: "object",
       properties: {
@@ -1405,7 +1405,7 @@ async function getNote(a: any) {
   const id = String(a.id ?? "");
   if (!UUID.test(id)) return [text("That isn't a note id.")];
   const [n] = await sql`select id, title, body, list_items, why_saved, summary, format, period, aesthetics, set_read, created_at, edited_at,
-    medium, medium_inferred, borrow, borrow_inferred, capture_log
+    medium, medium_inferred, borrow, borrow_inferred, capture_log, archived
                         from hopper.notes_for_ai where id = ${id}`;
   if (!n) return [text("No such note, or it is locked.")];
   const tags = await sql`
@@ -1440,7 +1440,7 @@ async function getNote(a: any) {
   const p = body ? part(body, clamp(a.offset, 0, body.length, 0), clamp(a.length, 1000, 30000, 12000)) : null;
   const cutShort = !!p && (p.from > 0 || p.to < body.length);
   return [text({
-    id: n.id, version: await versionOf(n as any), title: n.title || undefined, display_title: displayTitle(n.title, n.body, n.summary, n.format) ?? undefined,
+    id: n.id, version: await versionOf(n as any), archived: n.archived || undefined, title: n.title || undefined, display_title: displayTitle(n.title, n.body, n.summary, n.format) ?? undefined,
     summary: n.summary || undefined, format: n.format, period: n.period || undefined,
     why_saved: n.why_saved || undefined, ...model(n), capture: n.capture_log ?? undefined, text: p ? p.text : undefined,
     text_length: cutShort ? body.length : undefined, text_from: cutShort ? p!.from : undefined,
@@ -1841,7 +1841,7 @@ async function updateNote(a: any) {
   const id = String(a.id ?? "");
   if (!UUID.test(id)) return [text("id must be a note id.")];
   if (typeof a.version !== "string" || !a.version) return [text("Pass the version get_note gave for this note. Read the note first.")];
-  const [n] = await sql`select id from hopper.notes_for_ai where id = ${id}`;
+  const [n] = await sql`select id, archived from hopper.notes_for_ai where id = ${id}`;
   if (!n) return [text("No such note, or it is locked or in the Bin.")];
   const { ok, status, j } = await callApi({ action: "claude_edit", id, version: a.version, title: a.title, text: a.text, replace: a.replace, append: a.append, why_saved: a.why_saved });
   if (!ok) return [text(j.error ?? `Hopper couldn't change that note: HTTP ${status}`)];
@@ -1850,19 +1850,19 @@ async function updateNote(a: any) {
   return [text({
     id, version: j.version, changed: changed ? { ...rest, text: body } : undefined,
     note: !changed ? "No change: the note already reads that way."
-      : `Shows in the app and in search now. ${j.retagged ? "Its summary and topics follow in a few minutes." : "Its summary and topics stay as they were, as on every imported note."} undo_note_edit puts the earlier words back.`,
+      : `${n.archived ? "The note is archived: the change shows there, but searches and lists leave archived notes out." : "Shows in the app and in search now."} ${j.retagged ? "Its summary and topics follow in a few minutes." : "Its summary and topics stay as they were, as on every imported note."} undo_note_edit puts the earlier words back.`,
   })];
 }
 
 async function undoNoteEdit(a: any) {
   const id = String(a.id ?? "");
   if (!UUID.test(id)) return [text("id must be a note id.")];
-  const [n] = await sql`select id from hopper.notes_for_ai where id = ${id}`;
+  const [n] = await sql`select id, archived from hopper.notes_for_ai where id = ${id}`;
   if (!n) return [text("No such note, or it is locked or in the Bin.")];
   const { ok, status, j } = await callApi({ action: "undo_edit", id });
   if (!ok) return [text(j.error ?? `Hopper couldn't undo that: HTTP ${status}`)];
   const { body, ...rest } = j.restored;
-  return [text({ id, version: j.version, restored: { ...rest, text: body }, note: "The earlier words are back, in the app and in search." })];
+  return [text({ id, version: j.version, restored: { ...rest, text: body }, note: n.archived ? "The earlier words are back. The note is archived, so searches and lists leave it out." : "The earlier words are back, in the app and in search." })];
 }
 
 // HOP-120: pictures from the chat. Claude sends the bytes from its own workspace to a one-time address (never through a
@@ -2400,7 +2400,7 @@ async function handle(msg: any) {
       return ok({
         protocolVersion: typeof params?.protocolVersion === "string" ? params.protocolVersion : PROTOCOL,
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: "hopper", title: "Hopper", version: "1.34.0" },
+        serverInfo: { name: "hopper", title: "Hopper", version: "1.34.1" },
         instructions: INSTRUCTIONS,
       });
     case "ping":
