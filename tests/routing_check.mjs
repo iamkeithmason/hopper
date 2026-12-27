@@ -33,6 +33,6 @@ same(outlineOf(`<nav><h2>Menu</h2></nav><h1>Big <em>idea</em></h1><h2>One &amp; 
   [{ level: 1, text: "Big idea" }, { level: 2, text: "One & two" }, { level: 3, text: "Deep" }], "the outline keeps h1 to h3 in order, without menus, footers or repeats");
 // The API's save code has many locals; one named like the function that chooses the capture would hide it (22 Dec 2026: "route").
 const api = readFileSync(new URL("../supabase/functions/hopper-api/index.ts", import.meta.url), "utf8");
-same([/async function chooseCapture\(/.test(api), /(?:const|let|var) chooseCapture\b/.test(api), (api.match(/[^n] chooseCapture\(n\.id|\(chooseCapture\(n\.id/g) ?? []).length], [true, false, 2],
-  "the save and the edit both reach the function that chooses the capture");
+same([/async function chooseCapture\(/.test(api), /(?:const|let|var) chooseCapture\b/.test(api), (api.match(/[^n] chooseCapture\(n\.id|\(chooseCapture\(n\.id/g) ?? []).length], [true, false, 3],
+  "the save and both edits (app and Claude) reach the function that chooses the capture");
 console.log(failed ? `\n${failed} failed` : "\nall passed"); process.exit(failed ? 1 : 0);
