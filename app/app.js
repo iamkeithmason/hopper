@@ -863,7 +863,7 @@ function suggestChips(n, c) {
   const go = (added) => async (e) => {
     e.stopPropagation();
     c.classList.add("filing");
-    setTimeout(() => { c.remove(); if (suggesting() && !hasCards($("feed"))) { if (projectById(state.project)?.suggested) resetFeed(); else showEmpty(feedEmpty(false, true)); } }, 260);
+    setTimeout(() => { dropCard(c); if (suggesting() && !hasCards($("feed"))) { if (projectById(state.project)?.suggested) resetFeed(); else showEmpty(feedEmpty(false, true)); } }, 260);
     try { await answerSuggestion(n, s, added); }
     catch (err) { toast(err.message); resetFeed(); return; }
     toast(added ? `Added to ${s.name}` : `Hopper won't suggest ${s.name} for this note again`, { label: "Undo", onclick: async () => {
@@ -923,7 +923,7 @@ async function fileNote(n, sec, c) {
   renderTopicCards();
   for (const b of document.querySelectorAll(`.tcard[data-section="${sec.section_id}"]`)) { b.classList.remove("got"); void b.offsetWidth; b.classList.add("got"); }
   setTimeout(() => {
-    c?.remove();
+    dropCard(c);
     // The page of the inbox is used up but more notes wait: bring the next ones.
     if (sorting() && !hasCards($("feed")) && state.unsorted) resetFeed();
   }, 260);
@@ -1257,14 +1257,56 @@ function layout(box, cards = []) {
 // It needs the two columns level: when they aren't (by more than WIDE_LEVEL px), up to WIDE_PULL of the next picture
 // notes in the batch move ahead of it into the shorter column, each only if it brings the columns closer to level,
 // and a blank makes up what is left. The wide card sits
-// in the first column at both columns' width, and a blank of its height holds its place in the second (kept in step
-// as it changes size).
+// in the first column at both columns' width, and a blank of its height holds its place in the second. The columns only
+// stay level while nothing changes, so relevel() resizes the blanks when a card changes size (a picture that arrives
+// late), and relay() lays the board out again when a card leaves or is redrawn. Otherwise wide cards slide over the
+// picture notes beside them (27 Dec 2026, a project's Suggested list).
 const WIDE_LEVEL = 48, WIDE_PULL = 3, WIDE_AHEAD = 8;
 const wideBoard = (box) => flipped() && box.children.length === 2;
 const wideCard = (c) => !c.classList.contains("has-media") && !c.classList.contains("locked");
 const holdWatch = new ResizeObserver((es) => {
-  for (const e of es) { const hold = e.target._hold; if (hold?.isConnected) hold.style.height = `${e.target.offsetHeight}px`; }
+  for (const box of new Set(es.map((e) => e.target.closest(".feed")).filter(Boolean))) relevel(box);
 });
+// Makes both columns the same height at the foot of every wide card, without moving any card between columns.
+function relevel(box) {
+  if (box.children.length !== 2) return;
+  const size = (x) => { const s = getComputedStyle(x); return [parseFloat(s.height) || 0, parseFloat(s.marginBottom) || 0]; };
+  // The height of each run of cards between one wide card and the next, in each column.
+  const runs = [...box.children].map((col) => {
+    const out = []; let y = 0;
+    for (const x of col.children) {
+      if (x.classList.contains("wide-level")) continue;
+      if (x.classList.contains("wide") || x.classList.contains("wide-hold")) { out.push(y); y = 0; } else { const [h, m] = size(x); y += h + m; }
+    }
+    return out;
+  });
+  const wides = [...box.children[0].children].filter((x) => x.classList.contains("wide")).map((c) => [c, size(c)[0]]);
+  wides.forEach(([c, h], i) => {
+    const top = Math.max(runs[0][i], runs[1][i]);
+    c._levels.forEach((b, k) => { b.style.height = `${top - runs[k][i]}px`; });
+    c._hold.style.height = `${h}px`;
+  });
+}
+// Lays a phone board with wide cards out again, in the same order. Unlike layout() it leaves box.gen alone, so a batch
+// still loading lands as usual.
+function relay(box) {
+  if (!wideBoard(box)) return;
+  const cards = [...box.querySelectorAll(":scope > .col > .card")].sort((a, b) => a.dataset.seq - b.dataset.seq);
+  if (!cards.some(wideCard) && !box.querySelector(".wide-hold")) return;
+  holdBottom(() => {
+    const cols = [...box.children], sk = cols.map((col) => [...col.querySelectorAll(":scope > .skel")]);
+    cols.forEach((col) => col.replaceChildren());
+    box.seq = 0;
+    place(box, cards);
+    cols.forEach((col, i) => col.append(...sk[i]));
+  });
+}
+// Takes a card off its board.
+function dropCard(c) {
+  const box = c?.closest(".feed");
+  c?.remove();
+  if (box) relay(box);
+}
 function place(box, cards) {
   if (!box.children.length) layout(box);
   const cols = [...box.children];
@@ -1280,7 +1322,7 @@ function place(box, cards) {
     h[i] += c.offsetHeight + (img && !img.style.aspectRatio && !img.complete ? c.offsetWidth : 0) + gap;
   };
   const queue = [...cards];
-  queue.forEach((c) => { c.classList.remove("wide"); c.dataset.seq = box.seq++; });
+  queue.forEach((c) => { c.classList.remove("wide"); c.dataset.seq = box.seq++; if (wide) holdWatch.observe(c); });
   while (queue.length) {
     const c = queue.shift();
     if (!(wide && wideCard(c))) { narrow(c); continue; }
@@ -1295,11 +1337,10 @@ function place(box, cards) {
       queue.splice(j, 1);
     }
     const top = Math.max(...h);
-    h.forEach((y, i) => { if (top - y > 0) blank(cols[i], top - y, "wide-level"); });
+    c._levels = h.map((y, i) => blank(cols[i], top - y, "wide-level"));
     c.classList.add("wide");
     cols[0].append(c);
     c._hold = blank(cols[1], c.offsetHeight, "wide-hold");
-    holdWatch.observe(c);
     h[0] = h[1] = top + c.offsetHeight + gap;
   }
 }
@@ -1672,10 +1713,12 @@ addEventListener("scroll", () => {
 // Replace or remove a card in the lists after an edit, without reloading.
 function refreshCard(id, next) {
   for (const old of document.querySelectorAll(`.card[data-id="${id}"]`)) {
-    if (!next) { old.remove(); continue; }
+    if (!next) { dropCard(old); continue; }
     const fresh = card(next);
     if (old.dataset.seq) fresh.dataset.seq = old.dataset.seq;
     old.replaceWith(fresh);
+    const box = fresh.closest(".feed");
+    if (box) relay(box);
   }
 }
 
@@ -4072,7 +4115,7 @@ function waitingCard(d) {
 async function openWaiting(id) {
   const d = readDrafts()[id];
   if (!d || sendingDrafts.has(id) || !$("capture").hidden) return;
-  document.querySelector(`#feed [data-draft="${id}"]`)?.remove();
+  dropCard(document.querySelector(`#feed [data-draft="${id}"]`));
   reopenCapture({ title: "", note: "", items: [], share: null, ...d }, await draftPics(d));
 }
 // The outbox: notes and edits kept on the phone are sent when the signal comes back, when Hopper comes back to the
