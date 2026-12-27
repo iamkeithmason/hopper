@@ -8,6 +8,7 @@ import { decode, INLINE_MAX, INLINE_MIN_PX, outlineOf, PAGE_TEXT_MAX, readablePa
 import { clipOf, partsShown, PICTURE_KINDS, type SaveRow, shelve, shelvePage } from "./library.ts";
 import { applyEdit, canUndo, type Changes, excerpt, versionOf } from "./edits.ts";
 import { IMAGE_TYPES, MAX_IMAGE, pictureSize } from "./picture.ts";
+import { fromFx, shareBlurb, xErrorPage } from "./xpost.ts";
 import { AUTO_FULL_PER_DAY, BORROWS, decide, MEDIA } from "./routing.ts";
 // Most pictures Keith can put on one note from the app: a gallery of dropped screenshots (raised from 4, 9 Dec 2026).
 const NOTE_IMAGES = 12;
@@ -254,9 +255,12 @@ async function xPost(url: string): Promise<XPost | null> {
   try {
     const token = ((Number(id) / 1e15) * Math.PI).toString(36).replace(/(0+|\.)/g, "");
     const r = await fetch(`https://cdn.syndication.twimg.com/tweet-result?id=${id}&lang=en&token=${token}`,
-      { signal: AbortSignal.timeout(6000), headers: { "user-agent": UA } });
-    if (!r.ok) { await r.body?.cancel(); return null; }
-    const j = await r.json();
+      { signal: AbortSignal.timeout(6000), headers: { "user-agent": UA } }).catch(() => null);
+    // 18 Dec 2026: X refuses this for every post, so fxtwitter gives the post instead (text, photos and clips).
+    let j: any = null;
+    if (r?.ok) j = await r.json().catch(() => null); else await r?.body?.cancel();
+    if (!j?.text && !j?.mediaDetails) j = fromFx(await fxPost(id));
+    if (!j) return null;
     const media: any[] = Array.isArray(j.mediaDetails) ? j.mediaDetails : [];
     const photos: string[] = [], clips: XClip[] = [];
     for (const m of media) {
@@ -273,9 +277,9 @@ async function xPost(url: string): Promise<XPost | null> {
     if (!photos.length && Array.isArray(j.photos)) {
       for (const ph of j.photos.slice(0, 4)) { const u = typeof ph?.url === "string" ? xPhoto(ph.url) : null; if (u) photos.push(u); }
     }
-    let text = typeof j.text === "string" ? decode(j.text.replace(/\s*https:\/\/t\.co\/\w+$/, "")) : undefined;
+    let text = typeof j.text !== "string" ? undefined : j.whole ? xWords(j.text) ?? undefined : decode(j.text.replace(/\s*https:\/\/t\.co\/\w+$/, ""));
     // HOP-89: a long post (a "note tweet", over 280 characters) comes cut short here, with note_tweet holding only an id.
-    if (j.note_tweet || (text && text.length >= 270)) {
+    if (!j.whole && (j.note_tweet || (text && text.length >= 270))) {
       const full = await xLongText(id);
       if (full && full.length > (text?.length ?? 0)) text = full;
     }
@@ -287,13 +291,17 @@ async function xPost(url: string): Promise<XPost | null> {
 // (api.fxtwitter.com: free, no key, the service behind fxtwitter.com link previews), asked only for long posts.
 // Null when it can't be had; the cut text then stands.
 async function xLongText(id: string): Promise<string | null> {
+  const t = await fxPost(id);
+  return xWords(typeof t?.raw_text?.text === "string" ? t.raw_text.text : typeof t?.text === "string" ? t.text : null);
+}
+// Line breaks are kept: long posts are often lists.
+const xWords = (raw: string | null) =>
+  raw ? raw.replace(/\s*https:\/\/t\.co\/\w+$/, "").split("\n").map(decode).join("\n").replace(/\n{3,}/g, "\n\n").trim() || null : null;
+async function fxPost(id: string): Promise<any | null> {
   try {
     const r = await fetch(`https://api.fxtwitter.com/status/${id}`, { signal: AbortSignal.timeout(6000), headers: { "user-agent": UA } });
     if (!r.ok) { await r.body?.cancel(); return null; }
-    const t = (await r.json())?.tweet;
-    const raw = typeof t?.raw_text?.text === "string" ? t.raw_text.text : typeof t?.text === "string" ? t.text : null;
-    // Line breaks are kept: long posts are often lists.
-    return raw ? raw.replace(/\s*https:\/\/t\.co\/\w+$/, "").split("\n").map(decode).join("\n").replace(/\n{3,}/g, "\n\n").trim() || null : null;
+    return (await r.json())?.tweet ?? null;
   } catch (_) { return null; }
 }
 // The note already holding a link, oldest first, or null. Binned notes don't count. An X post matches by its status id
@@ -886,6 +894,10 @@ async function linkify(id: string, anySite = false): Promise<{ ok: boolean; link
   }
   const m = await pageMeta(url);
   const x = await xPost(url);
+  // x.com answers a signed-out reader with an error page: none of it is the post's.
+  if (X_STATUS.test(url) && xErrorPage(m.title, m.text)) {
+    m.title = m.text = m.body = m.image = m.price = m.outline = m.inline = undefined; m.ok = false;
+  }
   if (x) {
     // The post's whole text (the preview's can be cut short) and its first photo as the link's picture.
     m.text = x.text ?? m.text;
@@ -955,7 +967,7 @@ async function linkify(id: string, anySite = false): Promise<{ ok: boolean; link
 // page has no preview image of its own (and the note no picture). The link's fetch_status becomes 'browser'. When that
 // fails too the link keeps its failed status, and the open note says it couldn't read the page.
 async function rescue(id: string, linkId: string, url: string) {
-  if (!/^https?:\/\//i.test(url)) return false;
+  if (!/^https?:\/\//i.test(url) || X_STATUS.test(url)) return false; // X shows a signed-out browser no post either
   const [n] = await sql`select is_locked, deleted_at from hopper.notes where id = ${id}`;
   if (!n || n.is_locked || n.deleted_at) return false;
   const shot = await takeShot(cleanUrl(url), ["first-screen-1440"], false);
@@ -2967,7 +2979,8 @@ Deno.serve(async (req: Request) => {
         // A bare link already in Hopper isn't saved twice (10 Dec 2026): the existing note comes back with already: true.
         // A capture carrying its own words, pictures, a screenshot or a transcript is new material and saves as usual,
         // so two quotes from one article stay two notes. again: true saves a second copy anyway.
-        const bare = url && !text && !why && !images.length && !imageUrls.length && !uploads.length && !wantShot && !b.transcript && !b.book_page && b.again !== true;
+        const blurb = b.route === "share" && shareBlurb(text); // Pinterest's "Take a look!" isn't Keith's
+        const bare = url && (!text || blurb) && !why && !images.length && !imageUrls.length && !uploads.length && !wantShot && !b.transcript && !b.book_page && b.again !== true;
         if (bare) {
           const had = await savedAlready(url);
           if (had) return json({ saved: { id: had.id, title: had.is_locked ? null : had.title, created_at: had.created_at }, already: true, filed: [] });
