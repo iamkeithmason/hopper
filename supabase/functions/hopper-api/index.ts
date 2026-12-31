@@ -31,6 +31,9 @@ const NOTE_IMAGES = 12;
 // HOP-69: "capture" decides by itself whether a saved page gets the full capture (routing.ts), after the reply, and again
 // when the reason for saving changes ("update"); notes.capture_log says which ran and why. screenshot true or false
 // settles it. "upgrade" { id, borrow? } runs the full capture on any saved page later, and waits for the screenshots.
+// "states" { id, url?, steps, view?, replace? } opens menus and walks a flow on a saved page and keeps each captured state
+// (HOP-70): ok: true with what was kept, or stuck { step, why } and look (the screen and the names on it) with nothing kept.
+// steps: [] only looks. replace: true takes the page's earlier states off once the new ones are in.
 // "prune_shots" (invoke token only) removes screenshot files no attachment points at.
 // "hash_images" (invoke token only) fills content_sha256 for images stored before byte dedupe, 25 a call.
 // "capture" also takes transcript (and transcript_language) for a video url, read off the page by the extension (HOP-61);
@@ -230,7 +233,7 @@ async function fetchPicture(url: string, referer?: string): Promise<Picture | nu
 const MAX_PREVIEW = 2_000_000;
 const PREVIEW_SQL = `a.storage_path like 'link/%/preview.%'`;
 async function keepPicture(noteId: string, p: Picture, preview = false) {
-  const [{ c }] = await sql`select count(*)::int as c from hopper.attachments where note_id = ${noteId} and image_role is distinct from 'inline'`;
+  const [{ c }] = await sql`select count(*)::int as c from hopper.attachments where note_id = ${noteId} and coalesce(image_role, '') not in ('inline', 'state')`;
   if (c > 0) return false;
   const path = `link/${noteId}/${preview ? "preview" : "0"}.${IMAGE_TYPES[p.mime]}`;
   const { error } = await storage.upload(path, p.bytes, { contentType: p.mime, upsert: true });
@@ -1220,6 +1223,53 @@ async function keepTiles(noteId: string, pageUrl: string) {
     if (paths.length) await storage.remove(paths);
   }
   return error ? { tiles: keep.length, tiles_error: error } : { tiles: keep.length, tiles_total: total };
+}
+
+// HOP-70: states of a page (an open menu, step two of a flow), from the capture browser's steps (app/api/_states.js), as
+// image_role 'state'. The caption is the state's name, then what was done to reach it. original_file numbers them, so they
+// stay in the order they were taken; the same name on the same page and view replaces its picture. They get no design read.
+const STATES_PER_PAGE = 24;
+type PageState = { label: string; image: string; top: number; after: string[]; url: string; changed_pct: number | null };
+async function keepStates(noteId: string, pageUrl: string, view: "desktop" | "phone", states: PageState[], replace: boolean) {
+  const stem = `${slugOf(pageUrl)}-${(await sha256(pageUrl)).slice(0, 6)}`;
+  const base = `capture:${pageUrl}#state-`;
+  const before = (await sql`select original_file from hopper.attachments
+    where note_id = ${noteId} and source_page_url = ${pageUrl} and image_role = 'state'`).map((r: any) => String(r.original_file).slice(base.length));
+  const nameOf = (k: string) => k.replace(/^\d+-/, "");
+  let next = before.reduce((m: number, k: string) => Math.max(m, parseInt(k) || 0), 0);
+  const kept: { label: string; key: string; nothing_new?: boolean }[] = [];
+  for (const s of states) {
+    const slug = `${view}-${(await sha256(s.label.toLowerCase())).slice(0, 10)}`;
+    const old = replace ? undefined : before.find((k: string) => nameOf(k) === slug);
+    if (!old && !replace && before.length + kept.length >= STATES_PER_PAGE) break;
+    const key = old ?? `${String(++next).padStart(3, "0")}-${slug}`;
+    const bytes = decodeBase64(s.image);
+    const path = `shot/${noteId}/${stem}--state-${key}.jpg`;
+    const { error } = await storage.upload(path, bytes, { contentType: "image/jpeg", upsert: true });
+    if (error) continue;
+    const size = pictureSize(bytes);
+    const moved = s.url.split("#")[0] !== pageUrl.split("#")[0] ? `, now at ${s.url.slice(0, 200)}` : "";
+    const caption = `${s.label}. ${view === "phone" ? "On a phone" : "At 1440 x 900"}${s.after.length ? `, after Hopper ${s.after.join(", then ")}` : ""}${moved}`;
+    await sql`insert into hopper.attachments (note_id, original_file, storage_path, mime, width, height, caption,
+                image_role, source_page_url, position_from_top_px_at_1440, captured_on, content_sha256)
+              values (${noteId}, ${base + key}, ${path}, 'image/jpeg', ${size?.width ?? null}, ${size?.height ?? null}, ${caption},
+                'state', ${pageUrl}, ${view === "desktop" ? s.top : null}, current_date, ${await bytesHash(bytes)})
+              on conflict (note_id, original_file) do update set storage_path = excluded.storage_path, width = excluded.width,
+                height = excluded.height, caption = excluded.caption, position_from_top_px_at_1440 = excluded.position_from_top_px_at_1440,
+                captured_on = excluded.captured_on, content_sha256 = excluded.content_sha256`;
+    kept.push({ label: s.label, key, nothing_new: s.changed_pct != null && s.changed_pct < 0.1 ? true : undefined });
+  }
+  if (replace && kept.length === states.length && before.length) {
+    const gone = await sql`delete from hopper.attachments where note_id = ${noteId} and image_role = 'state' and source_page_url = ${pageUrl}
+                             and original_file = any(${before.map((k: string) => base + k)}::text[]) returning storage_path`;
+    const paths = gone.map((g: any) => g.storage_path).filter(Boolean);
+    if (paths.length) await storage.remove(paths);
+  }
+  if (kept.length) {
+    await sql`insert into hopper.note_links (note_id, url, captured_on) values (${noteId}, ${pageUrl}, current_date)
+              on conflict (note_id, url) do nothing`;
+  }
+  return kept;
 }
 
 // Tall pages come back scaled down (to fit the 8000 px image limit), and past 40% cut short.
@@ -3337,6 +3387,34 @@ Deno.serve(async (req: Request) => {
         if (borrow.length) await sql`update hopper.notes set borrow = ${borrow}::text[], borrow_inferred = false where id = ${n.id}`;
         const got = await fullCapture(n.id, page.url, borrow.length ? `asked for, to learn ${borrow.join(", ")}` : "asked for", "asked");
         return "error" in got ? json(got, 502) : json({ ok: true, url: page.url, ...got });
+      }
+      case "states": {
+        // HOP-70: states of a saved page, or of another page of the same site, which joins the note as a link.
+        const [n] = await sql`select id, is_locked, deleted_at from hopper.notes where id = ${b.id}`;
+        if (!n || n.is_locked) return json({ error: "not available" }, 404);
+        if (n.deleted_at) return IN_BIN();
+        const page = await pageOf(n.id);
+        if (!page) return json({ error: "this note has no web address" }, 400);
+        const links = (await sql`select url from hopper.note_links where note_id = ${n.id}`).map((l: any) => String(l.url));
+        const bare = (u: string) => u.split("#")[0].replace(/\/+$/, "");
+        const asked = b.url ? String(b.url).trim() : page.url;
+        if (!/^https?:\/\//i.test(asked)) return json({ error: "give a web address" }, 400);
+        const url = links.find((l: string) => l === asked) ?? links.find((l: string) => bare(l) === bare(asked)) ?? asked;
+        const site = (u: string) => hostOf(u).replace(/^www\./, "").toLowerCase();
+        if (!links.some((l: string) => site(l) === site(url))) return json({ error: "that page isn't on the same site as this note's links" }, 400);
+        const steps = Array.isArray(b.steps) ? b.steps : [];
+        const view = b.view === "phone" ? "phone" : "desktop";
+        const r: any = await shotCall({ url, steps, view });
+        if (r.error) return json({ error: r.error }, 502);
+        if ((r.status ?? 200) >= 400) return json({ error: `the site answered ${r.status}, as sites do when they turn away automated visitors` }, 502);
+        if (WALL.test(r.title ?? "")) return json({ error: "the page wouldn't open without signing in" }, 502);
+        if (r.stuck || !r.states) return json({ ok: false, url, stuck: r.stuck ?? null, look: r.look ?? null });
+        // The tagger can lock a note while the browser works, so it is looked at again before anything is kept.
+        const [now] = await sql`select is_locked, deleted_at from hopper.notes where id = ${n.id}`;
+        if (!now || now.is_locked || now.deleted_at) return json({ error: "not available" }, 404);
+        const kept = await keepStates(n.id, url, view, r.states, b.replace === true);
+        if (!kept.length) return json({ error: `the pictures couldn't be kept (a page holds up to ${STATES_PER_PAGE} states; replace: true starts again)` }, 502);
+        return json({ ok: true, url, kept: kept.map(({ key: _k, ...k }) => k), asked: r.states.length });
       }
       case "prune_shots": {
         // Server-side only: remove screenshot files that no attachment points at any more (left by retakes under the

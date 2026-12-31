@@ -2292,7 +2292,7 @@ function leadMedia(n) {
   const shot = shots.find((i) => i.role === "first-screen-1440") || shots.find((i) => i.role === "first-screen-390");
   if (shot) return el("div", { class: "d-images lead" }, el("figure", { class: "d-img" }, picture(shot, "First screen of the page")));
   const l = n.links?.[0];
-  if (l?.thumbnail_url && !n.images?.length) return el("div", { class: "d-images lead" }, el("figure", { class: "d-img" },
+  if (l?.thumbnail_url && !n.images?.some((i) => i.role !== "state")) return el("div", { class: "d-images lead" }, el("figure", { class: "d-img" },
     el("img", { src: l.thumbnail_url, alt: l.page_title || "", referrerpolicy: "no-referrer" })));
   return null;
 }
@@ -2429,7 +2429,9 @@ function capturedPages(n) {
   return (n.links || []).map((l) => {
     const mine = imgs.filter((i) => i.page === l.url);
     const shots = mine.filter((i) => SHOT_ROLES.includes(i.role));
-    if (!shots.length && !l.page_read) return null;
+    // HOP-70: menus Claude opened and later steps of a flow, in the order they were taken.
+    const states = mine.filter((i) => i.role === "state");
+    if (!shots.length && !l.page_read && !states.length) return null;
     const byTop = (a, b) => (a.top ?? 0) - (b.top ?? 0);
     const first = shots.find((i) => i.role === "first-screen-1440");
     const phone = shots.find((i) => i.role === "first-screen-390");
@@ -2451,10 +2453,13 @@ function capturedPages(n) {
       ...motion.map((m) => el("figure", { class: "pg-motion" },
         el("a", { href: m.url, target: "_blank", rel: "noopener" }, el("img", { src: m.url, alt: "", loading: "lazy" })),
         el("figcaption", {}, `Motion: ${m.caption || "three frames, a second apart, left to right"}`))),
+      ...states.map((s) => el("figure", { class: `pg-motion${s.height > s.width ? " tall" : ""}` },
+        el("a", { href: s.url, target: "_blank", rel: "noopener" }, el("img", { src: s.url, alt: s.caption || "", width: s.width, height: s.height, loading: "lazy" })),
+        el("figcaption", {}, s.caption || "Page state"))),
       whole.length ? el("div", { class: "pg-whole", tabindex: "0", "aria-label": "Whole page, scroll to read" },
         whole.map((i) => el("img", { src: i.url, alt: "", loading: "lazy" }))) : null,
       whole.length ? el("p", { class: "pg-note" }, "Whole page. Scroll inside the frame to move down it.") : null,
-      pageRead(l.page_read),
+      shots.length || l.page_read ? pageRead(l.page_read) : null,
       figures.length ? el("details", { class: "dn-more pg-figs" },
         el("summary", {}, `Figures from this page (${figures.length})`),
         figures.map((f, k) => el("div", { class: "pg-fig" },

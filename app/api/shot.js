@@ -16,6 +16,9 @@
 //   see _measure.js): motion -> { motion, strips, status }, type -> { type_scale } (with contrast and page facts),
 //   tiles -> { tiles: [{ index, top, height, section, image }], total, page_height, next_from } (call again with
 //   from: next_from for the rest). Each fits in its own call's 60 seconds.
+// POST { url, steps: [...], view?: "desktop" | "phone" } opens menus and walks a flow, photographing each named state
+//   (HOP-70; see _states.js): -> { states: [{ label, image, top, after, url, changed_pct }] }, or { stuck, look } when a
+//   step can't be done, or { look } for steps: []. Nothing is retried: the caller fixes the steps.
 // Every load first clears consent and app banners (_overlays.js, #71); the response's overlays says what was done.
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
@@ -23,6 +26,7 @@ import chromium from "@sparticuz/chromium";
 import puppeteer from "puppeteer-core";
 import { measureMotion, measureTiles, measureType } from "./_measure.js";
 import { clearOverlays } from "./_overlays.js";
+import { captureStates, readSteps, VIEWS } from "./_states.js";
 
 // The Claude API takes images up to 8000 px on a side and 5 MB, and the design read sends the stored image as is,
 // so the full-page shot stays inside both. Pages taller than 8000 px are shot scaled down (whole page, smaller), but
@@ -360,6 +364,22 @@ export default async function handler(req, res) {
       return res.status(200).json(out);
     } catch (e) {
       return res.status(502).json({ error: String(e?.message ?? e).slice(0, 300), stage: body.measure });
+    } finally {
+      await browser?.close().catch(() => {});
+    }
+  }
+
+  if (body.steps !== undefined) {
+    const { steps, error } = readSteps(body.steps);
+    if (error) return res.status(400).json({ error });
+    const view = body.view === "phone" ? "phone" : "desktop";
+    let browser;
+    try {
+      browser = await launch(VIEWS[view].width, VIEWS[view].height);
+      const out = await captureStates(browser, url, steps, { view, ua: view === "phone" ? PHONE_UA : DESKTOP_UA, allowed, started });
+      return res.status(out.error ? 502 : 200).json(out);
+    } catch (e) {
+      return res.status(502).json({ error: String(e?.message ?? e).slice(0, 300), stage: "states" });
     } finally {
       await browser?.close().catch(() => {});
     }

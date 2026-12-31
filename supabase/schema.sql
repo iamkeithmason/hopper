@@ -65,6 +65,7 @@
 -- hopper.bin_tick() also runs when only old uploads need clearing.
 -- 20261226230000_hopper_type_read (HOP-118): hopper.follow_ons (below), attachments.type_read, locking clears it,
 -- hopper.typefaces_waiting(), settings.auto_type and type_since, hopper.type_sweep() with the hopper-type-sweep cron job (6, 26, 46).
+-- 20261231054335_hopper_page_states (HOP-70): attachments.image_role gains 'state'; note_cards' cover passes over states.
 --
 -- Extensions used (in schema extensions): vector, pg_net, pg_cron.
 -- Grants: every table and view here has access revoked from public, anon and authenticated.
@@ -150,7 +151,7 @@ create table hopper.attachments (
   caption text,
   text_in_image text,                     -- book pages: the page's words, transcribed by hopper-book
   design_read jsonb,
-  image_role text,                        -- first-screen-1440, first-screen-390, full-page, figure, motion-strip, page-tile or inline (HOP-49: an article's own picture)
+  image_role text,                        -- first-screen-1440, first-screen-390, full-page, figure, motion-strip, page-tile, inline (HOP-49: an article's own picture) or state (HOP-70: a page with a menu open, or a later step)
   source_page_url text,                   -- the page the image was captured from
   caption_on_page text,
   rendered_width_at_1440 integer,
@@ -171,7 +172,7 @@ create table hopper.attachments (
   feels_by text,                          -- hopper (the sort) or keith, whose choice the sort never changes
   constraint attachments_pkey primary key (id),
   constraint attachments_feels_by_check check (feels_by in ('hopper','keith')),
-  constraint attachments_image_role_check check (image_role in ('first-screen-1440','first-screen-390','full-page','figure','motion-strip','page-tile','inline')),
+  constraint attachments_image_role_check check (image_role in ('first-screen-1440','first-screen-390','full-page','figure','motion-strip','page-tile','inline','state')),
   constraint attachments_note_id_original_file_key unique (note_id, original_file)
 );
 
@@ -480,7 +481,7 @@ create or replace view hopper.note_cards as
        then coalesce(nullif(summary, ''), left(body, 220))
      else left(body, 220)
    end as excerpt,
-   (select a.storage_path from hopper.attachments a where a.note_id = n.id and a.image_role is distinct from 'inline' limit 1) as image_path,
+   (select a.storage_path from hopper.attachments a where a.note_id = n.id and coalesce(a.image_role, '') not in ('inline', 'state') limit 1) as image_path,
    (select l.thumbnail_url from hopper.note_links l where l.note_id = n.id and l.thumbnail_url is not null limit 1) as link_thumb,
    (select l.url from hopper.note_links l where l.note_id = n.id limit 1) as link_url,
    (select array_agg(p.name) from hopper.note_projects np join hopper.projects p on p.id = np.project_id where np.note_id = n.id) as projects,
