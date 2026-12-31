@@ -65,7 +65,7 @@
 -- hopper.bin_tick() also runs when only old uploads need clearing.
 -- 20261226230000_hopper_type_read (HOP-118): hopper.follow_ons (below), attachments.type_read, locking clears it,
 -- hopper.typefaces_waiting(), settings.auto_type and type_since, hopper.type_sweep() with the hopper-type-sweep cron job (6, 26, 46).
--- 20261228001500_hopper_page_states (HOP-70): attachments.image_role gains 'state'; note_cards' cover passes over states.
+-- 20261231054335_hopper_page_states (HOP-70): attachments.image_role gains 'state'; note_cards' cover passes over states.
 --
 -- Extensions used (in schema extensions): vector, pg_net, pg_cron.
 -- Grants: every table and view here has access revoked from public, anon and authenticated.
