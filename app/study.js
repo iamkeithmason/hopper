@@ -70,7 +70,7 @@ export function createStudy({ $, el, icon, api, toast, plural, fmtDate, autosize
   // The whole card opens the note, as its title does for the keyboard; the pencil and the form are the exceptions.
   const refCard = (r, first) => { const form = first && editing(r) ? edit.form : null;
     return el("div", { class: `ref${isOpen(r) ? " open" : ""}${form ? " editing" : ""}`, id: first ? `ref-${r.id}` : null, "data-id": r.id, onclick: (e) => { if (!e.target.closest(".ref-edit, .ref-form")) openNote(r.id); } },
-      el("span", { class: "ref-pic" }, r.image ? el("img", { src: r.image, alt: "", loading: "lazy" }) : null),
+      el("span", { class: "ref-pic" }, r.image ? el("img", { src: r.image, alt: "", loading: "lazy", style: r.image_w && r.image_h ? `aspect-ratio:${r.image_w}/${r.image_h}` : null }) : null),
       el("div", { class: "ref-txt" }, el("button", { type: "button", class: "ref-name" }, r.title), r.looking_for ? el("span", { class: "ref-look" }, r.looking_for) : null,
         form ? null : el("div", { class: "ref-found" }, el("span", {}, ...found(r)),
           first && !(r.due && reading) ? el("button", { type: "button", class: "icon-btn ref-edit", "aria-label": `Edit the finding for ${r.title}`, title: "Edit finding", onclick: () => startEdit(r) }, icon("edit")) : null)),
