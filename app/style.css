@@ -1596,8 +1596,10 @@ body.sorting-drag .toast { visibility: hidden; }
 .st-qh .st-slug { margin-top: var(--space-6); }
 .st-refs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-24) var(--gutter); }
 .ref { display: flex; flex-direction: column; align-self: start; cursor: pointer; scroll-margin-top: 96px; }
-.ref-pic { display: block; border-radius: var(--radius-card); overflow: hidden; box-shadow: var(--ring); aspect-ratio: 8 / 5; }
-.ref-pic img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
+/* A picture keeps its own shape; only one taller than the screen is cut, from the bottom, as in the feed. */
+.ref-pic { display: block; border-radius: var(--radius-card); overflow: hidden; box-shadow: var(--ring); }
+.ref-pic img { width: 100%; height: auto; max-height: 70vh; object-fit: cover; object-position: top; display: block; }
+.ref-pic:empty { aspect-ratio: 8 / 5; }
 .ref-txt { display: block; padding-top: var(--space-10); }
 .ref-name { display: block; padding: 0; background: none; color: inherit; font-weight: 700; font-size: var(--fs-body); line-height: var(--lh-body); text-align: left; }
 .ref-look { display: block; font-family: var(--font-display); font-style: italic; font-size: var(--fs-body); line-height: var(--lh-body); }
@@ -1627,9 +1629,7 @@ body.sorting-drag .toast { visibility: hidden; }
   .st-head, .st-q { grid-template-columns: minmax(0, 1fr); gap: var(--space-16); }
   .st-head { padding-bottom: var(--space-24); } .st-q { padding: var(--space-20) 0 var(--space-24); scroll-margin-top: var(--space-40); }
   .quiet.st-brief { font-size: var(--fs-reading); line-height: var(--lh-reading); }
-  .st-refs, .st-outs { grid-template-columns: minmax(0, 1fr); gap: var(--space-20); }
-  .ref { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: var(--space-12); align-items: start; }
-  .ref-pic { aspect-ratio: 4 / 5; border-radius: var(--radius-md); } .ref-pic img { object-position: top left; }
-  .ref-txt { padding-top: 0; } .ref-form { grid-column: 1 / -1; margin-top: 0; }
+  .st-refs, .st-outs { grid-template-columns: minmax(0, 1fr); gap: var(--space-32); } .st-outs { gap: var(--space-20); }
+  .ref-pic:empty { display: none; }
   #home.in-study .lbar::before { content: ""; position: absolute; z-index: -1; left: calc(-1 * var(--space-16)); right: calc(-1 * var(--space-12)); top: calc(-1 * var(--space-16)); bottom: calc(-1 * var(--space-12)); background: linear-gradient(to bottom, transparent, var(--bg) var(--space-24)); pointer-events: none; }
 }

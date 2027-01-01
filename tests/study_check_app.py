@@ -18,9 +18,11 @@ const createClient = () => ({ auth: {
   getSession: async () => ({ data: { session: { access_token: "test" } } }),
   onAuthStateChange: (cb) => setTimeout(() => cb("SIGNED_IN"), 0),
   signInWithOtp: async () => ({}) } });
-const pic = (c) => "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400"><rect width="640" height="400" fill="${c}"/></svg>`);
+// Pictures of every shape Hopper saves: a wide band, a laptop screen, nearly square, and a whole page.
+const SHAPES = [[640, 400], [640, 163], [640, 400], [460, 418], [640, 4000]];
+const pic = (c, [w, h] = [640, 400]) => "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="${w}" height="${h}" fill="${c}"/></svg>`);
 const nid = (n) => `0000000${n}-0000-4000-8000-000000000000`;
-const ref = (n, title, q, x = {}) => ({ id: nid(n), title, url: "https://example.com/" + n, image: pic(["#8fb996", "#9fb4d8", "#d8a48f", "#c9b458", "#999"][n]), looking_for: "Learner front door, a path rather than single lessons",
+const ref = (n, title, q, x = {}) => ({ id: nid(n), title, url: "https://example.com/" + n, image: pic(["#8fb996", "#9fb4d8", "#d8a48f", "#c9b458", "#999"][n], SHAPES[n]), image_w: n === 3 ? null : SHAPES[n][0], image_h: n === 3 ? null : SHAPES[n][1], looking_for: "Learner front door, a path rather than single lessons",
   finding: null, shown: null, by: null, questions: q ? [q] : [], due: true, ...x });
 const S = { s: { study: { id: "s", name: "Oak front door", brief: "Critique Oak's homepage, then give each audience its own way in.", ink: "green", icon: "door-open" },
   questions: [{ id: "q1", name: "How do learners get in, and what are they asked to choose before they see a lesson?" }, { id: "q2", name: "What do teachers use instead?" }],
@@ -99,6 +101,10 @@ def main():
             check(pg.is_hidden("#feed .card") and pg.is_hidden("#project-head") and not calls("feed")[-1].get("project_id") == "s", f"{name}: the study stands in for the feed")
             check(pg.evaluate("document.documentElement.scrollWidth - innerWidth") <= 0 and pg.evaluate("scrollY") == 0, f"{name}: opens at its top, nothing sideways")
             check(not re.search(r"null|undefined", t), f"{name}: no stray null or undefined")
+            shapes = pg.evaluate("""async () => { const out = []; for (const i of document.querySelectorAll(".ref-pic img")) { i.scrollIntoView({ block: "center" }); await i.decode();
+                const b = i.getBoundingClientRect(); out.push([b.width / b.height, i.naturalWidth / i.naturalHeight, b.height / innerHeight]); } scrollTo(0, 0); return out; }""")
+            check(len(shapes) == 4 and all(abs(got / real - 1) < 0.02 for got, real, tall in shapes if tall < 0.69), f"{name}: every picture keeps its own shape")
+            check(sum(tall >= 0.69 for _, _, tall in shapes) == 1 and all(tall < 0.71 for _, _, tall in shapes), f"{name}: only a picture taller than the screen is cut")
             shot("study")
             if phone: check(pg.locator("#lb-topics button").count() == 3, "phone: the bar's row jumps to each question")
             pg.click(".st-open button"); pg.wait_for_timeout(700)

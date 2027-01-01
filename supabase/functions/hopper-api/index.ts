@@ -2286,12 +2286,16 @@ async function studyView(projectId: string, known?: any[]) {
     sql`select x.title, x.kind, x.url, x.about, x.created_at,
           (select count(*)::int from hopper.artifact_notes an join hopper.notes_for_ai n on n.id = an.note_id where an.artifact_id = x.id) as notes
         from hopper.artifacts x where x.project_id = ${p.id} order by x.created_at desc limit 40`]);
-  const pics = refs.length ? await sql`select id, image_path, link_thumb from hopper.note_cards where id = any(${sql.array(refs.map((r: any) => r.id))}::uuid[])` : [];
+  const pics = refs.length ? await sql`select c.id, c.image_path, c.link_thumb, a.width, a.height from hopper.note_cards c
+    left join lateral (select width, height from hopper.attachments where note_id = c.id and storage_path = c.image_path limit 1) a on true
+    where c.id = any(${sql.array(refs.map((r: any) => r.id))}::uuid[])` : [];
+  // The picture's own size, so the app can hold its place in the right shape before it loads.
+  const size = new Map(pics.map((r: any) => [r.id, r]));
   const urls = await gridSigned(pics.map((r: any) => r.image_path)), pic = new Map(pics.map((r: any) => [r.id, (r.image_path ? urls[r.image_path] : r.link_thumb) ?? null]));
   return {
     study: { id: p.id, name: p.name, brief: p.brief ?? p.description ?? "", ink: p.ink, icon: p.icon },
     questions: questions.map((q: any) => ({ id: q.id, name: q.name })),
-    references: refs.map((r: any) => ({ id: r.id, title: displayTitle(r.title, r.body, r.summary, r.format) ?? r.title ?? "Untitled", url: r.url ?? null, image: pic.get(r.id) ?? null,
+    references: refs.map((r: any) => ({ id: r.id, title: displayTitle(r.title, r.body, r.summary, r.format) ?? r.title ?? "Untitled", url: r.url ?? null, image: pic.get(r.id) ?? null, image_w: size.get(r.id)?.width ?? null, image_h: size.get(r.id)?.height ?? null,
       looking_for: r.look, finding: r.finding, shown: r.shown, by: r.finding_by, questions: r.sections ?? [], due: r.due })),
     made: made.map((x: any) => ({ title: x.title, kind: x.kind, url: x.url, about: x.about, at: x.created_at, notes: x.notes })),
   };
