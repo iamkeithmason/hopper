@@ -57,6 +57,21 @@ STUB = STUB.replace(
 STUB = STUB.replace('if (b.action === "projects")', 'if (b.action === "library") r = LIB;\n  else if (b.action === "library_save") r = { save: { id: b.id, ...LIB.detail } };\n  else if (b.action === "library_pages") r = { pages: LIB.pages };\n  else if (b.action === "library_page") { const p = LIB.pages.find((x) => x.id === b.id); r = { page: { id: p.id, parts: [], phone: p.phone, summary: p.summary, ...p.read } }; }\n  else if (b.action === "projects")', 1)
 STUB = f"const LIB = {json.dumps({**library_check.DATA, 'detail': library_check.DETAIL, 'pages': library_pages_check.PAGES})};\n" + STUB
 
+# A study (HOP-73), made from + so the other states keep their projects.
+STUB += r"""
+const plainFetch = window.fetch; let studyMade = false;
+window.fetch = async (u, o) => {
+  const b = JSON.parse(o?.body || "{}"), is = (r) => new Response(JSON.stringify(r), { status: 200 });
+  const ref = (id, x) => ({ id, title: "Khan Academy homepage", url: null, image: "data:image/gif;base64,R0lGODlhAQABAAAAACw=", looking_for: "Learner front door", finding: "Role cards sit under the hero.", shown: true, by: "hopper", questions: ["q1"], due: false, ...x });
+  if (b.action === "create_study") { studyMade = true; return is({ project: { id: "st", name: b.name } }); }
+  if (b.action === "topics" && b.project_id === "st") return is({ sections: true, topics: [{ section_id: "q1", name: "How do learners get in?", notes: 2, cover: [] }] });
+  if (b.action === "study") return is({ study: { id: "st", name: "Oak", brief: "One front door, four ways in.", ink: "green", icon: "stack" }, questions: [{ id: "q1", name: "How do learners get in?" }, { id: "q2", name: "Who else?" }],
+    references: [ref("r1"), ref("r2", { shown: false }), ref("r3", { questions: [] })], made: [{ title: "Four ways in", kind: "deck", url: "https://example.com", about: "A deck", at: "2026-12-01", notes: 2 }] });
+  if (b.action === "projects" && studyMade) { const j = await (await plainFetch(u, o)).json(); j.projects.unshift({ id: "st", kind: "study", name: "Oak", notes: 3, open: 1, sections: 2, topics: 2, cover: [] }); return is(j); }
+  return plainFetch(u, o);
+};
+"""
+
 # Read in the page: every visible element's values per family, plus every custom property resolved as a token.
 READ = r"""() => {
   const probe = document.createElement("div"); document.body.append(probe);
@@ -262,6 +277,8 @@ def render(app_dir, extra_css=""):
                 pg.wait_for_timeout(300); read("new project sheet")
                 pg.fill("#np-name", "Pottery"); pg.fill("#np-desc", "Glazes and kilns"); pg.click("#np-go"); pg.wait_for_timeout(400)
                 read("new project opened")  # 9 Dec 2026: a new project opens straight away, on its Suggested list
+                pg.click("#lb-new" if phone else "#new-btn"); pg.wait_for_timeout(300); pg.click("#nw-study" if phone else "#nm-study"); pg.wait_for_timeout(200); read("new study sheet")
+                pg.fill("#nst-name", "Oak"); pg.fill("#nst-brief", "One front door"); pg.click("#nst-go"); pg.wait_for_selector("#study .ref"); pg.wait_for_timeout(200); read("study")
                 # The Library: its shelves, a feel's page, and one save with its feels being changed.
                 pg.goto(url); pg.wait_for_timeout(800); pg.click(".home-switch button:has-text('Library') >> visible=true"); pg.wait_for_timeout(400)
                 read("library")

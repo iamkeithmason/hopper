@@ -9,6 +9,7 @@ import { clipOf, partsShown, PICTURE_KINDS, type SaveRow, shelve, shelvePage } f
 import { applyEdit, canUndo, type Changes, excerpt, versionOf } from "./edits.ts";
 import { IMAGE_TYPES, MAX_IMAGE, pictureSize } from "./picture.ts";
 import { fromFx, shareBlurb, xErrorPage } from "./xpost.ts";
+import { BRIEF_MAX, evidenceText, FINDING_MAX, findingRequest, LOOKING_MAX, lookingLines, readFinding, readQuestions, sectionMax } from "./study.ts";
 import { AUTO_FULL_PER_DAY, BORROWS, decide, MEDIA } from "./routing.ts";
 // Most pictures Keith can put on one note from the app: a gallery of dropped screenshots (raised from 4, 9 Dec 2026).
 const NOTE_IMAGES = 12;
@@ -57,6 +58,11 @@ const NOTE_IMAGES = 12;
 // puts the last one back, unless the words have changed again since. "note" returns claude_edit { at, can_undo }.
 // HOP-120: "capture" and "add_images" also take upload_ids (invoke token only): pictures Claude sent to hopper-mcp's
 // one-time upload addresses, waiting in hopper.image_uploads.
+// HOP-73, studies: a study is a project of kind "study". "create_study" { name, brief, questions } makes one (its questions are
+// its sections); "study" { project_id } returns its brief, questions, references and what was made from it; "study_findings"
+// { project_id } drafts the findings still missing (Claude Haiku, from reads already made, through notes_for_ai);
+// "update_study" { project_id, kind?, brief?, questions?, references? } changes it, turns a project into a study or back, and
+// files references under questions.
 // "measure" { id, url? } measures a captured page's motion and type (HOP-55, 56, 57); desktop captures do it in the background.
 // Book pages (3 Dec 2026): "capture" takes book_page (Keith's Book page switch: medium 'book-page', stated); "note"
 // returns book (what hopper-book found, and the other notes from the same book) and each image's transcribed text;
@@ -2237,6 +2243,145 @@ async function pickStyle(name: string, description: string | null, taken: string
     return { ink, icon, by: "hopper" };
   } catch { return fallback; }
 }
+// ---------- Studies (HOP-73, 1 Jan 2027; Keith chose a kind of project) ----------
+const IS_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const FINDINGS_PER_CALL = 12;
+// What each of a study's references holds, from the reads already made. Through notes_for_ai: a locked or binned note
+// never comes back, so it never reaches the model and its finding never shows.
+async function studyRefs(projectId: string) {
+  const rows = await sql`
+    select n.id, n.title, n.body, n.summary, n.format, n.why_saved, np.looking_for, np.finding, np.shown, np.finding_by, np.finding_key,
+      (select json_agg(ns.section_id) from hopper.note_sections ns join hopper.sections s on s.id = ns.section_id
+        where ns.note_id = n.id and s.project_id = np.project_id) as sections,
+      (select l.url from hopper.note_links l where l.note_id = n.id order by (l.layout_read is null), l.url limit 1) as url,
+      (select json_agg(l.layout_read order by l.url) from hopper.note_links l where l.note_id = n.id and l.layout_read is not null) as pages,
+      (select l.page_text from hopper.note_links l where l.note_id = n.id and l.page_text is not null order by l.url limit 1) as page_text,
+      (select json_agg(x.r order by x.id) from (select a.id, case when jsonb_typeof(a.design_read) = 'object' then a.design_read else '{}'::jsonb end || jsonb_build_object('caption', a.caption) as r from hopper.attachments a
+        where a.note_id = n.id and (jsonb_typeof(a.design_read) = 'object' or a.image_role = 'state') and a.image_role is distinct from 'inline' order by (a.image_role = 'state') desc nulls last, a.id limit 8) x) as images
+    from hopper.note_projects np join hopper.notes_for_ai n on n.id = np.note_id
+    where np.project_id = ${projectId}::uuid and np.confirmed and not n.archived order by n.created_at, n.id`;
+  const looks = lookingLines(rows.map((r: any) => r.looking_for ?? r.why_saved));
+  return await Promise.all(rows.map(async (r: any, i: number) => {
+    const evidence = looks[i] ? evidenceText({ title: r.title, pages: r.pages, images: r.images, body: r.body, page_text: r.page_text }) : null;
+    const key = evidence ? (await sha256(`1|${r.looking_for ?? r.why_saved}|${evidence}`)).slice(0, 24) : null;
+    // A finding set through Claude stands. Hopper's own draft is made again when what it was read from changes.
+    return { ...r, look: looks[i], evidence, key, due: !!key && r.finding_by !== "claude" && r.finding_key !== key };
+  }));
+}
+async function studyOf(projectId: string) {
+  if (!IS_UUID.test(projectId)) return null;
+  const [p] = await sql`select id, name, brief, description, ink, icon from hopper.projects where id = ${projectId}::uuid and kind = 'study'`;
+  return p ?? null;
+}
+async function studyView(projectId: string, known?: any[]) {
+  const p = await studyOf(projectId);
+  if (!p) return null;
+  const [refs, questions, made] = await Promise.all([known ?? studyRefs(p.id),
+    sql`select id, name from hopper.sections where project_id = ${p.id} order by position nulls last, created_at, name`,
+    sql`select x.title, x.kind, x.url, x.about, x.created_at,
+          (select count(*)::int from hopper.artifact_notes an join hopper.notes_for_ai n on n.id = an.note_id where an.artifact_id = x.id) as notes
+        from hopper.artifacts x where x.project_id = ${p.id} order by x.created_at desc limit 40`]);
+  const pics = refs.length ? await sql`select id, image_path, link_thumb from hopper.note_cards where id = any(${sql.array(refs.map((r: any) => r.id))}::uuid[])` : [];
+  const urls = await gridSigned(pics.map((r: any) => r.image_path)), pic = new Map(pics.map((r: any) => [r.id, (r.image_path ? urls[r.image_path] : r.link_thumb) ?? null]));
+  return {
+    study: { id: p.id, name: p.name, brief: p.brief ?? p.description ?? "", ink: p.ink, icon: p.icon },
+    questions: questions.map((q: any) => ({ id: q.id, name: q.name })),
+    references: refs.map((r: any) => ({ id: r.id, title: displayTitle(r.title, r.body, r.summary, r.format) ?? r.title ?? "Untitled", url: r.url ?? null, image: pic.get(r.id) ?? null,
+      looking_for: r.look, finding: r.finding, shown: r.shown, by: r.finding_by, questions: r.sections ?? [], due: r.due })),
+    made: made.map((x: any) => ({ title: x.title, kind: x.kind, url: x.url, about: x.about, at: x.created_at, notes: x.notes })),
+  };
+}
+// Drafts the findings still missing or out of date, up to twelve a call, from text Hopper already holds.
+async function draftFindings(projectId: string) {
+  const p = await studyOf(projectId);
+  if (!p) return null;
+  const refs = await studyRefs(p.id), apiKey = Deno.env.get("HOPPER_API");
+  const names = new Map((await sql`select id, name from hopper.sections where project_id = ${p.id}`).map((s: any) => [s.id, s.name as string]));
+  let failed = 0;
+  const due = refs.filter((r: any) => r.due);
+  await Promise.all(due.slice(0, FINDINGS_PER_CALL).map(async (r: any) => {
+    try {
+      if (!apiKey) throw new Error("no key");
+      const res = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", signal: AbortSignal.timeout(25000),
+        headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+        body: JSON.stringify(findingRequest(r.look, (r.sections ?? []).map((id: string) => names.get(id)).filter(Boolean) as string[], r.evidence)) });
+      const f = res.ok ? readFinding(await res.json()) : null;
+      if (!f) throw new Error(`finding ${res.status}`);
+      // Not over one Keith had Claude write, or on a note locked, while this was being read.
+      const [u] = await sql`update hopper.note_projects np set finding = ${f.finding}, shown = ${f.shown}, finding_by = 'hopper', finding_key = ${r.key}
+                 where np.note_id = ${r.id} and np.project_id = ${p.id} and np.finding_by is distinct from 'claude'
+                   and exists (select 1 from hopper.notes_for_ai n where n.id = np.note_id) returning np.note_id`;
+      if (u) Object.assign(r, { finding: f.finding, shown: f.shown, finding_by: "hopper", due: false });
+    } catch (e) { failed++; console.error("finding", String(e).slice(0, 120)); }
+  }));
+  return { ...(await studyView(p.id, refs))!, left: Math.max(0, due.length - FINDINGS_PER_CALL), failed };
+}
+// Everything is checked before anything is written, so a mistake in one reference changes nothing.
+async function updateStudy(b: any): Promise<{ error: string; status: number } | Record<string, unknown>> {
+  const no = (error: string, status = 400) => ({ error, status });
+  const has = (o: any, k: string) => Object.prototype.hasOwnProperty.call(o ?? {}, k) && o[k] !== undefined;
+  if (!IS_UUID.test(String(b.project_id ?? ""))) return no("No such project.", 404);
+  const [p] = await sql`select id, name, kind, brief, description from hopper.projects where id = ${b.project_id}::uuid`;
+  if (!p) return no("No such project.", 404);
+  if (has(b, "kind") && !["project", "study"].includes(b.kind)) return no("kind is project or study.");
+  const kind = b.kind ?? p.kind;
+  if (kind !== "study" && (has(b, "brief") || has(b, "questions") || has(b, "references"))) return no(`${p.name} is a plain project. Turn it into a study first.`);
+  const brief = has(b, "brief") ? String(b.brief ?? "").trim() : p.brief ?? p.description ?? "";
+  if (brief.length > BRIEF_MAX) return no(`Keep the brief to ${BRIEF_MAX} characters.`);
+  const own = await sql`select id, name from hopper.sections where project_id = ${p.id}`;
+  if (kind === "project" && own.some((s: any) => s.name.length > sectionMax("project"))) return no(`Some questions are longer than a plain project's section names can be (${sectionMax("project")} characters). Shorten those first.`);
+  const refs: any[] = Array.isArray(b.references) ? b.references : [];
+  if (refs.length > 60) return no("Give at most 60 references at a time.");
+  const qs = readQuestions([...(Array.isArray(b.questions) ? b.questions : []), ...refs.map((r) => r?.question)]);
+  if ("error" in qs) return no(qs.error);
+  const fresh = qs.questions.filter((q) => !own.some((s: any) => fold(s.name) === fold(q)));
+  if (own.length + fresh.length > 40) return no("That would make too many questions for one study.");
+  for (const r of refs) {
+    if (!IS_UUID.test(String(r?.id ?? ""))) return no("Each reference needs a note's id.");
+    if (r.looking_for != null && String(r.looking_for).length > LOOKING_MAX) return no(`Keep looking_for to ${LOOKING_MAX} characters.`);
+    if (r.finding != null && (!String(r.finding).trim() || String(r.finding).length > FINDING_MAX)) return no(`A finding is 1 to ${FINDING_MAX} characters.`);
+    if ((r.finding != null) !== (typeof r.shown === "boolean")) return no("Give finding and shown together.");
+  }
+  const ids = [...new Set(refs.map((r) => String(r.id).toLowerCase()))];
+  const live = ids.length ? new Set((await sql`select id from hopper.notes_for_ai where id = any(${sql.array(ids)}::uuid[])`).map((n: any) => n.id)) : new Set();
+  const gone = ids.filter((id) => !live.has(id));
+  if (gone.length) return no(`No such note, or it is locked or in the Bin: ${gone.slice(0, 5).join(", ")}. Nothing was changed.`, 404);
+  await sql.begin(async (tx: any) => {
+    if (kind !== p.kind || has(b, "brief")) {
+      await tx`update hopper.projects set kind = ${kind}, brief = ${kind === "study" ? brief : p.brief}, auto_file = ${kind === p.kind ? tx`auto_file` : tx`${kind !== "study"}::boolean`},
+               description = ${kind === "study" && brief ? shorten(brief, 200) : p.description} where id = ${p.id}`;
+    }
+    const at = new Map<string, string>(own.map((s: any) => [fold(s.name), s.id]));
+    for (const q of fresh) {
+      const [s] = await tx`insert into hopper.sections (project_id, name, position)
+                           values (${p.id}, ${q}, (select coalesce(max(position), 0) + 1 from hopper.sections where project_id = ${p.id})) returning id`;
+      at.set(fold(q), s.id);
+    }
+    for (const r of refs) {
+      const [was] = await tx`select confirmed from hopper.note_projects where note_id = ${r.id}::uuid and project_id = ${p.id}`;
+      await tx`insert into hopper.note_projects (note_id, project_id, confidence, confirmed, added_by) values (${r.id}::uuid, ${p.id}, 'high', true, 'assistant')
+               on conflict (note_id, project_id) do update set confirmed = true, confidence = 'high'`;
+      if (!was?.confirmed) {
+        await tx`delete from hopper.tag_rejections where note_id = ${r.id}::uuid and project_id = ${p.id}`;
+        await tx`insert into hopper.corrections (note_id, facet, action, old_value, new_value) values (${r.id}::uuid, 'project', 'add', null, ${p.name})`;
+      }
+      if (r.question) {
+        // One question a reference: naming another moves it.
+        const sid = at.get(fold(r.question))!;
+        await tx`delete from hopper.note_sections ns using hopper.sections s where s.id = ns.section_id and s.project_id = ${p.id} and ns.note_id = ${r.id}::uuid and ns.section_id <> ${sid}::uuid`;
+        await tx`insert into hopper.note_sections (note_id, section_id, confidence, confirmed, added_by) values (${r.id}::uuid, ${sid}::uuid, 'high', true, 'keith')
+                 on conflict (note_id, section_id) do update set confirmed = true, confidence = 'high'`;
+      }
+      // A new looking-for line asks a new question of the page, so the old finding goes with the old line.
+      if (r.looking_for != null) await tx`update hopper.note_projects set looking_for = ${String(r.looking_for).replace(/\s+/g, " ").trim() || null}::text, finding = null, shown = null, finding_by = null, finding_key = null
+                                         where note_id = ${r.id}::uuid and project_id = ${p.id}`;
+      if (r.finding != null) await tx`update hopper.note_projects set finding = ${String(r.finding).replace(/\s+/g, " ").trim()}, shown = ${r.shown}, finding_by = 'claude', finding_key = null
+                                      where note_id = ${r.id}::uuid and project_id = ${p.id}`;
+    }
+  });
+  return kind === "study" ? (await studyView(p.id))! : { ok: true, kind };
+}
+
 const fold = (s: unknown) => String(s ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[\s_-]+/g, " ").trim();
 
 async function embed(text: string) {
@@ -2259,10 +2404,11 @@ Deno.serve(async (req: Request) => {
         // Pinned projects first, in the order they were pinned (HOP-13); then by most recent note.
         const rows = await sql`
           select p.id, p.name, count(n.id) filter (where np.confirmed)::int as notes, count(n.id) filter (where not np.confirmed and not n.is_locked)::int as suggested,
-                 max(n.created_at) filter (where np.confirmed) as last_activity, p.pinned_at is not null as pinned, p.ink, p.icon
+                 max(n.created_at) filter (where np.confirmed) as last_activity, p.pinned_at is not null as pinned, p.ink, p.icon, p.kind,
+                 count(n.id) filter (where np.confirmed and np.shown = false and not n.is_locked)::int as open
           from hopper.projects p left join hopper.note_projects np on np.project_id = p.id
           left join hopper.notes n on n.id = np.note_id and not n.archived and n.deleted_at is null
-          group by p.id, p.name, p.pinned_at, p.ink, p.icon order by p.pinned_at nulls last, max(n.created_at) filter (where np.confirmed) desc nulls last`;
+          group by p.id, p.name, p.pinned_at, p.ink, p.icon, p.kind order by p.pinned_at nulls last, max(n.created_at) filter (where np.confirmed) desc nulls last`;
         // Boards home (7 Dec 2026, Keith picked "A · Boards home"): each project is a board whose cover is its newest
         // three pictures, with recent note titles in the spare places of a project with few pictures. All notes is the
         // first board. Locked, archived and binned notes never reach a cover.
@@ -2366,6 +2512,37 @@ Deno.serve(async (req: Request) => {
           id: r.id, title: displayTitle(r.title, r.head, r.summary, r.format) ?? r.title ?? "Untitled", summary: r.summary ?? null,
         }));
         return json({ project: p, suggestions, suggested: ids.length });
+      }
+      case "create_study": {
+        const name = String(b.name ?? "").replace(/\s+/g, " ").trim(), brief = String(b.brief ?? "").trim();
+        if (!name || name.length > 40) return json({ error: "Give the study a name of up to 40 characters." }, 400);
+        if (!brief || brief.length > BRIEF_MAX) return json({ error: `Write a brief of up to ${BRIEF_MAX} characters: what the study is for.` }, 400);
+        const qs = readQuestions(b.questions);
+        if ("error" in qs) return json({ error: qs.error }, 400);
+        const all = await sql`select name, ink from hopper.projects`;
+        const clash = all.find((x: any) => fold(x.name) === fold(name));
+        if (clash) return json({ error: `There's already a project or study called ${clash.name}.` }, 409);
+        const line = shorten(brief, 200), style = await pickStyle(name, line, all.map((r: any) => r.ink).filter(Boolean));
+        // auto_file off: Hopper never suggests notes for a study, whose references are chosen one by one.
+        const p = await sql.begin(async (tx: any) => {
+          const [p] = await tx`insert into hopper.projects (name, description, kind, brief, auto_file, ink, icon)
+                               values (${name}, ${line}, 'study', ${brief}, false, ${style.ink}, ${style.icon}) returning id, name, kind, brief, ink, icon`;
+          for (const [i, q] of qs.questions.entries()) await tx`insert into hopper.sections (project_id, name, position) values (${p.id}, ${q}, ${i + 1})`;
+          return p;
+        });
+        return json({ project: { ...p, questions: qs.questions } });
+      }
+      case "study": {
+        const s = await studyView(String(b.project_id ?? ""));
+        return s ? json(s) : json({ error: "No such study." }, 404);
+      }
+      case "study_findings": {
+        const s = await draftFindings(String(b.project_id ?? ""));
+        return s ? json(s) : json({ error: "No such study." }, 404);
+      }
+      case "update_study": {
+        const r = await updateStudy(b);
+        return "error" in r ? json({ error: r.error }, r.status as number) : json(r);
       }
       case "delete_project": {
         // Delete a project (7 Dec 2026). Its notes stay in Hopper, in All notes and any other project; its sections and
@@ -2527,14 +2704,15 @@ Deno.serve(async (req: Request) => {
       case "create_section":
       case "rename_section": {
         const name = String(b.name ?? "").replace(/\s+/g, " ").trim();
-        if (!name || name.length > 40) return json({ error: "Give the section a name of up to 40 characters." }, 400);
         const [target] = b.action === "rename_section"
-          ? await sql`select id, project_id from hopper.sections where id = ${b.section_id ?? null}::uuid`
-          : await sql`select null::uuid as id, id as project_id from hopper.projects where id = ${b.project_id ?? null}::uuid`;
+          ? await sql`select s.id, s.project_id, p.kind from hopper.sections s join hopper.projects p on p.id = s.project_id where s.id = ${b.section_id ?? null}::uuid`
+          : await sql`select null::uuid as id, id as project_id, kind from hopper.projects where id = ${b.project_id ?? null}::uuid`;
         if (!target) return json({ error: "not found" }, 404);
+        const max = sectionMax(target.kind), word = target.kind === "study" ? "question" : "section";
+        if (!name || name.length > max) return json({ error: target.kind === "study" ? `Give the question in up to ${max} characters.` : `Give the section a name of up to ${max} characters.` }, 400);
         const [clash] = await sql`select name from hopper.sections where project_id = ${target.project_id} and lower(name) = lower(${name})
                                     and id is distinct from ${target.id}::uuid`;
-        if (clash) return json({ error: `This project already has a section called ${clash.name}.` }, 409);
+        if (clash) return json({ error: `This ${target.kind} already has a ${word} called ${clash.name}.` }, 409);
         const [s] = target.id
           ? await sql`update hopper.sections set name = ${name} where id = ${target.id} returning id, name, project_id`
           : await sql`insert into hopper.sections (project_id, name, position)

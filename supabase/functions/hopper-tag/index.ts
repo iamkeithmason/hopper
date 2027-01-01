@@ -417,9 +417,10 @@ Deno.serve(async (req: Request) => {
     const model = body.model;
     if (!MODELS.includes(model)) return new Response("unknown model", { status: 400 });
     const topics = (await sql`select name from hopper.topics order by name`).map((r: any) => r.name);
-    const projects = await sql`select name, description, tells from hopper.projects order by name`;
+    // Studies are left out (HOP-73): their references are chosen one by one, never suggested.
+    const projects = await sql`select name, description, tells from hopper.projects where kind <> 'study' order by name`;
     const sectioned = await sql`select p.name as project, array_agg(s.name order by s.position nulls last, s.created_at, s.name) as sections
-                                from hopper.sections s join hopper.projects p on p.id = s.project_id group by p.name order by p.name`;
+                                from hopper.sections s join hopper.projects p on p.id = s.project_id where p.kind <> 'study' group by p.name order by p.name`;
     const system = systemPrompt(topics, projects as any, sectioned as any);
     const opts = { pages: body.pages !== false, images: body.images !== false };
 

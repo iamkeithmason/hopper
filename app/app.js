@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
 import { createLibrary } from "./library.js";
+import { createStudy } from "./study.js";
 
 const SUPABASE_URL = "https://hhfjfbuiuhhdhwhfwlpv.supabase.co";
 const PUBLISHABLE_KEY = "sb_publishable_GU1FVCM8tIsiGP8Zy_wZOQ_qac1hgnt"; // public by design
@@ -480,7 +481,7 @@ function boardFor(p) {
     onclick: () => { if (b.held || justPinned()) { b.held = false; return; } track("board", { project_id: p.id ?? null }); pickProject(p.id ?? null); } },
     p.id && !(p.cover || []).length ? inkCover(p) : boardCover(p.cover, p.name),
     el("span", { class: "b-name" }, p.pinned ? icon("pinned") : null, p.id ? projIcon(p) : null, p.name),
-    el("span", { class: "b-meta" }, [p.id && !p.notes ? "No notes yet" : plural(p.notes || 0, "note"), p.suggested ? `${p.suggested.toLocaleString("en-GB")} suggested` : null, p.topics && (p.sections || p.topics < p.notes) ? plural(p.topics, p.sections ? "section" : "topic") : null].filter(Boolean).join(" · ")));
+    el("span", { class: "b-meta" }, ...(p.kind === "study" ? [el("span", { class: "b-study" }, "Study"), ` · ${p.notes ? plural(p.notes, "reference") : "No references yet"}${p.open ? ` · ${p.open} open` : ""}`] : []), p.kind === "study" ? "" : [p.id && !p.notes ? "No notes yet" : plural(p.notes || 0, "note"), p.suggested ? `${p.suggested.toLocaleString("en-GB")} suggested` : null, p.topics && (p.sections || p.topics < p.notes) ? plural(p.topics, p.sections ? "section" : "topic") : null].filter(Boolean).join(" · ")));
   if (p.id) { holdToPin(b, p); b.style.setProperty("--pc", `var(--riso-${inkOf(p)})`); } // its ink, for the cover and the hover plate
   return b;
 }
@@ -603,6 +604,11 @@ function goNotes() { if (state.library) setView(null); pickProject(null); }
 // The Library (HOP-121): the third place. Its pages are history steps of their own ({ library: place }), as the boards
 // are, so Back walks out of a feel, then out of the Library. app/library.js draws it.
 const library = createLibrary({ $, el, icon, api, toast, plural, copyHex, fmtDate, openNote, closeOverlay, onPlace: () => renderBar() });
+// A study (HOP-73) is a project that opens as its brief, questions and gaps; app/study.js draws it in the feed's place.
+const isStudy = (id) => projectById(id)?.kind === "study";
+const studyOn = () => inProjectHome() && !state.books && !state.library && isStudy(state.project);
+const study = createStudy({ $, el, icon, api, toast, plural, fmtDate, autosize, projIcon, openNote, openSection, openLook, openDelete: openDeleteProject,
+  onCounts: (open) => { const p = projectById(state.project); if (p && open != null) p.open = open; } });
 function goLibrary(place = { shelf: "feel" }, push = true) {
   if (push) history.pushState({ library: place }, "", "/");
   state.boards = false; state.project = null; state.kind = null; state.topic = null; state.topics = []; clearSearch();
@@ -636,7 +642,7 @@ async function openDeleteProject() {
     state.deleting = id;
     $("pd-head").textContent = `Delete ${p.name}?`;
     $("pd-note").textContent = notes
-      ? `Its ${plural(notes, "note")} stay in Hopper, in All notes${notes > only_here ? " and their other projects" : ""}. Its sections go with it.`
+      ? `Its ${plural(notes, "note")} stay in Hopper, in All notes${notes > only_here ? " and their other projects" : ""}. ${isStudy(id) ? "Its brief, questions and findings go" : "Its sections go"} with it.`
       : "It has no notes.";
     $("pd-bin").checked = false;
     $("pd-bin-row").hidden = !only_here;
@@ -723,6 +729,7 @@ function redrawLook() {
   if (!$("look-sheet").hidden) renderLook();
   renderPills();
   if (state.project) renderTopicCards();
+  if (studyOn()) { const p = projectById(state.project); study.redraw({ ink: p.ink, icon: p.icon }); }
   if (state.boards && !$("boards").hidden) renderBoards();
   redrawChips();
 }
@@ -754,9 +761,13 @@ function topicCards(onpick) {
 function openSection(sec) {
   state.editSection = sec;
   const p = state.projects.find((x) => x.id === state.project);
-  $("sec-head").textContent = sec ? "Rename section" : `New section in ${p?.name ?? "this project"}`;
+  const q = isStudy(state.project); // a study's sections are its questions
+  $("sec-head").textContent = q ? (sec ? "Reword question" : "New question") : sec ? "Rename section" : `New section in ${p?.name ?? "this project"}`;
+  $("sec-name").maxLength = q ? 120 : 40; $("sec-name").placeholder = q ? "What does the study need to answer?" : "Section name";
+  $("sec-delete").textContent = q ? "Delete question" : "Delete section";
   $("sec-name").value = sec?.name ?? "";
-  $("sec-note").textContent = sec ? `${plural(sec.notes, "note")}. Deleting the section keeps them in ${p?.name ?? "the project"}.`
+  $("sec-note").textContent = q ? (sec ? `${plural(sec.notes, "reference")}. Deleting the question keeps them in the study.` : "File references under it from a note, or ask Claude to.")
+    : sec ? `${plural(sec.notes, "note")}. Deleting the section keeps them in ${p?.name ?? "the project"}.`
     : state.sectioned ? "Hopper files new notes into sections by their name." : "Your own sections replace the AI's topics here. Hopper files new notes into them by their name.";
   $("sec-go").textContent = sec ? "Save" : "Add";
   $("sec-delete").hidden = !sec;
@@ -773,6 +784,7 @@ $("sec-form").addEventListener("submit", async (e) => {
     closeOverlay("new-section");
     if (sec && state.topic === sec.name) state.topic = name;
     await Promise.all([loadTopics(id), loadProjects()]);
+    if (studyOn()) study.refresh();
     if (!sec) toast(`Added ${name}`);
   } catch (err) { toast(err.message); } finally { $("sec-go").disabled = false; }
 });
@@ -784,6 +796,7 @@ $("sec-delete").addEventListener("click", async () => {
     closeOverlay("new-section");
     if (state.topic === sec.name) { state.topic = null; resetFeed(); }
     await Promise.all([loadTopics(id), loadProjects()]);
+    if (studyOn()) study.refresh();
     toast(`Deleted ${sec.name}`);
   } catch (err) { toast(err.message); }
 });
@@ -815,7 +828,7 @@ const inProjectHome = () => !!(state.project && !state.topic && !state.archived 
 const suggesting = () => inProjectHome() && state.sortView === "suggested";
 // A project with nothing filed yet but suggestions waiting opens on them. Otherwise a project opens on all its notes,
 // sorted into sections or not (15 Dec 2026, Keith); the Unsorted inbox is one tap away.
-const startView = (id) => { const p = projectById(id); return p && !p.notes && p.suggested ? "suggested" : "all"; };
+const startView = (id) => { const p = projectById(id); return p && !isStudy(id) && !p.notes && p.suggested ? "suggested" : "all"; };
 function renderSortHead() {
   const h = $("sort-head"), ph = $("project-head"), p = projectById(state.project);
   const sug = p?.suggested || 0;
@@ -1034,6 +1047,29 @@ async function createProject() {
 }
 
 $("np-form").addEventListener("submit", (e) => { e.preventDefault(); createProject(); });
+
+// New study (HOP-73): a name, the brief, and the questions one a line. It opens empty, ready for references.
+function openNewStudy() {
+  $("menu").hidden = true;
+  for (const i of ["nst-name", "nst-brief", "nst-qs"]) $(i).value = "";
+  $("nst-go").disabled = false; $("nst-go").textContent = "Create";
+  $("new-study").hidden = false; $("nst-name").focus();
+}
+$("nst-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const name = $("nst-name").value.trim(), brief = $("nst-brief").value.trim(), questions = $("nst-qs").value.split("\n").map((x) => x.trim()).filter(Boolean);
+  if (!name || !brief) { toast(name ? "Add a line on what the study is for" : "Give it a name"); return; }
+  $("nst-go").disabled = true; $("nst-go").textContent = "Creating…";
+  try {
+    const { project } = await api({ action: "create_study", name, brief, questions });
+    await loadProjects();
+    state.tagOptions = null;
+    closeOverlay("new-study");
+    setView(null); pickProject(project.id);
+    toast(`Made ${project.name}`);
+  } catch (err) { toast(err.message); }
+  finally { $("nst-go").disabled = false; $("nst-go").textContent = "Create"; }
+});
 
 // Special views replace the feed: "archived" or "bin" (null for the normal feed).
 function setView(view) {
@@ -1416,6 +1452,12 @@ function resetFeed() {
   showBoards(!!state.boards);
   renderBar();
   renderSortHead();
+  if (studyOn()) {
+    $("feed").gen = ($("feed").gen || 0) + 1; layout($("feed")); $("status").textContent = ""; $("pinned-wrap").hidden = true; showEmpty(null);
+    study.show(state.project); window.scrollTo({ top: 0, behavior: "instant" });
+    return;
+  }
+  study.hide();
   if (state.books || state.library) {
     $("feed").gen = ($("feed").gen || 0) + 1; layout($("feed")); $("status").textContent = ""; $("pinned-wrap").hidden = true; showEmpty(null);
     if (state.books) { window.scrollTo({ top: 0, behavior: "instant" }); loadBooks(); }
@@ -1705,7 +1747,8 @@ let lastY = 0;
 addEventListener("scroll", () => {
   const y = scrollY;
   $("top").classList.toggle("hide", y > lastY && y > 120);
-  const hide = flipped() ? y < lastY && fromBottom() > 120 : y > lastY && y > 120;
+  // A study reads from the top down, so there the bar goes the ordinary way.
+  const hide = flipped() && !studyOn() ? y < lastY && fromBottom() > 120 : y > lastY && y > 120;
   $("lbar").classList.toggle("hide", hide); $("wm-phone").classList.toggle("hide", hide);
   lastY = y;
 }, { passive: true });
@@ -2122,12 +2165,12 @@ async function undoFile(n, p, wasSuggested) {
 // is in the project already; "Just the project" leads, then its sections, then New section, so a project without any
 // can get its first here. The new section takes the note.
 async function showSections(p, already, undo = null, said = null) {
-  const n = filer.n, pick = filer.pick;
+  const n = filer.n, pick = filer.pick, isQ = p.kind === "study"; // a study's sections are its questions
   filer.project = p;
   $("filer-q").hidden = true; $("filer-step").hidden = false;
   $("filer-step").replaceChildren(
     el("button", { type: "button", class: "icon-btn", "aria-label": "Back to projects", onclick: showProjects }, icon("back")),
-    el("span", {}, el("b", {}, said ? `${said}.` : pick ? `${p.name}.` : already ? `In ${p.name}.` : `Saved to ${p.name}.`), " Which section?"));
+    el("span", {}, el("b", {}, said ? `${said}.` : pick ? `${p.name}.` : already ? `In ${p.name}.` : `Saved to ${p.name}.`), p.kind === "study" ? " Which question?" : " Which section?"));
   $("filer-list").replaceChildren(el("p", { class: "muted" }, "Loading sections…"));
   let secs = [], own = false;
   try {
@@ -2152,14 +2195,14 @@ async function showSections(p, already, undo = null, said = null) {
   };
   const just = el("button", { type: "button", class: `ftile none${pick && filer.chose === null && already ? " in" : ""}`,
     onclick: () => { if (pick) { closeOverlay("filer"); pick(p, null); } else done(already && !undo ? `In ${p.name}` : `Saved to ${p.name}`); } },
-    el("div", { class: "f-plus" }, "Just the project"), el("span", { class: "b-meta" }, inSec.size && !pick ? "Sections stay as they are" : "No section"));
+    el("div", { class: "f-plus" }, isQ ? "Just the study" : "Just the project"), el("span", { class: "b-meta" }, inSec.size && !pick ? "Sections stay as they are" : isQ ? "No question" : "No section"));
   const tiles = secs.map((s) => el("button", { type: "button", class: `ftile${inSec.has(s.section_id) ? " in" : ""}`, style: `--pc: var(--riso-${inkOf(p)})`, onclick: () => choose(s) },
     boardCover((s.cover || []).map((x) => (typeof x === "string" ? { image: x } : x)), `${p.name}|${s.name}`, "tc"),
     inSec.has(s.section_id) ? el("span", { class: "f-in" }, icon("check"), "In") : null,
     el("span", { class: "b-name" }, s.name), el("span", { class: "b-meta" }, plural(s.notes || 0, "note"))));
   // New section: the tile opens into a name field, like Create on the projects step.
   const add = el("button", { type: "button", class: "ftile make new-sec", onclick: () => {
-    const name = el("input", { class: "quiet-input", type: "text", maxlength: 40, placeholder: "Section name", "aria-label": "New section name", autocomplete: "off" });
+    const name = el("input", { class: "quiet-input", type: "text", maxlength: isQ ? 120 : 40, placeholder: isQ ? "The question" : "Section name", "aria-label": isQ ? "New question" : "New section name", autocomplete: "off" });
     const go = el("button", { type: "button", class: "primary", onclick: async () => {
       const v = name.value.replace(/\s+/g, " ").trim();
       if (!v) { toast("Give it a name"); return; }
@@ -2175,10 +2218,10 @@ async function showSections(p, already, undo = null, said = null) {
     go.textContent = pick ? "Add" : "Add and save";
     name.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go.click(); } });
     add.replaceWith(el("div", { class: "ftile make open" }, el("div", { class: "f-new" },
-      el("b", {}, `New section in ${p.name}`), name, go,
+      el("b", {}, `New ${isQ ? "question" : "section"} in ${p.name}`), name, go,
       !own && p.topics ? el("span", { class: "b-meta" }, "Your own sections take the place of Hopper's topics here") : null)));
     setTimeout(() => name.focus(), 30);
-  } }, el("div", { class: "f-plus" }, icon("plus")), el("span", { class: "b-name" }, "New section"), el("span", { class: "b-meta" }, pick ? "For this note" : "With this note in it"));
+  } }, el("div", { class: "f-plus" }, icon("plus")), el("span", { class: "b-name" }, isQ ? "New question" : "New section"), el("span", { class: "b-meta" }, pick ? "For this note" : "With this note in it"));
   $("filer-list").replaceChildren(...[el("div", { class: "fgrid secs" }, just, ...tiles, add),
     already && !pick ? el("button", { type: "button", class: "chip-btn f-out", onclick: () => takeOut(n, p) }, `Take it out of ${p.name}`) : null,
     already && pick ? el("button", { type: "button", class: "chip-btn f-out", onclick: () => { closeOverlay("filer"); pick(null, null); } }, "No project") : null].filter(Boolean));
@@ -3290,6 +3333,7 @@ async function closeDetail() {
     $("detail").hidden = true; document.body.style.overflow = ""; state.note = null; feedClips();
     $("d-colours").hidden = true; $("d-menu").hidden = true;
     $("home").inert = false; state.focusBack?.focus?.({ preventScroll: true }); state.focusBack = null;
+    if (studyOn()) study.refresh(); // its reason, question or filing may have changed in the note
   };
   // Back into the card it came from, if that card is on the board and in view. A sheet already pulled down
   // has left on its own, so it just closes.
@@ -3728,7 +3772,7 @@ function route() {
   else if (booted && !history.state?.feed && !history.state?.note && (state.boards || !allNotes())) { state.boards = false; goNotes(); return; }
   if (state.library) { if (!m) goNotes(); return; }
   if (state.boards) { if ($("boards").hidden) resetFeed(); return; }
-  if (!hasCards($("feed"))) resetFeed();
+  if (!studyOn() && !hasCards($("feed"))) resetFeed(); // a study stands in for the feed
 }
 
 // ---------- capture (share sheet and New) ----------
@@ -3965,6 +4009,7 @@ $("new-btn").addEventListener("click", (e) => { e.stopPropagation(); newMenu($("
 $("nm-note").addEventListener("click", () => { newMenu(false); openCapture(); });
 $("nm-list").addEventListener("click", () => { newMenu(false); openCapture(null, null, null, true); });
 $("nm-project").addEventListener("click", () => { newMenu(false); openNewProject(); });
+$("nm-study").addEventListener("click", () => { newMenu(false); openNewStudy(); });
 addEventListener("click", (e) => { if (!$("new-menu").hidden && !e.target.closest("#new-menu")) newMenu(false); });
 addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("new-menu").hidden) { newMenu(false); $("new-btn").focus(); } });
 // HOP-103 (Keith, 16 Dec 2026): every new note saves itself, as in Google Keep. There is no Save and no Cancel:
@@ -4226,7 +4271,8 @@ function renderBar() {
   row.classList.add("cards");
   if (!row.hidden) {
     const was = row.scrollLeft;
-    row.replaceChildren(...topicCards());
+    row.classList.toggle("cards", !studyOn());
+    row.replaceChildren(...(studyOn() ? study.chips(state.sectioned ? state.topics : []) : topicCards()));
     row.scrollLeft = was;
   }
   const k = state.kind && state.kinds.find((x) => x.key === state.kind);
@@ -4308,6 +4354,7 @@ $("lb-new").addEventListener("click", () => { $("new-sheet").hidden = false; $("
 $("nw-note").addEventListener("click", () => { closeOverlay("new-sheet"); openCapture(); });
 $("nw-list").addEventListener("click", () => { closeOverlay("new-sheet"); openCapture(null, null, null, true); });
 $("nw-project").addEventListener("click", () => { closeOverlay("new-sheet"); openNewProject(); });
+$("nw-study").addEventListener("click", () => { closeOverlay("new-sheet"); openNewStudy(); });
 $("new-sheet").addEventListener("click", (e) => { if (e.target.id === "new-sheet") closeOverlay("new-sheet"); });
 $("lb-open").addEventListener("click", openNav);
 $("ns-q").addEventListener("input", renderNav);

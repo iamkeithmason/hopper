@@ -116,6 +116,8 @@
       <div class="boards-head lib-top"><span id="lib-shelves" class="lib-shelves" role="group" aria-label="Shelves"></span><span id="lib-meta" class="muted"></span><span class="home-switch"></span></div>
       <div id="lib-body"></div>
     </section>
+    <!-- A study (HOP-73, 1 Jan 2027): a project that opens as its brief, questions and gaps, drawn by study.js. -->
+    <section id="study" class="study" aria-label="Study" hidden></section>
     <!-- Sorting into sections (7 Dec 2026): inside a project with sections, Unsorted | All, then the inbox or All sorted. -->
     <div id="sort-head" class="sort-head" hidden></div>
     <div id="sort-empty" class="empty-state" hidden><span class="riso-tick" aria-hidden="true"><svg viewBox="0 0 256 256" aria-hidden="true"><use href="/icons/ph/check-fat.svg#f"/></svg></span><h3>All sorted</h3><p class="muted">Every note in this project is in a section.</p><button type="button" id="sort-all" class="chip-btn">Show all notes</button></div>
@@ -144,6 +146,7 @@
   <div id="new-menu" class="menu new-menu" role="menu" aria-label="New" hidden>
     <button type="button" id="nm-note" class="new-row" role="menuitem"><svg><use href="#i-edit"/></svg><span><b>Note</b><span class="muted">Words, a link or pictures</span></span></button>
     <button type="button" id="nm-list" class="new-row" role="menuitem"><svg><use href="#i-checklist"/></svg><span><b>Checklist</b><span class="muted">Things to tick off</span></span></button>
+    <button type="button" id="nm-study" class="new-row" role="menuitem"><svg><use href="#i-search"/></svg><span><b>Study</b><span class="muted">A brief, questions and references</span></span></button>
     <button type="button" id="nm-project" class="new-row" role="menuitem"><svg><use href="#i-folder"/></svg><span><b>Project</b><span class="muted">A board for a piece of work</span></span></button>
   </div>
   <div id="menu" class="menu" hidden>
@@ -256,6 +259,7 @@
 <section id="new-sheet" class="overlay" hidden>
   <div class="sheet new-sheet" role="dialog" aria-label="New">
     <div class="grab"></div>
+    <button type="button" id="nw-study" class="ns-row new-row"><svg><use href="#i-search"/></svg><span><b>Study</b><span class="muted">A brief, questions and references</span></span></button>
     <button type="button" id="nw-project" class="ns-row new-row"><svg><use href="#i-folder"/></svg><span><b>Project</b><span class="muted">A board for a piece of work</span></span></button>
     <button type="button" id="nw-list" class="ns-row new-row"><svg><use href="#i-checklist"/></svg><span><b>Checklist</b><span class="muted">Things to tick off</span></span></button>
     <button type="button" id="nw-note" class="ns-row new-row"><svg><use href="#i-edit"/></svg><span><b>Note</b><span class="muted">Words, a link or pictures</span></span></button>
@@ -372,6 +376,22 @@
     <div class="actions">
       <button type="button" id="np-cancel" data-close="new-project">Cancel</button>
       <button type="submit" class="primary" id="np-go">Create</button>
+    </div>
+  </form>
+</section>
+
+<!-- HOP-73: a new study -->
+<section id="new-study" class="overlay" hidden>
+  <form id="nst-form" class="sheet capture">
+    <div class="sheet-head"><h2>New study</h2><button type="button" class="icon-btn close" data-close="new-study" aria-label="Close">✕</button></div>
+    <div class="capture">
+      <input id="nst-name" class="quiet title" maxlength="40" placeholder="Name" aria-label="Name" autocomplete="off" required>
+      <textarea id="nst-brief" class="quiet body" rows="3" maxlength="2000" placeholder="The brief: what is this study for?" aria-label="Brief" required></textarea>
+      <textarea id="nst-qs" class="quiet body" rows="4" placeholder="Questions to answer, one a line" aria-label="Questions, one a line"></textarea>
+    </div>
+    <div class="actions">
+      <button type="button" id="nst-cancel" data-close="new-study">Cancel</button>
+      <button type="submit" class="primary" id="nst-go">Create</button>
     </div>
   </form>
 </section>

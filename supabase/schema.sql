@@ -66,6 +66,8 @@
 -- 20261226230000_hopper_type_read (HOP-118): hopper.follow_ons (below), attachments.type_read, locking clears it,
 -- hopper.typefaces_waiting(), settings.auto_type and type_since, hopper.type_sweep() with the hopper-type-sweep cron job (6, 26, 46).
 -- 20261231054335_hopper_page_states (HOP-70): attachments.image_role gains 'state'; note_cards' cover passes over states.
+-- 20270101150000_hopper_studies (HOP-73): projects.kind and brief, note_projects' looking_for, finding, shown, finding_by and
+-- finding_key, longer section names (a study's questions), and a trigger that clears a note's findings when it is locked.
 --
 -- Extensions used (in schema extensions): vector, pg_net, pg_cron.
 -- Grants: every table and view here has access revoked from public, anon and authenticated.
@@ -229,7 +231,9 @@ create table hopper.projects (
   tells text,
   is_live boolean not null default true,
   ink text,  -- a Risograph ink key (8 Dec 2026), see 20261208203000_hopper_project_style
-  icon text  -- a Phosphor icon name, drawn from app/icons/ph
+  icon text,  -- a Phosphor icon name, drawn from app/icons/ph
+  kind text not null default 'project' check (kind in ('project', 'study')),  -- a study (HOP-73) is a design teardown
+  brief text check (length(brief) <= 2000)  -- a study's brief
 );
 
 create table hopper.topics (
@@ -241,7 +245,7 @@ create table hopper.topics (
 create table hopper.sections (
   id uuid not null default gen_random_uuid() primary key,
   project_id uuid not null references hopper.projects(id) on delete cascade,
-  name text not null check (length(btrim(name)) between 1 and 40),
+  name text not null check (length(btrim(name)) between 1 and 120),
   position integer,
   added_by text not null default 'keith' check (added_by in ('keith', 'import', 'ai')),
   created_at timestamptz not null default now()
@@ -346,6 +350,12 @@ create table hopper.note_projects (
   project_id uuid not null references hopper.projects(id) on delete cascade,
   confidence text check (confidence in ('high','medium','low')),
   confirmed boolean not null default false,
+  -- In a study (HOP-73): what Keith is looking for in the note there (null: its why_saved), and what the saved page showed.
+  looking_for text check (length(looking_for) <= 300),
+  finding text check (length(finding) <= 400),
+  shown boolean,
+  finding_by text check (finding_by in ('hopper', 'claude')),
+  finding_key text,  -- what Hopper's draft was read from
   primary key (note_id, project_id)
 );
 
