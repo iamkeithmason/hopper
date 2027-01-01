@@ -608,7 +608,7 @@ const library = createLibrary({ $, el, icon, api, toast, plural, copyHex, fmtDat
 const isStudy = (id) => projectById(id)?.kind === "study";
 const studyOn = () => inProjectHome() && !state.books && !state.library && isStudy(state.project);
 const study = createStudy({ $, el, icon, api, toast, plural, fmtDate, autosize, projIcon, openNote, openSection, openLook, openDelete: openDeleteProject,
-  onCounts: (open) => { const p = projectById(state.project); if (p && open != null) p.open = open; } });
+  onCounts: (open) => { const p = projectById(state.project); if (p && open != null) p.open = open; if (studyOn()) renderBar(); } }); // the phone bar's row names what the study holds
 function goLibrary(place = { shelf: "feel" }, push = true) {
   if (push) history.pushState({ library: place }, "", "/");
   state.boards = false; state.project = null; state.kind = null; state.topic = null; state.topics = []; clearSearch();

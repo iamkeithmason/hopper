@@ -94,6 +94,7 @@ export function createStudy({ $, el, icon, api, toast, plural, fmtDate, autosize
         open.length ? el("div", { class: "st-open" }, el("h3", {}, `${open.length} still open`),
           el("p", { class: "muted" }, "The saved page doesn't show what you wanted to see."),
           el("ul", {}, ...open.map((r) => el("li", {}, el("button", { type: "button", onclick: () => jump(`ref-${r.id}`) }, r.title))))) : null),
+      ...(data.comparisons || []).map(comparison),
       ...data.questions.map((q) => { const rs = refs.filter((r) => r.questions.includes(q.id));
         return block(`q-${q.id}`, el("h3", {}, el("button", { type: "button", class: "st-name", title: "Reword or delete", onclick: () => openSection({ section_id: q.id, name: q.name, notes: rs.length }) }, q.name)), rs,
           "File a note here from the note itself, or ask Claude to save one to this question."); }),
@@ -107,6 +108,32 @@ export function createStudy({ $, el, icon, api, toast, plural, fmtDate, autosize
     autosize(brief);
     if (edit?.study === id) autosize(edit.words);
     if (field?.isConnected) { field.focus({ preventScroll: true }); field.setSelectionRange(at, to); }
+  }
+
+  // How the references compare (HOP-75): Claude marks each page in a chat, hopper-api counts. Names jump to their reference.
+  const shortName = (t) => t.replace(/\s*\([^)]*\)\s*$/, "").replace(/\s+home ?page$/i, "") || t;
+  const MARKS = [["yes", "Yes"], ["no", "No"], ["unclear", "Can't tell"]];
+  function comparison(c) {
+    const name = new Map(data.references.map((r) => [r.id, shortName(r.title)])), base = c.baseline && name.get(c.baseline);
+    const names = (ms) => ms.flatMap((m, i) => [i ? ", " : "", el("button", { type: "button", class: "cmp-ref", onclick: () => jump(`ref-${m.id}`) }, name.get(m.id))]);
+    const row = (p) => el("div", { class: "cmp" }, el("span", { class: "cmp-n" }, `${p.yes} of ${p.of}`),
+      el("div", {}, el("h4", {}, p.pattern),
+        ...MARKS.map(([k, label]) => [label, p.marks.filter((m) => m.mark === k)]).filter(([, ms]) => ms.length).map(([label, ms]) => el("p", {}, el("b", {}, `${label}: `), ...names(ms))),
+        ...(p.baseline ? [el("p", {}, el("b", {}, `${base}: `), `${MARKS.find(([k]) => k === p.baseline.mark)[1].toLowerCase()}. ${p.baseline.seen}`)] : []),
+        el("details", {}, el("summary", {}, "What each page shows"), ...p.marks.map((m) => el("p", {}, el("b", {}, `${name.get(m.id)}: `), m.seen)))));
+    return el("section", { class: "st-q st-cmp", id: `cmp-${c.id}` },
+      el("div", { class: "st-qh" }, el("h3", {}, "How they compare"), el("p", { class: "st-slug" }, `${c.lens} · ${fmtDate(c.at)}`),
+        ...(c.not_compared.length ? [el("p", { class: "muted cmp-new" }, `Not compared yet: ${c.not_compared.map((x) => name.get(x)).join(", ")}. Ask Claude to compare again.`)] : []),
+        el("button", { type: "button", class: "cmp-off", onclick: () => removeComparison(c) }, "Remove")),
+      el("div", {}, ...c.patterns.map(row)));
+  }
+  async function removeComparison(c) {
+    if (!confirm(`Remove the comparison “${c.lens}”? The references stay.`)) return;
+    const from = id;
+    try { await api({ action: "delete_comparison", project_id: from, id: c.id }); }
+    catch (e) { toast(`Couldn't remove it: ${e.message}`); return; }
+    if (id !== from || !data) return;
+    data.comparisons = data.comparisons.filter((x) => x.id !== c.id); render(); onCounts();
   }
 
   async function load() {
@@ -142,7 +169,7 @@ export function createStudy({ $, el, icon, api, toast, plural, fmtDate, autosize
     refresh() { if (id) load(); },
     redraw(ink) { if (data) { Object.assign(data.study, ink); render(); } },
     chips(topics) {
-      return [...topics.map((t) => [t.name, `q-${t.section_id}`]), ["Made from it", "q-made"]]
+      return [...(data?.comparisons || []).slice(0, 1).map((c) => ["How they compare", `cmp-${c.id}`]), ...topics.map((t) => [t.name, `q-${t.section_id}`]), ["Made from it", "q-made"]]
         .map(([name, to]) => el("button", { type: "button", onclick: () => jump(to) }, name));
     },
   };

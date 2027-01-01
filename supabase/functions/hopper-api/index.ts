@@ -9,7 +9,7 @@ import { clipOf, partsShown, PICTURE_KINDS, type SaveRow, shelve, shelvePage } f
 import { applyEdit, canUndo, type Changes, excerpt, versionOf } from "./edits.ts";
 import { IMAGE_TYPES, MAX_IMAGE, pictureSize } from "./picture.ts";
 import { fromFx, shareBlurb, xErrorPage } from "./xpost.ts";
-import { BRIEF_MAX, evidenceText, FINDING_MAX, findingRequest, LOOKING_MAX, lookingLines, readFinding, readQuestions, sectionMax } from "./study.ts";
+import { BRIEF_MAX, type Comparison, countComparison, evidenceText, FINDING_MAX, findingRequest, LOOKING_MAX, lookingLines, readComparison, readFinding, readQuestions, sectionMax } from "./study.ts";
 import { AUTO_FULL_PER_DAY, BORROWS, decide, MEDIA } from "./routing.ts";
 // Most pictures Keith can put on one note from the app: a gallery of dropped screenshots (raised from 4, 9 Dec 2026).
 const NOTE_IMAGES = 12;
@@ -64,6 +64,9 @@ const NOTE_IMAGES = 12;
 // "update_study" { project_id, kind?, brief?, questions?, references? } changes it, turns a project into a study or back, and
 // files references under questions; "set_finding" { project_id, id, finding, shown } keeps Keith's own finding (HOP-123), and
 // finding: null hands the reference back to Hopper.
+// HOP-75: "save_comparison" { project_id, lens, baseline?, patterns: [{ pattern, marks: [{ id, mark, seen }] }] } keeps Claude's
+// comparison of a study's references, in place of any earlier one with the same lens; "study" returns them, counted here;
+// "delete_comparison" { project_id, id } removes one.
 // "measure" { id, url? } measures a captured page's motion and type (HOP-55, 56, 57); desktop captures do it in the background.
 // Book pages (3 Dec 2026): "capture" takes book_page (Keith's Book page switch: medium 'book-page', stated); "note"
 // returns book (what hopper-book found, and the other notes from the same book) and each image's transcribed text;
@@ -2278,10 +2281,42 @@ async function studyOf(projectId: string) {
   const [p] = await sql`select id, name, brief, description, ink, icon from hopper.projects where id = ${projectId}::uuid and kind = 'study'`;
   return p ?? null;
 }
+// HOP-75: a study's saved comparisons, oldest first, as Claude marked them.
+async function comparisonsOf(projectId: string): Promise<(Comparison & { id: string; at: string })[]> {
+  const rows = await sql`select c.id, c.lens, c.baseline_note, c.updated_at,
+      (select coalesce(json_agg(json_build_object('pattern', p.pattern, 'marks',
+          (select coalesce(json_agg(json_build_object('id', m.note_id, 'mark', m.mark, 'seen', m.seen) order by n.created_at, n.id), '[]'::json)
+             from hopper.study_marks m join hopper.notes_for_ai n on n.id = m.note_id where m.pattern_id = p.id)) order by p.position), '[]'::json)
+         from hopper.study_patterns p where p.comparison_id = c.id) as patterns
+    from hopper.study_comparisons c where c.project_id = ${projectId}::uuid order by c.created_at, c.id`;
+  return rows.map((r: any) => ({ id: r.id, lens: r.lens, baseline: r.baseline_note, patterns: r.patterns, at: r.updated_at }));
+}
+async function saveComparison(b: any): Promise<{ error: string; status: number } | Record<string, unknown>> {
+  const p = await studyOf(String(b.project_id ?? ""));
+  if (!p) return { error: "No such study.", status: 404 };
+  const refs = await studyRefs(p.id);
+  const c = readComparison(b, refs.map((r: any) => ({ id: r.id, title: r.title ?? "Untitled" })));
+  if ("error" in c) return { error: `${c.error} Nothing was saved.`, status: 400 };
+  await sql.begin(async (tx: any) => {
+    await tx`select id from hopper.projects where id = ${p.id} for update`; // two saves of one lens take turns
+    const [was] = await tx`select id from hopper.study_comparisons where project_id = ${p.id} and lower(lens) = lower(${c.lens})`;
+    const [{ id }] = was
+      ? await tx`update hopper.study_comparisons set lens = ${c.lens}, baseline_note = ${c.baseline}::uuid, updated_at = now() where id = ${was.id} returning id`
+      : await tx`insert into hopper.study_comparisons (project_id, lens, baseline_note) values (${p.id}, ${c.lens}, ${c.baseline}::uuid) returning id`;
+    await tx`delete from hopper.study_patterns where comparison_id = ${id}`;
+    for (const [i, x] of c.patterns.entries()) {
+      const [row] = await tx`insert into hopper.study_patterns (comparison_id, position, pattern) values (${id}, ${i + 1}, ${x.pattern}) returning id`;
+      // Through notes_for_ai again: a note locked since it was read keeps no mark.
+      for (const m of x.marks) await tx`insert into hopper.study_marks (pattern_id, note_id, mark, seen)
+        select ${row.id}::uuid, n.id, ${m.mark}, ${m.seen} from hopper.notes_for_ai n where n.id = ${m.id}::uuid`;
+    }
+  });
+  return (await studyView(p.id))!;
+}
 async function studyView(projectId: string, known?: any[]) {
   const p = await studyOf(projectId);
   if (!p) return null;
-  const [refs, questions, made] = await Promise.all([known ?? studyRefs(p.id),
+  const [refs, comparisons, questions, made] = await Promise.all([known ?? studyRefs(p.id), comparisonsOf(p.id),
     sql`select id, name from hopper.sections where project_id = ${p.id} order by position nulls last, created_at, name`,
     sql`select x.title, x.kind, x.url, x.about, x.created_at,
           (select count(*)::int from hopper.artifact_notes an join hopper.notes_for_ai n on n.id = an.note_id where an.artifact_id = x.id) as notes
@@ -2295,6 +2330,7 @@ async function studyView(projectId: string, known?: any[]) {
   return {
     study: { id: p.id, name: p.name, brief: p.brief ?? p.description ?? "", ink: p.ink, icon: p.icon },
     questions: questions.map((q: any) => ({ id: q.id, name: q.name })),
+    comparisons: comparisons.map((c) => ({ id: c.id, at: c.at, ...countComparison(c, refs.map((r: any) => r.id)) })).filter((c) => c.patterns.length),
     references: refs.map((r: any) => ({ id: r.id, title: displayTitle(r.title, r.body, r.summary, r.format) ?? r.title ?? "Untitled", url: r.url ?? null, image: pic.get(r.id) ?? null, image_w: size.get(r.id)?.width ?? null, image_h: size.get(r.id)?.height ?? null,
       looking_for: r.look, finding: r.finding, shown: r.shown, by: r.finding_by, questions: r.sections ?? [], due: r.due })),
     made: made.map((x: any) => ({ title: x.title, kind: x.kind, url: x.url, about: x.about, at: x.created_at, notes: x.notes })),
@@ -2577,6 +2613,15 @@ Deno.serve(async (req: Request) => {
       case "set_finding": {
         const r = await setFinding(b);
         return "error" in r ? json({ error: r.error }, r.status as number) : json(r);
+      }
+      case "save_comparison": {
+        const r = await saveComparison(b);
+        return "error" in r ? json({ error: r.error }, r.status as number) : json(r);
+      }
+      case "delete_comparison": {
+        if (!IS_UUID.test(String(b.id ?? "")) || !IS_UUID.test(String(b.project_id ?? ""))) return json({ error: "No such comparison." }, 404);
+        const [d] = await sql`delete from hopper.study_comparisons where id = ${b.id}::uuid and project_id = ${b.project_id}::uuid returning id`;
+        return d ? json({ ok: true }) : json({ error: "That comparison has already gone." }, 404);
       }
       case "update_study": {
         const r = await updateStudy(b);

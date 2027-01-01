@@ -81,3 +81,50 @@ export function readFinding(reply: any): { shown: boolean; finding: string } | n
   const finding = squash(x?.finding).replace(/\s*—\s*/g, ", ");
   return typeof x?.shown === "boolean" && finding ? { shown: x.shown, finding: finding.slice(0, FINDING_MAX) } : null;
 }
+
+// Comparing a study's references (HOP-75). Claude marks each one against each pattern after looking at its saved picture;
+// the counts are worked out here, never taken from a model. Every reference must be marked in every pattern, so one that
+// was skipped can't hide inside a total, and every mark says what was seen (for "unclear", why it can't be told).
+export const LENS_MAX = 80, PATTERN_MAX = 120, PATTERNS_MAX = 12, SEEN_MAX = 200;
+export type Mark = { id: string; mark: "yes" | "no" | "unclear"; seen: string };
+export type Comparison = { lens: string; baseline: string | null; patterns: { pattern: string; marks: Mark[] }[] };
+export function readComparison(b: any, refs: { id: string; title: string }[]): Comparison | { error: string } {
+  const lens = squash(b?.lens);
+  if (!lens || lens.length > LENS_MAX) return { error: `Say what is being compared in 1 to ${LENS_MAX} characters, such as "First screen on a laptop".` };
+  const name = new Map(refs.map((r) => [r.id.toLowerCase(), r.title]));
+  const baseline = b?.baseline ? String(b.baseline).toLowerCase() : null;
+  if (baseline && !name.has(baseline)) return { error: "The baseline isn't a reference in this study." };
+  if (refs.length - (baseline ? 1 : 0) < 2) return { error: "A comparison needs at least two references besides the baseline." };
+  const given: any[] = Array.isArray(b?.patterns) ? b.patterns : [];
+  if (!given.length || given.length > PATTERNS_MAX) return { error: `Give 1 to ${PATTERNS_MAX} patterns.` };
+  const patterns: Comparison["patterns"] = [];
+  for (const p of given) {
+    const pattern = squash(p?.pattern);
+    if (!pattern || pattern.length > PATTERN_MAX) return { error: `A pattern is 1 to ${PATTERN_MAX} characters.` };
+    if (patterns.some((x) => x.pattern.toLowerCase() === pattern.toLowerCase())) return { error: `The pattern “${pattern}” is given twice.` };
+    const marks = new Map<string, Mark>();
+    for (const m of Array.isArray(p?.marks) ? p.marks : []) {
+      const id = String(m?.id ?? "").toLowerCase(), seen = squash(m?.seen);
+      if (!name.has(id)) return { error: `“${pattern}” marks a note that isn't a reference in this study: ${id || "no id"}.` };
+      if (marks.has(id)) return { error: `“${pattern}” marks ${name.get(id)} twice.` };
+      if (!["yes", "no", "unclear"].includes(m?.mark)) return { error: `Mark ${name.get(id)} yes, no or unclear for “${pattern}”.` };
+      if (!seen || seen.length > SEEN_MAX) return { error: `Say what ${name.get(id)} shows for “${pattern}”, in 1 to ${SEEN_MAX} characters.` };
+      marks.set(id, { id, mark: m.mark, seen });
+    }
+    const missed = refs.filter((r) => !marks.has(r.id.toLowerCase())).map((r) => r.title);
+    if (missed.length) return { error: `“${pattern}” leaves out ${missed.join(", ")}. Mark every reference; use unclear where the picture doesn't show it.` };
+    patterns.push({ pattern, marks: refs.map((r) => marks.get(r.id.toLowerCase())!) });
+  }
+  return { lens, baseline, patterns };
+}
+// A saved comparison as the study stands now: only references still in it count, and ones filed since are named, not
+// guessed. The baseline is set apart from the count. Most common pattern first.
+export function countComparison(c: Comparison, refIds: string[]) {
+  const here = new Set(refIds), base = c.baseline && here.has(c.baseline) ? c.baseline : null;
+  const patterns = c.patterns.map((p) => {
+    const marks = p.marks.filter((m) => here.has(m.id)), counted = marks.filter((m) => m.id !== base);
+    return { pattern: p.pattern, yes: counted.filter((m) => m.mark === "yes").length, of: counted.length, marks: counted, baseline: marks.find((m) => m.id === base) ?? null };
+  }).filter((p) => p.of > 0).sort((a, b) => b.yes - a.yes);
+  const marked = new Set(c.patterns.flatMap((p) => p.marks.map((m) => m.id)));
+  return { lens: c.lens, baseline: base, patterns, not_compared: refIds.filter((id) => !marked.has(id)) };
+}

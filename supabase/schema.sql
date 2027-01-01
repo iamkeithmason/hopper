@@ -69,6 +69,8 @@
 -- 20270101154516_hopper_studies (HOP-73): projects.kind and brief, note_projects' looking_for, finding, shown, finding_by and
 -- finding_key, longer section names (a study's questions), and a trigger that clears a note's findings when it is locked.
 -- 20270101162003_hopper_finding_by_keith (HOP-123): note_projects.finding_by gains 'keith'.
+-- 20270101172300_hopper_study_comparisons (HOP-75): hopper.study_comparisons, study_patterns and study_marks (below); locking a
+-- note takes its marks too.
 --
 -- Extensions used (in schema extensions): vector, pg_net, pg_cron.
 -- Grants: every table and view here has access revoked from public, anon and authenticated.
@@ -546,6 +548,32 @@ create table hopper.artifact_notes (
   note_id uuid not null references hopper.notes(id) on delete cascade,
   added_at timestamptz not null default now(),
   primary key (artifact_id, note_id)
+);
+
+-- How a study's references compare (HOP-75, 1 Jan 2027): Claude's marks, counted by hopper-api.
+create table hopper.study_comparisons (
+  id uuid not null default gen_random_uuid() primary key,
+  project_id uuid not null references hopper.projects(id) on delete cascade,
+  lens text not null,                        -- what was compared, up to 80 characters
+  baseline_note uuid references hopper.notes(id) on delete set null,  -- set apart, left out of the counts
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create unique index study_comparisons_lens_idx on hopper.study_comparisons (project_id, lower(lens));
+
+create table hopper.study_patterns (
+  id uuid not null default gen_random_uuid() primary key,
+  comparison_id uuid not null references hopper.study_comparisons(id) on delete cascade,
+  position int not null,
+  pattern text not null                      -- up to 120 characters
+);
+
+create table hopper.study_marks (
+  pattern_id uuid not null references hopper.study_patterns(id) on delete cascade,
+  note_id uuid not null references hopper.notes(id) on delete cascade,
+  mark text not null,                        -- yes, no, unclear
+  seen text not null,                        -- what decides it, up to 200 characters
+  primary key (pattern_id, note_id)
 );
 
 -- Claude's edits to notes, kept so they can be undone (HOP-119), and pictures Claude sends from a chat, waiting to go on
