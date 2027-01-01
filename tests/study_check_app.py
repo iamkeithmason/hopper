@@ -39,6 +39,8 @@ window.fetch = async (url, o) => {
   else if (b.action === "study_findings") { if (window.FAIL) r = { ...copy(s), failed: 1 }; else {
       await new Promise((d) => setTimeout(d, 300));
       const d = s.references.find((x) => x.due); Object.assign(d, { due: false, by: "hopper", shown: d.id !== nid(2), finding: d.id === nid(2) ? "The signed-out homepage: one button, no path." : "Search first, then four hubs." }); r = { ...copy(s), failed: 0 }; } }
+  else if (b.action === "set_finding") { if (window.FAIL) return new Response(JSON.stringify({ error: "offline" }), { status: 500 });
+    const d = s.references.find((x) => x.id === b.id); Object.assign(d, b.finding ? { finding: b.finding, shown: b.shown, by: "keith", due: false } : { finding: null, shown: null, by: null, due: true }); r = { finding: d.finding, shown: d.shown, by: d.by }; }
   else if (b.action === "update_study") { s.study.brief = b.brief; r = copy(s); }
   else if (b.action === "create_section") { const q = { id: "q" + (s.questions.length + 1), name: b.name }; s.questions.push(q); r = { section: { ...q, project_id: "s" } }; }
   else if (b.action === "create_study") { S.n = { study: { id: "n", name: b.name, brief: b.brief, ink: "teal", icon: "stack" }, questions: b.questions.map((name, i) => ({ id: "n" + i, name })), references: [], made: [] };
@@ -103,6 +105,29 @@ def main():
             check(pg.evaluate("(() => { const r = document.querySelector('.ref.open').getBoundingClientRect(); return r.top >= 0 && r.top < innerHeight; })()"), f"{name}: a gap jumps to its reference")
             pg.fill("#st-brief", "A new brief."); pg.evaluate("document.activeElement.blur()"); pg.wait_for_timeout(200)
             check([x["brief"] for x in calls("update_study")] == ["A new brief."], f"{name}: the brief saves once when left")
+            # Keith's own finding, edited in place (HOP-123).
+            one = "#ref-00000001-0000-4000-8000-000000000000"
+            box = pg.locator(f"{one} .ref-edit").bounding_box()
+            check(box["width"] >= 40 and box["height"] >= 40, f"{name}: the pencil is big enough to tap")
+            pg.click(f"{one} .ref-edit")
+            check(pg.is_hidden("#detail") and pg.input_value(f"{one} textarea") == "Role cards sit under the hero." and pg.evaluate("document.activeElement.tagName") == "TEXTAREA", f"{name}: the pencil edits in place, and doesn't open the note")
+            pg.fill(f"{one} textarea", "Dropped words."); pg.click(f"{one} .second")
+            check("Role cards sit under the hero." in pg.inner_text(one) and not calls("set_finding") and pg.evaluate("document.activeElement.className").endswith("ref-edit"), f"{name}: Cancel leaves it as it was")
+            pg.click(f"{one} .ref-edit"); pg.fill(f"{one} textarea", "The donation band hides the role cards."); pg.click(f"{one} .seg button >> nth=1"); shot("edit")
+            check(pg.evaluate("document.documentElement.scrollWidth - innerWidth") <= 0, f"{name}: the form fits")
+            pg.evaluate("window.FAIL = true"); pg.click(f"{one} .primary"); pg.wait_for_timeout(200)
+            check(pg.input_value(f"{one} textarea") == "The donation band hides the role cards.", f"{name}: a save that fails keeps the words")
+            pg.evaluate("window.FAIL = false"); pg.click(f"{one} .primary"); pg.wait_for_timeout(400)
+            t = pg.inner_text("#study"); sent = calls("set_finding")[-1]
+            check(sent["finding"] == "The donation band hides the role cards." and sent["shown"] is False and "Not shown yet · your words" in t and "2 still open" in t, f"{name}: Save keeps it as his, and counts the gap")
+            shot("edited")
+            pg.click(f"{one} .ref-edit"); pg.click(f"{one} .ref-back"); pg.wait_for_timeout(800)
+            check(calls("set_finding")[-1]["finding"] is None and "your words" not in pg.inner_text("#study") and "Search first" in pg.inner_text(one), f"{name}: handed back, Hopper drafts it again")
+            four = "#ref-00000004-0000-4000-8000-000000000000"
+            pg.click(f"{four} .ref-edit"); pg.fill(f"{four} textarea", "Words"); pg.click(f"{four} .primary"); pg.wait_for_timeout(100)
+            check(len(calls("set_finding")) == 3, f"{name}: with no finding yet, it asks shown or not first")
+            pg.press(f"{four} textarea", "Escape")
+            check(pg.locator(".ref-form").count() == 0 and pg.is_visible("#study"), f"{name}: Escape cancels")
             before = len(calls("study"))
             pg.click(".ref >> nth=0"); pg.wait_for_timeout(700)
             check(pg.is_visible("#detail"), f"{name}: a reference opens its note")

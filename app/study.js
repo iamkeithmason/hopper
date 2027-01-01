@@ -2,7 +2,7 @@
 // the references that answer each, the gaps where a saved page doesn't show what he wanted, and what was made from it.
 // The questions are the project's sections, so filing, search and the phone's bar work as they do anywhere else.
 export function createStudy({ $, el, icon, api, toast, plural, fmtDate, autosize, projIcon, openNote, openSection, openLook, openDelete, onCounts }) {
-  let id = null, data = null, turn = 0, reading = false, missed = false, saving = null, briefId = null;
+  let id = null, data = null, turn = 0, reading = false, missed = false, saving = null, briefId = null, edit = null;
   const KINDS = { "design-md": "Design file", doc: "Document", other: "Made by Claude" };
   const kindName = (k) => KINDS[k] || k.charAt(0).toUpperCase() + k.slice(1);
   const still = matchMedia("(prefers-reduced-motion: reduce)");
@@ -23,15 +23,58 @@ export function createStudy({ $, el, icon, api, toast, plural, fmtDate, autosize
   }
 
   function found(r) {
-    if (r.finding) return [el("span", { class: "ref-mark" }, isOpen(r) ? "Not shown yet" : "Shown"), r.finding];
+    if (r.finding) return [el("span", { class: "ref-mark" }, `${isOpen(r) ? "Not shown yet" : "Shown"}${r.by === "keith" ? " · your words" : ""}`), r.finding];
     if (!r.looking_for) return ["Open it and add why you saved it, and Hopper will check the page for that."];
     if (r.due) return [reading ? "Reading the saved page…" : missed ? "Couldn't read the saved page just now." : "Waiting to be read."];
     return ["Hopper hasn't read this one yet."];
   }
-  const refCard = (r, first) => el("button", { type: "button", class: `ref${isOpen(r) ? " open" : ""}`, id: first ? `ref-${r.id}` : null, "data-id": r.id, onclick: () => openNote(r.id) },
-    el("span", { class: "ref-pic" }, r.image ? el("img", { src: r.image, alt: "", loading: "lazy" }) : null),
-    el("span", { class: "ref-txt" }, el("b", {}, r.title), r.looking_for ? el("span", { class: "ref-look" }, r.looking_for) : null,
-      el("span", { class: "ref-found" }, ...found(r))));
+
+  // Keith's own finding (HOP-123), edited where it stands. The fields are kept in `edit`, so a redraw while findings come
+  // in, or a look at the note, doesn't lose what he has typed. A reference under two questions is edited in its first card.
+  const editing = (r) => edit?.study === id && edit.id === r.id;
+  function startEdit(r) {
+    const mine = edit = { study: id, id: r.id, shown: r.shown, busy: false };
+    const words = el("textarea", { rows: 3, maxlength: 400, "aria-label": `Finding for ${r.title}`, placeholder: "What does the page show?" });
+    words.value = r.finding || "";
+    const pick = (v, name) => el("button", { type: "button", "aria-pressed": String(mine.shown === v), onclick: (e) => { mine.shown = v;
+      for (const x of e.currentTarget.parentNode.children) x.setAttribute("aria-pressed", String(x === e.currentTarget)); } }, name);
+    const send = async (body, failed) => {
+      if (mine.busy) return;
+      mine.busy = true; mine.form.inert = true;
+      try {
+        const u = await api({ action: "set_finding", project_id: mine.study, id: r.id, ...body });
+        if (edit === mine) edit = null;
+        if (id !== mine.study) return;
+        const now = data?.references.find((x) => x.id === r.id);
+        if (now) { Object.assign(now, { finding: u.finding, shown: u.shown, by: u.by, due: false }); render(); pencil(r.id)?.focus({ preventScroll: true }); }
+        load(); // brings the counts up to date, and has a finding handed back to Hopper drafted again
+      } catch (e) { mine.busy = false; mine.form.inert = false; toast(`${failed}: ${e.message}`); }
+    };
+    const save = () => {
+      const finding = words.value.trim();
+      if (!finding) { toast("Write what the page shows"); words.focus(); return; }
+      if (typeof mine.shown !== "boolean") { toast("Choose Shown or Not shown"); return; }
+      send({ finding, shown: mine.shown }, "The finding isn't saved yet");
+    };
+    const cancel = () => { edit = null; render(); pencil(r.id)?.focus({ preventScroll: true }); };
+    words.addEventListener("input", () => autosize(words));
+    mine.words = words;
+    mine.form = el("form", { class: "ref-form", onsubmit: (e) => { e.preventDefault(); save(); }, onkeydown: (e) => {
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); cancel(); } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save(); } } },
+      el("div", { class: "seg", role: "group", "aria-label": "Does the page show it?" }, pick(true, "Shown"), pick(false, "Not shown")), words,
+      el("div", { class: "ref-acts" }, el("button", { type: "submit", class: "primary" }, "Save"), el("button", { type: "button", class: "second", onclick: cancel }, "Cancel"),
+        ...(r.by === "keith" ? [el("button", { type: "button", class: "ref-back", onclick: () => send({ finding: null }, "Couldn't hand it back") }, "Let Hopper write it")] : [])));
+    render(); words.focus({ preventScroll: true }); mine.form.scrollIntoView({ block: "nearest" });
+  }
+  const pencil = (rid) => $(`ref-${rid}`)?.querySelector(".ref-edit");
+  // The whole card opens the note, as its title does for the keyboard; the pencil and the form are the exceptions.
+  const refCard = (r, first) => { const form = first && editing(r) ? edit.form : null;
+    return el("div", { class: `ref${isOpen(r) ? " open" : ""}${form ? " editing" : ""}`, id: first ? `ref-${r.id}` : null, "data-id": r.id, onclick: (e) => { if (!e.target.closest(".ref-edit, .ref-form")) openNote(r.id); } },
+      el("span", { class: "ref-pic" }, r.image ? el("img", { src: r.image, alt: "", loading: "lazy" }) : null),
+      el("div", { class: "ref-txt" }, el("button", { type: "button", class: "ref-name" }, r.title), r.looking_for ? el("span", { class: "ref-look" }, r.looking_for) : null,
+        form ? null : el("div", { class: "ref-found" }, el("span", {}, ...found(r)),
+          first && !(r.due && reading) ? el("button", { type: "button", class: "icon-btn ref-edit", "aria-label": `Edit the finding for ${r.title}`, title: "Edit finding", onclick: () => startEdit(r) }, icon("edit")) : null)),
+      form); };
 
   function render() {
     const s = data.study, refs = data.references, open = refs.filter(isOpen), seen = new Set();
@@ -42,7 +85,7 @@ export function createStudy({ $, el, icon, api, toast, plural, fmtDate, autosize
         rs.length ? el("div", { class: "st-refs" }, ...rs.map(card)) : el("p", { class: "muted st-none" }, none)); };
     const loose = refs.filter((r) => !r.questions.length);
     if (briefId !== s.id || document.activeElement !== brief) { brief.value = s.brief; briefId = s.id; }
-    const typing = document.activeElement === brief, at = brief.selectionStart;
+    const field = [brief, edit?.words].find((x) => x && document.activeElement === x), at = field?.selectionStart, to = field?.selectionEnd;
     $("study").replaceChildren(...[
       el("header", { class: "st-head" },
         el("div", {}, el("div", { class: "ph-top" }, el("button", { type: "button", class: "ph-look", "aria-label": "Ink and icon", title: "Ink and icon", onclick: openLook }, projIcon(s)), el("h2", {}, s.name),
@@ -62,7 +105,8 @@ export function createStudy({ $, el, icon, api, toast, plural, fmtDate, autosize
           : el("p", { class: "muted st-none" }, "Decks, wireframes and briefs Claude makes from these references will be listed here.")),
     ].filter(Boolean));
     autosize(brief);
-    if (typing) { brief.focus({ preventScroll: true }); brief.setSelectionRange(at, at); }
+    if (edit?.study === id) autosize(edit.words);
+    if (field?.isConnected) { field.focus({ preventScroll: true }); field.setSelectionRange(at, to); }
   }
 
   async function load() {

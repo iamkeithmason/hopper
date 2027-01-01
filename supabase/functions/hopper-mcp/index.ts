@@ -501,8 +501,8 @@ const TOOLS = [
             properties: {
               id: { type: "string", description: "The note's id." },
               question: { type: "string", description: "The question it answers, which moves it there from any other. A new one is added to the study." },
-              looking_for: { type: "string", description: "What Keith wants to see in it for this study, in one line. Leave out to use the note's own why_saved. Changing it clears the finding." },
-              finding: { type: "string", description: "What the saved page shows, in one or two sentences, once you have looked at it. Needs shown. Takes the place of Hopper's draft." },
+              looking_for: { type: "string", description: "What Keith wants to see in it for this study, in one line. Leave out to use the note's own why_saved. Changing it clears the finding, unless Keith wrote that himself." },
+              finding: { type: "string", description: "What the saved page shows, in one or two sentences, once you have looked at it. Needs shown. Takes the place of Hopper's draft. Refused where finding_by is keith: he wrote that one in the app, and only he changes it." },
               shown: { type: "boolean", description: "With finding: true if the saved page shows what he was looking for, false if that is still a gap." },
             },
           },
@@ -2567,7 +2567,7 @@ async function handle(msg: any) {
       return ok({
         protocolVersion: typeof params?.protocolVersion === "string" ? params.protocolVersion : PROTOCOL,
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: "hopper", title: "Hopper", version: "1.36.0" },
+        serverInfo: { name: "hopper", title: "Hopper", version: "1.36.1" },
         instructions: INSTRUCTIONS,
       });
     case "ping":
