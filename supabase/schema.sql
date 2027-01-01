@@ -69,7 +69,7 @@
 -- 20270101154516_hopper_studies (HOP-73): projects.kind and brief, note_projects' looking_for, finding, shown, finding_by and
 -- finding_key, longer section names (a study's questions), and a trigger that clears a note's findings when it is locked.
 -- 20270101162003_hopper_finding_by_keith (HOP-123): note_projects.finding_by gains 'keith'.
--- 20270102090000_hopper_study_comparisons (HOP-75): hopper.study_comparisons, study_patterns and study_marks (below); locking a
+-- 20270101172300_hopper_study_comparisons (HOP-75): hopper.study_comparisons, study_patterns and study_marks (below); locking a
 -- note takes its marks too.
 --
 -- Extensions used (in schema extensions): vector, pg_net, pg_cron.

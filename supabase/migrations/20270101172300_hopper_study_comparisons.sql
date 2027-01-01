@@ -1,3 +1,4 @@
+-- Run by hand in the Supabase SQL editor on 1 Jan 2027 (the confirmation pop-up timed out), so it has no row in the migration history.
 -- HOP-75 (1 Jan 2027): comparing a study's references. Claude looks at the saved pictures in a chat and marks each
 -- reference against each pattern; Hopper keeps the marks and does the counting, so a total can't disagree with its list.
 -- Every mark carries what was seen, and "unclear" is an answer. The marks go when the note is locked, as findings do.
