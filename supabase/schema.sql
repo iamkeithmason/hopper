@@ -68,6 +68,7 @@
 -- 20261231054335_hopper_page_states (HOP-70): attachments.image_role gains 'state'; note_cards' cover passes over states.
 -- 20270101154516_hopper_studies (HOP-73): projects.kind and brief, note_projects' looking_for, finding, shown, finding_by and
 -- finding_key, longer section names (a study's questions), and a trigger that clears a note's findings when it is locked.
+-- 20270101170000_hopper_finding_by_keith (HOP-123): note_projects.finding_by gains 'keith'.
 --
 -- Extensions used (in schema extensions): vector, pg_net, pg_cron.
 -- Grants: every table and view here has access revoked from public, anon and authenticated.
@@ -354,7 +355,7 @@ create table hopper.note_projects (
   looking_for text check (length(looking_for) <= 300),
   finding text check (length(finding) <= 400),
   shown boolean,
-  finding_by text check (finding_by in ('hopper', 'claude')),
+  finding_by text check (finding_by in ('hopper', 'claude', 'keith')),  -- keith: written in the app, and only he changes it
   finding_key text,  -- what Hopper's draft was read from
   primary key (note_id, project_id)
 );

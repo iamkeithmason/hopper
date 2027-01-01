@@ -62,7 +62,8 @@ const NOTE_IMAGES = 12;
 // its sections); "study" { project_id } returns its brief, questions, references and what was made from it; "study_findings"
 // { project_id } drafts the findings still missing (Claude Haiku, from the page's stored words, reads and screens, through notes_for_ai);
 // "update_study" { project_id, kind?, brief?, questions?, references? } changes it, turns a project into a study or back, and
-// files references under questions.
+// files references under questions; "set_finding" { project_id, id, finding, shown } keeps Keith's own finding (HOP-123), and
+// finding: null hands the reference back to Hopper.
 // "measure" { id, url? } measures a captured page's motion and type (HOP-55, 56, 57); desktop captures do it in the background.
 // Book pages (3 Dec 2026): "capture" takes book_page (Keith's Book page switch: medium 'book-page', stated); "note"
 // returns book (what hopper-book found, and the other notes from the same book) and each image's transcribed text;
@@ -2268,8 +2269,8 @@ async function studyRefs(projectId: string) {
     const evidence = looks[i] ? evidenceText({ title: r.title, pages: r.pages, images: r.images, body: r.body, page_text: r.page_text, copies: r.copies }) : null;
     // 3: the instruction's version, so a better one redrafts what the last one wrote.
     const key = evidence ? (await sha256(`3|${r.looking_for ?? r.why_saved}|${(r.shots ?? []).map((x: any) => x.path).join()}|${evidence}`)).slice(0, 24) : null;
-    // A finding set through Claude stands. Hopper's own draft is made again when what it was read from changes.
-    return { ...r, look: looks[i], evidence, key, due: !!key && r.finding_by !== "claude" && r.finding_key !== key };
+    // A finding Keith wrote, or had Claude write, stands. Hopper's own draft is made again when what it was read from changes.
+    return { ...r, look: looks[i], evidence, key, due: !!key && !["claude", "keith"].includes(r.finding_by) && r.finding_key !== key };
   }));
 }
 async function studyOf(projectId: string) {
@@ -2313,9 +2314,9 @@ async function draftFindings(projectId: string) {
           (r.shots ?? []).filter((x: any) => shotUrls[x.path]).map((x: any) => ({ url: shotUrls[x.path], shows: x.shows ?? "a screen of the page" })))) });
       const f = res.ok ? readFinding(await res.json()) : null;
       if (!f) throw new Error(`finding ${res.status}`);
-      // Not over one Keith had Claude write, or on a note locked, while this was being read.
+      // Not over one Keith wrote or had Claude write, or on a note locked, while this was being read.
       const [u] = await sql`update hopper.note_projects np set finding = ${f.finding}, shown = ${f.shown}, finding_by = 'hopper', finding_key = ${r.key}
-                 where np.note_id = ${r.id} and np.project_id = ${p.id} and np.finding_by is distinct from 'claude'
+                 where np.note_id = ${r.id} and np.project_id = ${p.id} and coalesce(np.finding_by, 'hopper') = 'hopper'
                    and exists (select 1 from hopper.notes_for_ai n where n.id = np.note_id) returning np.note_id`;
       if (u) Object.assign(r, { finding: f.finding, shown: f.shown, finding_by: "hopper", due: false });
     } catch (e) { failed++; console.error("finding", String(e).slice(0, 120)); }
@@ -2352,6 +2353,11 @@ async function updateStudy(b: any): Promise<{ error: string; status: number } | 
   const live = ids.length ? new Set((await sql`select id from hopper.notes_for_ai where id = any(${sql.array(ids)}::uuid[])`).map((n: any) => n.id)) : new Set();
   const gone = ids.filter((id) => !live.has(id));
   if (gone.length) return no(`No such note, or it is locked or in the Bin: ${gone.slice(0, 5).join(", ")}. Nothing was changed.`, 404);
+  // What Keith wrote himself (HOP-123) is his to change, in the app.
+  const claimed = refs.filter((r) => r.finding != null).map((r) => String(r.id).toLowerCase());
+  const his = claimed.length ? await sql`select np.note_id, n.title from hopper.note_projects np join hopper.notes_for_ai n on n.id = np.note_id
+                                         where np.project_id = ${p.id} and np.finding_by = 'keith' and np.note_id = any(${sql.array(claimed)}::uuid[])` : [];
+  if (his.length) return no(`Keith wrote the finding himself on ${his.slice(0, 5).map((n: any) => n.title ?? n.note_id).join(", ")}, so only he can change it, in the app. Nothing was changed.`, 409);
   await sql.begin(async (tx: any) => {
     if (kind !== p.kind || has(b, "brief")) {
       await tx`update hopper.projects set kind = ${kind}, brief = ${kind === "study" ? brief : p.brief}, auto_file = ${kind === p.kind ? tx`auto_file` : tx`${kind !== "study"}::boolean`},
@@ -2378,14 +2384,32 @@ async function updateStudy(b: any): Promise<{ error: string; status: number } | 
         await tx`insert into hopper.note_sections (note_id, section_id, confidence, confirmed, added_by) values (${r.id}::uuid, ${sid}::uuid, 'high', true, 'keith')
                  on conflict (note_id, section_id) do update set confirmed = true, confidence = 'high'`;
       }
-      // A new looking-for line asks a new question of the page, so the old finding goes with the old line.
-      if (r.looking_for != null) await tx`update hopper.note_projects set looking_for = ${String(r.looking_for).replace(/\s+/g, " ").trim() || null}::text, finding = null, shown = null, finding_by = null, finding_key = null
-                                         where note_id = ${r.id}::uuid and project_id = ${p.id}`;
+      // A new looking-for line asks a new question of the page, so the old finding goes with the old line, unless Keith wrote it.
+      if (r.looking_for != null) {
+        await tx`update hopper.note_projects set looking_for = ${String(r.looking_for).replace(/\s+/g, " ").trim() || null}::text where note_id = ${r.id}::uuid and project_id = ${p.id}`;
+        await tx`update hopper.note_projects set finding = null, shown = null, finding_by = null, finding_key = null
+                 where note_id = ${r.id}::uuid and project_id = ${p.id} and finding_by is distinct from 'keith'`;
+      }
       if (r.finding != null) await tx`update hopper.note_projects set finding = ${String(r.finding).replace(/\s+/g, " ").trim()}, shown = ${r.shown}, finding_by = 'claude', finding_key = null
-                                      where note_id = ${r.id}::uuid and project_id = ${p.id}`;
+                                      where note_id = ${r.id}::uuid and project_id = ${p.id} and finding_by is distinct from 'keith'`;
     }
   });
   return kind === "study" ? (await studyView(p.id))! : { ok: true, kind };
+}
+
+// Keith's own finding on a reference, from the app (HOP-123): nothing but another edit of his replaces it. No finding hands
+// the reference back to Hopper, which drafts one again.
+async function setFinding(b: any): Promise<{ error: string; status: number } | Record<string, unknown>> {
+  if (!IS_UUID.test(String(b.project_id ?? "")) || !IS_UUID.test(String(b.id ?? ""))) return { error: "No such reference.", status: 404 };
+  const finding = b.finding == null ? null : String(b.finding).replace(/\s+/g, " ").trim();
+  if (finding !== null && (!finding || finding.length > FINDING_MAX)) return { error: `A finding is 1 to ${FINDING_MAX} characters.`, status: 400 };
+  if (finding !== null && typeof b.shown !== "boolean") return { error: "Say whether the page shows it.", status: 400 };
+  const [r] = await sql`update hopper.note_projects np set finding = ${finding}::text, shown = ${finding === null ? null : b.shown}::boolean,
+                               finding_by = ${finding === null ? null : "keith"}::text, finding_key = null
+                        where np.note_id = ${b.id}::uuid and np.project_id = ${b.project_id}::uuid and np.confirmed
+                          and exists (select 1 from hopper.projects p where p.id = np.project_id and p.kind = 'study')
+                          and exists (select 1 from hopper.notes_for_ai n where n.id = np.note_id) returning np.finding, np.shown, np.finding_by as by`;
+  return r ? { ...r } : { error: "That note isn't in this study any more, or it is locked.", status: 404 };
 }
 
 const fold = (s: unknown) => String(s ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[\s_-]+/g, " ").trim();
@@ -2545,6 +2569,10 @@ Deno.serve(async (req: Request) => {
       case "study_findings": {
         const s = await draftFindings(String(b.project_id ?? ""));
         return s ? json(s) : json({ error: "No such study." }, 404);
+      }
+      case "set_finding": {
+        const r = await setFinding(b);
+        return "error" in r ? json({ error: r.error }, r.status as number) : json(r);
       }
       case "update_study": {
         const r = await updateStudy(b);
