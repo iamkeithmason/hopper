@@ -1620,6 +1620,18 @@ body.sorting-drag .toast { visibility: hidden; }
 .st-out { color: inherit; text-decoration: none; display: flex; flex-direction: column; gap: var(--space-4); background: var(--card); border-radius: var(--radius-card); box-shadow: var(--ring); padding: var(--space-16); }
 .st-out b { font-family: var(--font-display); font-size: var(--fs-reading); line-height: var(--lh-reading); }
 .st-out .muted { font-size: var(--fs-label); line-height: var(--lh-label); color: var(--mid); }
+/* How the references compare (HOP-75). */
+.cmp { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: var(--space-16); border-top: 1px solid var(--line); padding: var(--space-16) 0; }
+.cmp:first-child { border-top: 0; padding-top: 0; }
+.cmp-n { font-family: var(--font-display); font-weight: 600; font-size: var(--fs-title); line-height: var(--lh-title); }
+.cmp h4 { margin: 0; font-size: var(--fs-reading); line-height: var(--lh-reading); }
+.cmp p, .cmp summary { margin: var(--space-4) 0 0; font-size: var(--fs-label); line-height: var(--lh-label); color: var(--mid); }
+.cmp p b { font-weight: 600; color: var(--ink); }
+.cmp-ref { display: inline; padding: 0; background: none; color: inherit; font: inherit; text-align: left; }
+.cmp summary { cursor: pointer; padding: var(--space-6) 0; }
+.cmp-new { margin: var(--space-8) 0 0; font-size: var(--fs-label); line-height: var(--lh-label); }
+.cmp-off { padding: var(--space-8) 0; background: none; color: var(--mid); font-size: var(--fs-label); line-height: var(--lh-label); }
+@media (hover: hover) { .cmp-ref:hover, .cmp-off:hover { text-decoration: underline; text-underline-offset: 3px; } }
 .b-meta .b-study { color: var(--ink-orange); }
 #home.in-study #pills .pills-end { display: none; } /* Free | Stacked has nothing to arrange here */
 #home.in-study #lb-topics button { max-width: 260px; flex: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

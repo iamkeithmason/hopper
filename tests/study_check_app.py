@@ -27,6 +27,8 @@ const ref = (n, title, q, x = {}) => ({ id: nid(n), title, url: "https://example
 const S = { s: { study: { id: "s", name: "Oak front door", brief: "Critique Oak's homepage, then give each audience its own way in.", ink: "green", icon: "door-open" },
   questions: [{ id: "q1", name: "How do learners get in, and what are they asked to choose before they see a lesson?" }, { id: "q2", name: "What do teachers use instead?" }],
   references: [ref(1, "Khan Academy homepage", "q1", { finding: "Role cards sit under the hero.", shown: true, by: "hopper", due: false }), ref(2, "Duolingo homepage", "q1"), ref(3, "Tes", "q2"), ref(4, "A page with no reason", null, { looking_for: null, due: false })],
+  comparisons: [{ id: "c1", lens: "First screen on a laptop", at: "2027-01-01T17:00:00Z", baseline: nid(4), not_compared: [nid(3)], patterns: [
+    { pattern: "Keep a way in for a second audience in the header", yes: 1, of: 2, marks: [{ id: nid(1), mark: "yes", seen: "A banner for teachers" }, { id: nid(2), mark: "unclear", seen: "A cookie box covers it" }], baseline: { id: nid(4), mark: "yes", seen: "The pupils tab" } }] }],
   made: [{ title: "Four ways in", kind: "deck", url: "https://example.com/deck", about: null, at: "2026-12-01T10:00:00Z", notes: 2 }] } };
 const PROJECTS = [{ id: "s", kind: "study", name: "Oak front door", notes: 4, open: 0, sections: 2, topics: 2, suggested: 3, ink: "green", icon: "door-open", last_activity: "2026-12-25", pinned: false, cover: [] },
   { id: "a", kind: "project", name: "Alpha", notes: 1, last_activity: "2026-11-25", pinned: false, cover: [] }];
@@ -43,6 +45,7 @@ window.fetch = async (url, o) => {
       const d = s.references.find((x) => x.due); Object.assign(d, { due: false, by: "hopper", shown: d.id !== nid(2), finding: d.id === nid(2) ? "The signed-out homepage: one button, no path." : "Search first, then four hubs." }); r = { ...copy(s), failed: 0 }; } }
   else if (b.action === "set_finding") { if (window.FAIL) return new Response(JSON.stringify({ error: "offline" }), { status: 500 });
     const d = s.references.find((x) => x.id === b.id); Object.assign(d, b.finding ? { finding: b.finding, shown: b.shown, by: "keith", due: false } : { finding: null, shown: null, by: null, due: true }); r = { finding: d.finding, shown: d.shown, by: d.by }; }
+  else if (b.action === "delete_comparison") { s.comparisons = s.comparisons.filter((c) => c.id !== b.id); r = { ok: true }; }
   else if (b.action === "update_study") { s.study.brief = b.brief; r = copy(s); }
   else if (b.action === "create_section") { const q = { id: "q" + (s.questions.length + 1), name: b.name }; s.questions.push(q); r = { section: { ...q, project_id: "s" } }; }
   else if (b.action === "create_study") { S.n = { study: { id: "n", name: b.name, brief: b.brief, ink: "teal", icon: "stack" }, questions: b.questions.map((name, i) => ({ id: "n" + i, name })), references: [], made: [] };
@@ -105,12 +108,24 @@ def main():
                 const b = i.getBoundingClientRect(); out.push([b.width / b.height, i.naturalWidth / i.naturalHeight, b.height / innerHeight]); } scrollTo(0, 0); return out; }""")
             check(len(shapes) == 4 and all(abs(got / real - 1) < 0.02 for got, real, tall in shapes if tall < 0.69), f"{name}: every picture keeps its own shape")
             check(sum(tall >= 0.69 for _, _, tall in shapes) == 1 and all(tall < 0.71 for _, _, tall in shapes), f"{name}: only a picture taller than the screen is cut")
+            cmp = pg.inner_text("#cmp-c1")
+            check("1 of 2" in cmp and "Yes: Khan Academy" in cmp and "Can't tell: Duolingo" in cmp and "yes. The pupils tab" in cmp and "Not compared yet: Tes" in cmp, f"{name}: the comparison gives its count, the pages behind it, the baseline and what's missing")
+            check(pg.is_hidden("text=A banner for teachers"), f"{name}: what each page shows is folded away")
+            pg.click("#cmp-c1 summary"); check(pg.is_visible("text=A banner for teachers"), f"{name}: and opens")
+            pg.evaluate("document.querySelector('#cmp-c1').scrollIntoView()"); shot("compare"); pg.evaluate("scrollTo(0, 0)")
+            pg.click("#cmp-c1 .cmp-ref >> nth=0"); pg.wait_for_timeout(700)
+            check(pg.evaluate("(() => { const r = document.querySelector('#ref-00000001-0000-4000-8000-000000000000').getBoundingClientRect(); return r.top >= 0 && r.top < innerHeight; })()"), f"{name}: a name jumps to its reference")
+            pg.evaluate("scrollTo(0, 0)"); pg.wait_for_timeout(300)
             shot("study")
-            if phone: check(pg.locator("#lb-topics button").count() == 3, "phone: the bar's row jumps to each question")
+            if phone: check(pg.locator("#lb-topics button").count() == 4, "phone: the bar's row jumps to each question")
             pg.click(".st-open button"); pg.wait_for_timeout(700)
             check(pg.evaluate("(() => { const r = document.querySelector('.ref.open').getBoundingClientRect(); return r.top >= 0 && r.top < innerHeight; })()"), f"{name}: a gap jumps to its reference")
             pg.fill("#st-brief", "A new brief."); pg.evaluate("document.activeElement.blur()"); pg.wait_for_timeout(200)
             check([x["brief"] for x in calls("update_study")] == ["A new brief."], f"{name}: the brief saves once when left")
+            pg.once("dialog", lambda d: d.dismiss()); pg.click("#cmp-c1 .cmp-off")
+            check(pg.locator("#cmp-c1").count() == 1 and not calls("delete_comparison"), f"{name}: Remove asks first")
+            pg.once("dialog", lambda d: d.accept()); pg.click("#cmp-c1 .cmp-off"); pg.wait_for_timeout(200)
+            check(pg.locator("#cmp-c1").count() == 0 and calls("delete_comparison")[0]["id"] == "c1", f"{name}: and takes the comparison away")
             # Keith's own finding, edited in place (HOP-123).
             one = "#ref-00000001-0000-4000-8000-000000000000"
             box = pg.locator(f"{one} .ref-edit").bounding_box()
