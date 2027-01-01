@@ -66,7 +66,7 @@
 -- 20261226230000_hopper_type_read (HOP-118): hopper.follow_ons (below), attachments.type_read, locking clears it,
 -- hopper.typefaces_waiting(), settings.auto_type and type_since, hopper.type_sweep() with the hopper-type-sweep cron job (6, 26, 46).
 -- 20261231054335_hopper_page_states (HOP-70): attachments.image_role gains 'state'; note_cards' cover passes over states.
--- 20270101150000_hopper_studies (HOP-73): projects.kind and brief, note_projects' looking_for, finding, shown, finding_by and
+-- 20270101154516_hopper_studies (HOP-73): projects.kind and brief, note_projects' looking_for, finding, shown, finding_by and
 -- finding_key, longer section names (a study's questions), and a trigger that clears a note's findings when it is locked.
 --
 -- Extensions used (in schema extensions): vector, pg_net, pg_cron.
