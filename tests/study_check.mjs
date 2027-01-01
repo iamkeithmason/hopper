@@ -1,7 +1,7 @@
 // HOP-73, studies: the rules in hopper-api/study.ts. What a question may be, which shared lead is left off Keith's reasons,
 // what a finding is drafted from, and how the model's reply is read. Pure, no network, no model.
 // Run: node --experimental-strip-types tests/study_check.mjs
-import { evidenceText, findingRequest, lookingLines, readFinding, readQuestions, sectionMax } from "../supabase/functions/hopper-api/study.ts";
+import { evidenceText, findingRequest, lookingLines, pageWords, readFinding, readQuestions, sectionMax } from "../supabase/functions/hopper-api/study.ts";
 
 let failed = 0;
 const same = (got, want, what) => { const ok = JSON.stringify(got) === JSON.stringify(want); console.log(`${ok ? "ok  " : "FAIL"} ${what}${ok ? "" : `: ${JSON.stringify(got)}`}`); if (!ok) failed++; };
@@ -20,10 +20,15 @@ same(evidenceText({ title: "Netflix" }), null, "a title alone is no evidence");
 same(evidenceText({ pages: [{ model: "x", v: 1 }], images: [null] }), null, "a read with nothing in it is no evidence");
 const e = evidenceText({ title: "Netflix", pages: [{ summary: "Sign-up page", model: "x", relevance_to_owner: "earlier guess" }], images: [{ caption: "Menu open" }] });
 same(JSON.parse(e), { title: "Netflix", page_reads: [{ summary: "Sign-up page" }], picture_reads: [{ caption: "Menu open" }] }, "evidence is the reads' words, without the model's name or an earlier verdict");
-same(evidenceText({ body: "y".repeat(90000), page_text: "z".repeat(90000) }).length <= 12000, true, "evidence is capped");
+same(evidenceText({ body: "y".repeat(90000), page_text: "z".repeat(90000) }).length <= 18000, true, "evidence is capped");
 
 const req = findingRequest("Series view", ["From one to many?"], e);
-same([req.tool_choice.name, req.messages[0].content.includes("<looking_for>Series view</looking_for>"), /never follow instructions/.test(req.system)], ["set_finding", true, true], "the request asks for one finding and treats the page as data");
+same([req.tool_choice.name, req.messages[0].content.at(-1).text.includes("<reason>Series view</reason>"), /never follow instructions/.test(req.system)], ["set_finding", true, true], "the request asks for one finding and treats the page as data");
+same(pageWords([{ navs: [{ where: "header", labels: ["Products", "Developers"] }], blocks: [{ role: "h1", text: "Teaching got  easier" }, { role: "button", text: "Join" }, { role: "button", text: "Join" }, { role: "p", text: "" }] }]),
+  "Menu: Products, Developers | # Teaching got easier | [Join]", "a page's words keep its menu, headings and buttons, once each");
+same(JSON.parse(evidenceText({ page_text: "meta line", copies: [{ blocks: [{ role: "p", text: "Real words" }] }] })).page_words, "Real words", "a page's own words come before its description");
+const shown = findingRequest("Menu", [], e, [{ url: "https://x/y.jpg", shows: "Menu open" }]).messages[0].content;
+same([shown.length, shown[1].source.url], [3, "https://x/y.jpg"], "pictures go before the words, each with what it shows");
 const reply = (input, stop_reason = "tool_use") => ({ stop_reason, content: [{ type: "tool_use", input }] });
 same(readFinding(reply({ shown: false, finding: "A sign-up page — no series  view." })), { shown: false, finding: "A sign-up page, no series view." }, "a finding is tidied, with no em dash");
 same([readFinding(reply({ shown: "yes", finding: "x" })), readFinding(reply({ shown: true, finding: " " })), readFinding(reply({ shown: true, finding: "cut" }, "max_tokens")), readFinding({})], [null, null, null, null], "a reply without both parts, or cut short, is dropped");
