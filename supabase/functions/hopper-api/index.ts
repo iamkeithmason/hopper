@@ -2266,8 +2266,8 @@ async function studyRefs(projectId: string) {
   const looks = lookingLines(rows.map((r: any) => r.looking_for ?? r.why_saved));
   return await Promise.all(rows.map(async (r: any, i: number) => {
     const evidence = looks[i] ? evidenceText({ title: r.title, pages: r.pages, images: r.images, body: r.body, page_text: r.page_text, copies: r.copies }) : null;
-    // 2: the instruction's version, so a better one redrafts what the last one wrote.
-    const key = evidence ? (await sha256(`2|${r.looking_for ?? r.why_saved}|${(r.shots ?? []).map((x: any) => x.path).join()}|${evidence}`)).slice(0, 24) : null;
+    // 3: the instruction's version, so a better one redrafts what the last one wrote.
+    const key = evidence ? (await sha256(`3|${r.looking_for ?? r.why_saved}|${(r.shots ?? []).map((x: any) => x.path).join()}|${evidence}`)).slice(0, 24) : null;
     // A finding set through Claude stands. Hopper's own draft is made again when what it was read from changes.
     return { ...r, look: looks[i], evidence, key, due: !!key && r.finding_by !== "claude" && r.finding_key !== key };
   }));
