@@ -60,7 +60,7 @@ const NOTE_IMAGES = 12;
 // one-time upload addresses, waiting in hopper.image_uploads.
 // HOP-73, studies: a study is a project of kind "study". "create_study" { name, brief, questions } makes one (its questions are
 // its sections); "study" { project_id } returns its brief, questions, references and what was made from it; "study_findings"
-// { project_id } drafts the findings still missing (Claude Haiku, from reads already made, through notes_for_ai);
+// { project_id } drafts the findings still missing (Claude Haiku, from the page's stored words, reads and screens, through notes_for_ai);
 // "update_study" { project_id, kind?, brief?, questions?, references? } changes it, turns a project into a study or back, and
 // files references under questions.
 // "measure" { id, url? } measures a captured page's motion and type (HOP-55, 56, 57); desktop captures do it in the background.
@@ -2256,14 +2256,18 @@ async function studyRefs(projectId: string) {
       (select l.url from hopper.note_links l where l.note_id = n.id order by (l.layout_read is null), l.url limit 1) as url,
       (select json_agg(l.layout_read order by l.url) from hopper.note_links l where l.note_id = n.id and l.layout_read is not null) as pages,
       (select l.page_text from hopper.note_links l where l.note_id = n.id and l.page_text is not null order by l.url limit 1) as page_text,
+      (select json_agg(l.type_scale->'at_1440'->'copy' order by l.url) from hopper.note_links l where l.note_id = n.id and jsonb_typeof(l.type_scale->'at_1440'->'copy') = 'object') as copies,
+      (select json_agg(json_build_object('path', y.storage_path, 'shows', y.caption) order by y.state, y.storage_path) from (select a.storage_path, a.caption, a.image_role = 'state' as state from hopper.attachments a
+        where a.note_id = n.id and a.image_role in ('first-screen-1440', 'state') and a.storage_path is not null order by 3, 1 limit 5) y) as shots,
       (select json_agg(x.r order by x.id) from (select a.id, case when jsonb_typeof(a.design_read) = 'object' then a.design_read else '{}'::jsonb end || jsonb_build_object('caption', a.caption) as r from hopper.attachments a
         where a.note_id = n.id and (jsonb_typeof(a.design_read) = 'object' or a.image_role = 'state') and a.image_role is distinct from 'inline' order by (a.image_role = 'state') desc nulls last, a.id limit 8) x) as images
     from hopper.note_projects np join hopper.notes_for_ai n on n.id = np.note_id
     where np.project_id = ${projectId}::uuid and np.confirmed and not n.archived order by n.created_at, n.id`;
   const looks = lookingLines(rows.map((r: any) => r.looking_for ?? r.why_saved));
   return await Promise.all(rows.map(async (r: any, i: number) => {
-    const evidence = looks[i] ? evidenceText({ title: r.title, pages: r.pages, images: r.images, body: r.body, page_text: r.page_text }) : null;
-    const key = evidence ? (await sha256(`1|${r.looking_for ?? r.why_saved}|${evidence}`)).slice(0, 24) : null;
+    const evidence = looks[i] ? evidenceText({ title: r.title, pages: r.pages, images: r.images, body: r.body, page_text: r.page_text, copies: r.copies }) : null;
+    // 3: the instruction's version, so a better one redrafts what the last one wrote.
+    const key = evidence ? (await sha256(`3|${r.looking_for ?? r.why_saved}|${(r.shots ?? []).map((x: any) => x.path).join()}|${evidence}`)).slice(0, 24) : null;
     // A finding set through Claude stands. Hopper's own draft is made again when what it was read from changes.
     return { ...r, look: looks[i], evidence, key, due: !!key && r.finding_by !== "claude" && r.finding_key !== key };
   }));
@@ -2299,12 +2303,14 @@ async function draftFindings(projectId: string) {
   const names = new Map((await sql`select id, name from hopper.sections where project_id = ${p.id}`).map((s: any) => [s.id, s.name as string]));
   let failed = 0;
   const due = refs.filter((r: any) => r.due);
+  const shotUrls = await signed(due.slice(0, FINDINGS_PER_CALL).flatMap((r: any) => (r.shots ?? []).map((x: any) => x.path)));
   await Promise.all(due.slice(0, FINDINGS_PER_CALL).map(async (r: any) => {
     try {
       if (!apiKey) throw new Error("no key");
-      const res = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", signal: AbortSignal.timeout(25000),
+      const res = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", signal: AbortSignal.timeout(45000),
         headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-        body: JSON.stringify(findingRequest(r.look, (r.sections ?? []).map((id: string) => names.get(id)).filter(Boolean) as string[], r.evidence)) });
+        body: JSON.stringify(findingRequest(r.look, (r.sections ?? []).map((id: string) => names.get(id)).filter(Boolean) as string[], r.evidence,
+          (r.shots ?? []).filter((x: any) => shotUrls[x.path]).map((x: any) => ({ url: shotUrls[x.path], shows: x.shows ?? "a screen of the page" })))) });
       const f = res.ok ? readFinding(await res.json()) : null;
       if (!f) throw new Error(`finding ${res.status}`);
       // Not over one Keith had Claude write, or on a note locked, while this was being read.
