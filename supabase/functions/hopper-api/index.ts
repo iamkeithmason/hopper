@@ -567,8 +567,8 @@ async function boardNotes(key: string | null = null) {
   const media = mediumMap.map((x) => x[0]), mediumBoards = mediumMap.map((x) => x[1]);
   return await sql`
     with img as (
-      select a.note_id, a.design_read->>'kind' as kind from hopper.attachments a
-      where a.design_read ? 'kind' and (a.image_role is null or a.image_role in ('figure', 'first-screen-1440'))),
+      select a.note_id, a.read_kind as kind from hopper.attachments a
+      where a.read_kind is not null and (a.image_role is null or a.image_role in ('figure', 'first-screen-1440'))),
     tot as (select note_id, count(*) as t from img group by note_id),
     km as (select * from unnest(${sql.array(kinds)}::text[], ${sql.array(kindBoards)}::text[]) as m(kind, board)),
     mm as (select * from unnest(${sql.array(media)}::text[], ${sql.array(mediumBoards)}::text[]) as m(medium, board)),
