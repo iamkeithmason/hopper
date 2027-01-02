@@ -71,6 +71,7 @@
 -- 20270101162003_hopper_finding_by_keith (HOP-123): note_projects.finding_by gains 'keith'.
 -- 20270101172300_hopper_study_comparisons (HOP-75): hopper.study_comparisons, study_patterns and study_marks (below); locking a
 -- note takes its marks too.
+-- 20270102130000_hopper_read_kind: attachments.read_kind, a stored copy of design_read's kind for the boards and search.
 --
 -- Extensions used (in schema extensions): vector, pg_net, pg_cron.
 -- Grants: every table and view here has access revoked from public, anon and authenticated.
@@ -175,6 +176,7 @@ create table hopper.attachments (
   type_read jsonb,                        -- HOP-118: which typeface its lettering is: { v, read_at, why, lettering, faces, usage, cost_usd } (hopper-type)
   feels text[],                           -- Library: up to three names from hopper.feels, the lead first; {} none fits, null not sorted yet
   feels_by text,                          -- hopper (the sort) or keith, whose choice the sort never changes
+  read_kind text generated always as (design_read->>'kind') stored,  -- the read's kind on its own, so the boards needn't open every whole read
   constraint attachments_pkey primary key (id),
   constraint attachments_feels_by_check check (feels_by in ('hopper','keith')),
   constraint attachments_image_role_check check (image_role in ('first-screen-1440','first-screen-390','full-page','figure','motion-strip','page-tile','inline','state')),
