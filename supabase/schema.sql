@@ -71,7 +71,7 @@
 -- 20270101162003_hopper_finding_by_keith (HOP-123): note_projects.finding_by gains 'keith'.
 -- 20270101172300_hopper_study_comparisons (HOP-75): hopper.study_comparisons, study_patterns and study_marks (below); locking a
 -- note takes its marks too.
--- 20270102130000_hopper_read_kind: attachments.read_kind, a stored copy of design_read's kind for the boards and search.
+-- 20270102125945_hopper_read_kind: attachments.read_kind, a stored copy of design_read's kind for the boards and search.
 --
 -- Extensions used (in schema extensions): vector, pg_net, pg_cron.
 -- Grants: every table and view here has access revoked from public, anon and authenticated.
